@@ -16,7 +16,7 @@ const props = defineProps<{
   /** The last placement missed the known floor outline. */
   offFloor: boolean;
 }>();
-defineEmits<{ move: []; confirm: []; clear: []; accuracy: [meters: number] }>();
+defineEmits<{ move: []; confirm: []; clear: []; accuracy: [meters: number]; follow: [] }>();
 
 const STEPS = [2, 5, 10, 20, 50];
 const age = computed(() => {
@@ -82,6 +82,12 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
     </p>
     <div class="actions">
       <button class="primary" @click="$emit('move')">Move</button>
+      <button
+        title="Uses the compass and counts your steps; the phone asks for access to motion sensors"
+        @click="$emit('follow')"
+      >
+        Follow my steps
+      </button>
       <button v-if="outdated" @click="$emit('confirm')">I'm still here</button>
       <button @click="$emit('clear')">Remove</button>
     </div>

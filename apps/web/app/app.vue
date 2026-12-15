@@ -2,6 +2,7 @@
 import IconCalendar from '~icons/lucide/calendar-days';
 import IconFlask from '~icons/lucide/flask-conical';
 import IconFollow from '~icons/lucide/compass';
+import IconInfo from '~icons/lucide/info';
 import IconLayers from '~icons/lucide/layers';
 import IconLabels from '~icons/lucide/case-sensitive';
 import IconPin from '~icons/lucide/map-pin';
@@ -110,6 +111,12 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible
 const router = useRouter();
 const addFriendOpen = ref(false);
 const privacyScreen = usePrivacyScreen();
+const welcome = useWelcome();
+onMounted(() => welcome.showOnFirstVisit());
+function welcomeSetPosition() {
+  welcome.hide();
+  startPlacing();
+}
 /** An invitation link the app was opened with (SPEC.md §10, "Scanner and URL rules"). */
 const openedLink = shallowRef<ScannedLink | null>(null);
 
@@ -188,6 +195,10 @@ function startFollowing() {
   manualHeading.value = viewer.value?.cameraHeading() ?? 0;
   levelId.value = floorIdOf(position.levelId);
   following.value = true;
+}
+function followFromCard() {
+  selfSelected.value = false; // the card would cover the follow view's banner
+  startFollowing();
 }
 function stopFollowing() {
   following.value = false;
@@ -800,6 +811,14 @@ onMounted(async () => {
       <header class="panel header">
         <div class="title-row">
           <strong class="title">{{ model?.name ?? 'Event Map' }}</strong>
+          <button
+            class="info"
+            aria-label="About this app"
+            title="About this app"
+            @click="welcome.show"
+          >
+            <IconInfo aria-hidden="true" />
+          </button>
           <span
             v-if="model?.floors.some((f) => f.synthetic)"
             class="badge"
@@ -1093,6 +1112,7 @@ onMounted(async () => {
         @confirm="own.confirm"
         @clear="removeOwnPosition"
         @accuracy="own.setAccuracy"
+        @follow="followFromCard"
       />
     </section>
 
@@ -1123,6 +1143,12 @@ onMounted(async () => {
       rel="noopener"
       >{{ model.source.attribution }}</a
     >
+    <WelcomeDialog
+      v-if="welcome.open.value"
+      :event-name="EVENT_ID.toUpperCase()"
+      @close="welcome.hide"
+      @set-position="welcomeSetPosition"
+    />
     <PrivacyDialog v-if="privacyScreen.open.value" />
     <AddFriendDialog
       v-if="addFriendOpen"
@@ -1227,6 +1253,21 @@ body,
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+.info {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.info svg {
+  width: 1.15rem;
+  height: 1.15rem;
 }
 .chip.tool {
   display: inline-flex;

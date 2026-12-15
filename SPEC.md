@@ -321,6 +321,8 @@ Users should be able to:
 
 Provide sensible camera controls for touchscreens and desktop input.
 
+Implementation status, welcome screen: on the first visit a short dialog says what the app is (map, talks, own position, friends, privacy) and how to move the map, with "Set my position" (starts placing) and "Look around first". It asks for no permission. Whether it was seen is kept on the device (`localStorage`); the ⓘ next to the title opens it again. The own position card offers "Follow my steps" (the follow view), which is when the phone asks for motion and compass access.
+
 Implementation status: touch gestures follow common map apps. One finger pans. Two fingers pinch to zoom and move together to pan, keeping the map under the fingers; twisting turns the map once the fingers have turned more than 12°, so a pinch does not turn it by accident; sliding both fingers up or down together tilts it (0–80° from straight down) and then only tilts. With a mouse, the left button pans, the right button turns and tilts, and the wheel zooms towards the pointer. A tap may move up to 12 px with a finger (6 px with a mouse). "Show floors below" draws the lower floors see-through under the shown one; it is off for the lowest floor, and the level bar's toggles show a short text when tapped.
 
 #### Follow view
