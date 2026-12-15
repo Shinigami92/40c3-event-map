@@ -13,7 +13,7 @@ const props = defineProps<{
     durationMinutes(event: ScheduleEvent): number;
   };
 }>();
-defineEmits<{ back: []; showOnMap: [event: ScheduleEvent] }>();
+defineEmits<{ back: []; showOnMap: [event: ScheduleEvent]; route: [event: ScheduleEvent] }>();
 
 const running = computed(() => isRunning(props.event, props.now));
 </script>
@@ -35,6 +35,7 @@ const running = computed(() => isRunning(props.event, props.now));
         <button v-if="locationName" class="link" @click="$emit('showOnMap', event)">
           show on map
         </button>
+        <button v-if="locationName" class="link" @click="$emit('route', event)">route here</button>
         <span v-else class="muted">not on the map</span>
       </dd>
       <template v-if="event.persons.length">

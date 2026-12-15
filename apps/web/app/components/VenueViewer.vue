@@ -6,6 +6,7 @@ import {
   type EventMarker,
   type FloorPick,
   type OwnPositionMarker,
+  type RouteDisplay,
   type Pick,
   type VenueScene,
 } from '@event-map/venue-scene';
@@ -33,6 +34,7 @@ const props = defineProps<{
   /** Pins and tints for locations with running or upcoming events. */
   markers: EventMarker[];
   ownPosition: OwnPositionMarker | null;
+  route: RouteDisplay | null;
   /** Placement mode: taps set a position on the floor instead of selecting things. */
   placing: boolean;
 }>();
@@ -104,6 +106,7 @@ function buildScene(model: VenueModel) {
   applyLevel();
   venue.setEventMarkers(props.markers);
   venue.setOwnPosition(props.ownPosition);
+  venue.setRoute(props.route);
   venue.select(props.selectedId);
   resetView();
 }
@@ -207,6 +210,13 @@ watch(
   () => props.ownPosition,
   (marker) => {
     venue?.setOwnPosition(marker);
+    requestRender();
+  },
+);
+watch(
+  () => props.route,
+  (route) => {
+    venue?.setRoute(route);
     requestRender();
   },
 );

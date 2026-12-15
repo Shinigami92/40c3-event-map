@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@event-map/positioning": "workspace:*",
+    "@event-map/routing": "workspace:*",
     "@event-map/schedule": "workspace:*",
     "@event-map/venue-model": "workspace:*",
     "@event-map/venue-scene": "workspace:*",
