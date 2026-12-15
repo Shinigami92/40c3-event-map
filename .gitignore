@@ -1,0 +1,39 @@
+# Chat screenshots (reference material, ~88 MB)
+Indoor-Positioning-App-*.png
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / Nuxt
+node_modules/
+.nuxt/
+.output/
+.data/
+dist
+coverage/
+*.log
+
+# Playwright
+playwright-report/
+test-results/
+blob-report/
+
+# Rust
+target/
+
+# Downloaded venue/schedule data (license unclear, never commit)
+.cache/
+apps/web/public/generated/
+
+# Nuxt
+.nitro/

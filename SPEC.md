@@ -1,0 +1,1864 @@
+# SPEC.md — 40C3 Social Map
+
+## 1. Project Overview
+
+Build an open-source, privacy-focused social indoor-positioning application for the 40C3 conference in Hamburg.
+
+The application allows attendees to:
+
+- Explore an interactive 3D map of the conference venue.
+- Create an anonymous local identity without registration.
+- Connect with friends using QR codes.
+- Share their live location exclusively with accepted friends.
+- See friends moving through the venue in real time.
+- Control location-sharing permissions independently for every friend.
+
+The application should make it easier for friends to find each other at a large conference without exposing their location to strangers or requiring conventional user accounts.
+
+The project is initially intended for 40C3. It may be shut down after the event, but its architecture should allow reuse at future conferences, such as 41C3.
+
+**The primary objective is a reliable, usable application for 40C3. Do not sacrifice delivery, privacy, or security for unnecessary features.**
+
+---
+
+## 2. Important Constraints
+
+These constraints are non-negotiable.
+
+### Distribution
+
+- No Apple App Store distribution.
+- No Google Play Store distribution.
+- No Apple Developer Program membership.
+- No organization membership or Apple approval process.
+- No mandatory application installation.
+- No native application requirement for the initial event.
+
+The application must be accessible through a normal HTTPS URL.
+
+Implement it as a Progressive Web App (PWA), optimized for mobile browsers.
+
+Users should be able to open a QR code or link and immediately use the application.
+
+### Platforms
+
+| Platform            | Required functionality                                              |
+| ------------------- | ------------------------------------------------------------------- |
+| iPhone / iOS Safari | 3D map, identity, friends, foreground positioning, location sharing |
+| Android / Chrome    | 3D map, identity, friends, foreground positioning, location sharing |
+| Desktop browser     | 3D map, identity, friends, location sharing, manual positioning     |
+
+The application must not promise reliable background location tracking.
+
+Mobile browsers can suspend JavaScript, sensor processing, and WebSocket connections when an application is backgrounded or the device is locked.
+
+Location sharing is therefore foreground-only for the initial release.
+
+### Budget and infrastructure
+
+- Prefer free and open-source dependencies.
+- Keep infrastructure inexpensive.
+- Use one small EU-based VPS initially.
+- Avoid unnecessary managed services.
+- No mandatory external analytics, tracking, or telemetry services.
+
+### Open source
+
+Publish the complete application source code on GitHub.
+
+Keep deployment secrets, private keys, production credentials, and attendee data outside the public repository.
+
+Choose an appropriate open-source license. AGPL-3.0 is a reasonable default if network-use modifications should also remain open source; MIT or Apache-2.0 are alternatives.
+
+Document third-party asset and venue-data licenses separately.
+
+### Camera and photography
+
+At CCC events, photographing or filming people without consent is not acceptable. Photographing QR codes (on posters or on another attendee's screen) is fine.
+
+- The camera is used **only** to decode QR codes.
+- Camera frames are processed in memory on the device and are never stored, uploaded, or displayed after decoding.
+- Stop the camera as soon as a code has been decoded or the scanner is closed.
+- No camera-based positioning (ARKit, visual-inertial odometry, visual relocalization), and no photo or video features.
+- Every flow that uses the camera must also have a camera-free alternative.
+- iOS Safari does not provide `BarcodeDetector`. Use a maintained JavaScript decoder (for example zxing-js) that runs entirely on the device.
+
+---
+
+## 3. Product Scope
+
+### MVP features
+
+1. Interactive 3D venue map.
+2. Anonymous local user identity.
+3. QR-based friend connections.
+4. Per-friend directional sharing permissions.
+5. End-to-end encrypted location sharing.
+6. Foreground-only location updates.
+7. Real-time friend positions.
+8. Manual positioning fallback.
+9. PWA support for iOS and Android.
+10. Desktop browser support.
+11. Virtual venue and positioning simulator.
+12. Automated integration and production smoke tests.
+13. Link and short-code friend invitations, with in-person safety-number verification.
+14. Linking additional devices (for example iPhone and Mac) to the same identity.
+15. Event schedule on the map: locations show their current, upcoming and daily events (see section 6).
+
+### Explicitly out of scope for 40C3
+
+- Native iOS application.
+- Native Android application.
+- Reliable background tracking.
+- App Store or Play Store distribution.
+- Account recovery.
+- Email, telephone, or password authentication.
+- Public profiles or social feeds.
+- Publicly discoverable attendees.
+- Chat or messaging.
+- Location history.
+- Advanced indoor navigation and route planning.
+- Hardware-based positioning infrastructure.
+- Location QR checkpoints (posters at known positions used for calibration).
+- Camera-based positioning of any kind.
+- Per-device keys and revocation of individual devices (the MVP copies identity keys to linked devices; see section 9).
+- Complex multi-event administration.
+
+Do not expand the MVP without a clear reason and an explicit decision.
+
+---
+
+## 4. Recommended Technology Stack
+
+Use a monorepo.
+
+### Frontend
+
+- Nuxt 4
+- Vue 3
+- TypeScript
+- Three.js
+- PWA support
+- libsodium (for example `libsodium-wrappers`) or another vetted, maintained cryptographic library
+- Runtime schema validation for all external input (for example Zod)
+- Vitest
+- Playwright
+
+Use the browser Web Crypto API only for primitives it supports on every target browser (iOS Safari, Android Chrome, desktop browsers). Verify support before relying on Ed25519/X25519 in Web Crypto.
+
+Use a mobile-first responsive interface.
+
+The application should work well on typical iPhones, Android phones, and desktop browsers.
+
+### Backend
+
+- Rust
+- Axum
+- Tokio
+- PostgreSQL
+- SQLx
+- WebSockets
+- Serde
+- Tracing
+
+The backend is responsible for identity metadata, friendships, permissions, invitation management, and encrypted message delivery.
+
+It must not need to decrypt location messages.
+
+### Infrastructure
+
+- Docker Compose
+- Caddy or an equivalent reverse proxy
+- PostgreSQL
+- One EU-based VPS
+- HTTPS and WSS
+
+Redis is unnecessary for the initial single-instance deployment unless an actual requirement emerges.
+
+### General engineering principles
+
+- TypeScript strict mode.
+- Rust stable.
+- Pin dependencies and commit lockfiles.
+- Prefer maintained libraries over custom implementations.
+- Avoid unnecessary abstractions.
+- Keep packages small and responsibilities clear.
+- Use automated formatting, linting, and tests.
+- Document architectural decisions as ADRs in `docs/ADR/`. Create an ADR whenever an architectural decision in this specification is changed.
+- Use pnpm workspaces for the TypeScript packages and a Cargo workspace for the Rust crates.
+
+Do not introduce a second backend language or additional infrastructure without a concrete benefit.
+
+### Shared contracts between Rust and TypeScript
+
+The backend is Rust and the client is TypeScript, so API and WebSocket contracts exist in two languages.
+
+- Define REST DTOs and WebSocket message types once, in Rust, as the single source of truth.
+- Generate the TypeScript types from them (for example with `ts-rs` or `typeshare`), or generate both sides from a shared JSON Schema.
+- Commit the generated TypeScript and verify in CI that it is up to date.
+- Validate every incoming message at runtime on both sides (Serde on the server, runtime schemas on the client).
+- Never maintain hand-written duplicate type definitions on both sides.
+
+---
+
+## 5. Suggested Repository Structure
+
+```text
+40c3-social-map/
+├── apps/
+│   ├── web/                  # Nuxt 4 PWA
+│   └── server/               # Rust Axum backend
+├── packages/
+│   ├── contracts/            # TypeScript contracts generated from the Rust definitions
+│   ├── protocol/             # WebSocket message protocol
+│   ├── crypto/               # Client-side cryptographic operations
+│   ├── positioning/          # Position providers and positioning logic
+│   ├── venue-model/          # Venue representation and coordinates
+│   └── venue-3d/             # Three.js rendering components
+├── events/
+│   └── 40c3/
+│       ├── event.json
+│       └── scenarios/
+├── venue-data/
+│   └── 40c3/
+├── infrastructure/
+│   ├── docker-compose.yml
+│   └── Caddyfile
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── SECURITY.md
+│   ├── THREAT-MODEL.md
+│   ├── CRYPTOGRAPHY.md       # E2EE protocol design (reviewed before implementation)
+│   ├── PRIVACY.md            # User-facing privacy explanation
+│   ├── POSITIONING.md
+│   ├── VENUE-DATA.md         # Sources, licenses, coordinate system
+│   ├── DATA-MODEL.md
+│   ├── RUNBOOK.md            # Deployment, rollback, event-day and shutdown procedures
+│   ├── DEVELOPMENT.md
+│   └── ADR/
+├── scripts/
+├── .github/
+│   └── workflows/
+├── Cargo.toml                # Cargo workspace
+├── pnpm-workspace.yaml
+├── SPEC.md
+├── README.md
+└── LICENSE
+```
+
+Adjust this structure if there is a compelling engineering reason. Do not create packages merely to follow the example.
+
+---
+
+## 6. Venue Model and 3D Map
+
+The 3D map is one of the application's central features.
+
+It must represent the actual 40C3 venue at Messehallen Hamburg as accurately as available data permits.
+
+### Venue data
+
+Investigate available authoritative venue information before implementing the model.
+
+Potential sources include:
+
+- c3nav and its available map data.
+- OpenStreetMap.
+- Official venue floor plans.
+- Publicly available architectural plans.
+- Other legally usable venue data.
+
+Do not assume that c3nav provides a complete 3D model or all required geometry.
+
+Inspect the actual c3nav data and API before writing the adapter; never assume its data formats. The 40C3 site lists the c3nav assembly and its contacts: ask them about geometry exports and permission to reuse the data. Record every source, its license and reuse permission in `docs/VENUE-DATA.md`.
+
+Build an adapter or import pipeline that converts available source data into a generic internal venue representation.
+
+Keep source-specific import logic separate from the rendering engine.
+
+### Generic venue representation
+
+Support:
+
+- Venue boundaries.
+- Floors and levels.
+- Rooms and areas.
+- Corridors.
+- Walls and openings.
+- Doors.
+- Stairs.
+- Escalators.
+- Elevators.
+- Points of interest.
+- Coordinate transformations.
+- Floor-to-floor relationships.
+
+All positioning, simulation, and rendering components must use a consistent coordinate system.
+
+Document the coordinate system, units, origin, axis orientation, and floor elevations.
+
+### 3D map functionality
+
+Users should be able to:
+
+- View the venue in 3D.
+- Zoom and rotate the camera.
+- Select floors.
+- Show or hide individual floors.
+- Use an exploded-floor view that separates levels vertically, so stairs, escalators and elevators remain understandable.
+- Switch between overview and closer exploration.
+- Select rooms and POIs (raycasting).
+- See rooms and important areas.
+- See their own position.
+- See the positions of friends.
+- Identify the floor on which a friend is located.
+- See approximate positioning accuracy.
+
+Provide sensible camera controls for touchscreens and desktop input.
+
+### Visual requirements
+
+Prioritize clarity and usability over photorealism.
+
+The map should remain readable on mobile screens.
+
+Use simple geometry and restrained visual effects.
+
+Avoid unnecessarily expensive rendering techniques.
+
+- WebGL2 as the baseline; WebGPU only as an optional enhancement.
+- Render on demand: do not re-render continuously while the scene and camera are static.
+- Decouple rendering from position updates; a position update moves a marker and must not rebuild scene geometry.
+- Use instancing for repeated objects and keep draw calls low.
+- Load floor geometry lazily; pre-generate venue geometry at build time where practical.
+- No real-time shadows on mobile.
+
+Aim for approximately 30 FPS on representative mobile devices, but prioritize stability and responsiveness.
+
+### Event schedule
+
+Locations on the map show what is happening there, based on the official schedule (Fahrplan) and the community schedule in the Hub.
+
+#### Data sources (verified 2026-12-15)
+
+| Source | Access | Content |
+| --- | --- | --- |
+| `https://api.events.ccc.de/congress/2026/schedule.json` (also `.xml`) | Public, no authentication | frab-compatible schedule. Merges the curated Fahrplan with several community schedules (for example Sendezentrum, Hackertours, Spätverkauf). Contains rooms with GUIDs, types, capacity and hall descriptions (for example "access" → "Hall A4"), and events with GUID, title, start, duration, room, track, language, speakers, abstract and URL. Has a `version` string. |
+| `https://fahrplan.events.ccc.de/congress/2026/fahrplan/favorites/events.json` | Public | Slim event catalog (ID, slug, name, start, end, room). |
+| Hub API v2 (`https://api.events.ccc.de/congress/2026/`, OpenAPI at `/congress/2026/openapi.json`) | Requires a personal Hub token for every endpoint | Assemblies, events, rooms, projects. Location fields are free text only. |
+
+Use the public `schedule.json` as the primary source. Do not use the Hub API in the MVP, and never ask users for their Hub token or Hub account.
+
+#### Fetching and privacy
+
+- The backend fetches the schedule periodically (for example every 5 minutes, using conditional requests with `ETag`/`If-Modified-Since`). It validates and normalizes the schedule and serves it to clients as one static, cacheable document from our own origin.
+- Clients always download the **whole** schedule and filter locally. The server must never learn which locations or events a user looks at.
+- Clients do not contact external schedule servers directly; this keeps the CSP strict and avoids leaking user IPs to third parties.
+- Cache the last schedule on the device (service worker or IndexedDB), so it works offline and when the backend is unavailable. Show the schedule version and when it was last updated.
+- Do not load speaker images or event logos from external hosts in the MVP.
+
+#### Mapping schedule rooms to venue locations
+
+Schedule rooms have no coordinates, and Hub location fields are free text. However, c3nav imports Hub assemblies, rooms and projects (its `importhub` command) and registers each Hub UUID as a **location redirect slug**. These redirects are public (`/api/v2/mapdata/locationredirects/`).
+
+Resolve each schedule room in this order:
+
+1. **Manual override** from the event configuration (for example `events/40c3/schedule-mapping.json`).
+2. **Room GUID** → c3nav redirect slug → c3nav location.
+3. **Assembly GUID** of the room → c3nav redirect slug → the assembly's location (less precise, but on the right spot).
+4. Otherwise the room is unmapped.
+
+Verified with 39C3 data: steps 2 and 3 placed about 80% of all events (room GUID 50%, assembly GUID 30%). The remaining 20% came from five rooms, all of which existed in c3nav under readable slugs (for example `stage-h`, `sos-e`, `sos-d`). Official stages are not imported from the Hub by c3nav, so they always need manual entries.
+
+Manual override entries:
+
+- Key: the schedule room GUID (stable), with the room name kept for readability.
+- Value: a venue-model location ID (a room, area or POI), preferably the c3nav location slug.
+- The importer reports unmapped rooms and mappings to unknown locations. CI fails on mappings to unknown locations; unmapped rooms produce warnings, and their events are shown in a list without a map location.
+- Never guess a mapping from fuzzy name matching without human review.
+
+#### Map and UI behaviour
+
+- Locations with a running event are highlighted on the map. Events starting soon (for example within 30 minutes) are indicated differently.
+- Selecting a location shows:
+  - the current event;
+  - the next events;
+  - the day's schedule for that location.
+- Selecting an event shows its title, time, duration, language, track, speakers and abstract, plus a link to the official event page.
+- An event list and search allow jumping from an event to its location on the map, including switching to the correct floor.
+- All times use the event time zone (`Europe/Berlin`). Show cancellations and changed times when the schedule reflects them.
+- Favorites, if implemented, are stored only on the device, or in the encrypted client-state blob (section 9). Never on the server in plaintext. Favorites are not part of the MVP.
+
+#### Simulation and testing
+
+- Use committed schedule snapshots as test fixtures.
+- The simulator provides a configurable clock (for example "Day 2, 14:00"), so that "now" and "next" can be tested before the event.
+- Test time-zone handling, events crossing midnight, overlapping events, unmapped rooms and schedule updates while the app is open.
+
+#### Licensing
+
+Check the reuse terms for schedule content (abstracts, speaker names) before release. Always link to the official event pages.
+
+---
+
+## 7. Positioning Architecture
+
+Indoor positioning must be abstracted behind a common interface.
+
+Implement a `PositionProvider` abstraction.
+
+At minimum, provide:
+
+```ts
+interface Position {
+  x: number;
+  y: number;
+  floorId: string;
+  accuracyMeters: number;
+  timestamp: number;
+}
+
+interface PositionProvider {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  getCurrentPosition(): Promise<Position | null>;
+  onPositionUpdate(callback: (position: Position) => void): () => void;
+}
+```
+
+The exact interface may be adjusted to fit the implementation.
+
+### Position providers
+
+Implement:
+
+1. `RealPositionProvider`
+   - Uses available device sensors and positioning capabilities.
+   - Handles browser permission requirements.
+   - Handles sensor availability and lifecycle.
+   - Must not assume that every browser exposes identical APIs.
+
+2. `SimulatedPositionProvider`
+   - Generates synthetic movement and positioning data.
+   - Uses the same positioning pipeline as real devices.
+
+3. `ManualPositionProvider`
+   - Allows the user to select and adjust their position on the map.
+   - Works without device sensors.
+   - Provides a clear indication that the position is manually set.
+
+### Real-world positioning
+
+Investigate realistic options available in mobile browsers:
+
+- Device orientation.
+- Accelerometer.
+- Gyroscope.
+- Step detection or pedometer capabilities where available.
+- Sensor fusion.
+- Pedestrian dead reckoning (PDR).
+- Map matching against walkable venue geometry.
+- Manual calibration and correction.
+
+Browser sensor APIs may require explicit user permission, HTTPS, and foreground execution.
+
+Do not assume that iOS and Android provide identical capabilities.
+
+Do not assume that GPS or browser geolocation will provide useful indoor positioning.
+
+Excluded for the MVP:
+
+- Camera-based positioning (see "Camera and photography" in section 2).
+- Location QR checkpoints. They would require someone on site to place posters and organizer permission, and posters can be copied or moved to fake positions.
+
+Calibration is done manually on the map.
+
+### Accuracy
+
+A target of approximately 1–5 meters is desirable, but must never be presented as guaranteed.
+
+The actual accuracy depends on available sensors, calibration, device hardware, and environmental conditions.
+
+Display uncertainty rather than pretending that a position is exact.
+
+Use a visible accuracy radius or another understandable representation.
+
+If positioning becomes unreliable, indicate this to the user.
+
+### Manual fallback
+
+Manual positioning is a mandatory MVP feature.
+
+Users must be able to:
+
+- Select their current floor.
+- Tap the map to set their approximate position.
+- Adjust their position manually.
+- Continue sharing that position with friends.
+
+If automatic positioning fails at the event, the social experience must remain usable.
+
+---
+
+## 8. Virtual Development and Venue Simulation
+
+This is a core architectural requirement.
+
+The developer might not be physically present at Messehallen before or during development.
+
+The complete application must therefore be testable in a virtual 40C3 environment.
+
+Simulation is not an optional debugging feature. It is an essential part of the development and validation workflow.
+
+### 8.1 Virtual venue
+
+Use the actual venue model and coordinate system.
+
+The simulator must support:
+
+- Multiple floors.
+- Rooms and corridors.
+- Walking paths.
+- Floor transitions.
+- Stairs.
+- Escalators and elevators.
+- Stationary attendees.
+- Moving attendees.
+- Different walking speeds.
+- Changes of direction.
+- Multiple attendees moving independently.
+
+### 8.2 Simulated positioning
+
+The simulator must generate realistic positioning data.
+
+Support configurable:
+
+- Position noise.
+- Accuracy radius.
+- Position drift.
+- Delayed updates.
+- Missing readings.
+- Temporary sensor loss.
+- Sudden position corrections.
+- Different update frequencies.
+
+Simulation should be capable of reproducing both ideal and problematic positioning behavior.
+
+### 8.3 Multi-user simulation
+
+Allow multiple independent simulated attendees.
+
+Each simulated attendee should have:
+
+- An independent identity.
+- Independent cryptographic keys.
+- Independent position.
+- Independent movement behavior.
+- Independent friend relationships.
+- Independent sharing permissions.
+
+Use synthetic identities and synthetic keys only.
+
+The simulator must exercise the real application flow wherever possible.
+
+It must not bypass:
+
+- Identity management.
+- Friendship establishment.
+- Permission checks.
+- Encryption.
+- WebSocket communication.
+- Location message validation.
+- Frontend rendering.
+
+### 8.4 Network simulation
+
+Support configurable network conditions:
+
+- Latency.
+- Jitter.
+- Packet loss.
+- Delayed messages.
+- Duplicate messages.
+- Temporary disconnections.
+- Reconnection.
+- Server unavailability.
+
+This must allow realistic testing of mobile-network conditions.
+
+### 8.5 Repeatable scenarios
+
+Provide predefined scenarios, including:
+
+1. Two friends meeting in a corridor.
+2. A group of five moving between floors.
+3. One stationary attendee while another moves around them.
+4. Two friends with different directional sharing permissions.
+5. An attendee losing connectivity and reconnecting.
+6. An attendee moving through a stairwell.
+7. An attendee using an elevator.
+8. Temporary positioning failure and recovery.
+9. Multiple groups moving independently through the venue.
+10. An attendee stopping sharing while other friends remain connected.
+11. An attendee with two linked devices: a phone that shares its location and a laptop that only views.
+12. Two attendees becoming friends through a link invitation, staying unverified (no location exchange) until they confirm the safety number.
+
+Scenarios must be deterministic when supplied with the same random seed.
+
+Provide controls to start, pause, resume, reset, and accelerate simulations.
+
+### 8.6 Simulation interface
+
+Provide a development-only panel that allows the developer to:
+
+- Create simulated attendees.
+- Remove simulated attendees.
+- Select predefined scenarios.
+- Select an individual attendee.
+- Manually move an attendee.
+- Change movement speed.
+- Pause or resume movement.
+- Simulate positioning problems.
+- Simulate network problems.
+- Inspect position and floor.
+- Inspect accuracy.
+- Inspect connection state.
+- Inspect sharing permissions.
+
+The simulation panel must not be available in production builds.
+
+### 8.7 Production testing without venue access
+
+Before the event, it must be possible to validate the production deployment remotely using synthetic clients.
+
+Implement:
+
+- Automated production smoke tests.
+- Synthetic multi-user integration tests.
+- WebSocket connection and reconnection tests.
+- Encryption integration tests.
+- Authorization tests.
+- Venue model validation.
+- Mobile browser tests.
+- Health checks.
+- Operational diagnostics.
+
+The deployed production application must be tested with synthetic identities before real attendees are invited.
+
+### 8.8 Simulation limitations
+
+Simulation can validate application behavior, networking, encryption, permissions, rendering, and positioning algorithms against synthetic inputs.
+
+It cannot prove real-world indoor positioning accuracy.
+
+Do not use simulated accuracy results as evidence of actual venue performance.
+
+Clearly distinguish simulated positions from real positions in development.
+
+---
+
+## 9. Anonymous Identity
+
+There must be no conventional registration process.
+
+Users create an identity locally on their device.
+
+### Requirements
+
+- No email address.
+- No telephone number.
+- No password.
+- No real name.
+- No social login.
+- No mandatory profile information.
+- No account recovery.
+
+### Identity creation
+
+On first launch:
+
+1. Generate a random identity ID with a cryptographically secure random generator.
+2. Generate an identity signing key pair (Ed25519).
+3. Generate an encryption key pair (X25519).
+4. Store the private keys locally.
+5. Register the public keys with the backend.
+
+A display name and an avatar are optional. They are visible only to accepted friends and must never be required. Avatars are chosen from presets or generated (for example from the key fingerprint). No photo uploads. Users can also assign a local label to each friend, which never leaves their device.
+
+### Local key storage
+
+- Never upload private keys or send private key material to the backend.
+- Never write private keys to logs or error reports.
+- Prefer non-extractable Web Crypto keys where the selected primitives support them on all target browsers.
+- Otherwise store key material in IndexedDB. Never store keys or session credentials in `localStorage`.
+- Account for browser storage being cleared or evicted (for example by iOS storage eviction for sites not added to the home screen), and explain this to the user.
+
+### No recovery
+
+If a user loses their local identity and keys, their identity is permanently lost.
+
+There is no email, phone, password, administrator or server-side key-backup recovery.
+
+A linked device (see below) keeps the identity usable if one device is lost. This is the user's own copy, not a recovery service.
+
+Before identity creation is finalized, the UI must explain this, and the user must explicitly acknowledge that losing local data means creating a new identity and reconnecting with friends.
+
+### Linked devices
+
+A user can use the same identity on several devices, for example an iPhone and a Mac.
+
+For the MVP, linking **copies the identity keys** to the new device. Per-device keys signed by the identity key are a possible later improvement (see "Known limitations" below).
+
+#### Linking flow
+
+The new device displays a QR code and an existing device scans it. This also works when the new device is a laptop: the phone scans the laptop's screen.
+
+1. On the new device, the user chooses "Link to an existing identity". The new device generates an ephemeral X25519 key pair and requests a short-lived pairing session from the server (about 2 minutes, single use).
+2. The new device displays a QR code containing the pairing ID and its ephemeral public key. It also displays a short pairing code for the camera-free path.
+3. On the existing device, the user opens "Settings → Devices → Link a new device" and scans the QR code (or types the pairing code).
+4. Both devices display a short confirmation code derived from both ephemeral public keys. The user confirms on both devices that the codes match; a mismatch aborts the linking.
+5. The existing device encrypts a transfer bundle for the ephemeral public key and sends it through the server. The bundle contains:
+   - the identity keys;
+   - the pinned friend fingerprints and verification states;
+   - local friend labels and per-friend settings.
+6. The new device decrypts the bundle, stores the keys locally and authenticates with the normal challenge-response protocol. The pairing session is destroyed.
+
+Requirements:
+
+- The server only relays ciphertext; it can never read the transfer bundle.
+- Identity keys must never travel inside a URL, a link or a QR code.
+- The camera-free path must use the same confirmation-code check as the QR path.
+- Linking can only be started from the dedicated Devices screen. The friend-invitation scanner must reject linking QR codes, and the linking scanner must reject invitation QR codes.
+- Before sending the bundle, the existing device shows a clear warning: "This gives the other device full control of your identity. Only continue if it is your own device."
+
+#### Sync between linked devices
+
+Pinned fingerprints, labels and per-friend settings change after linking (for example, when a friend is added on the phone). Sync them through an **encrypted client-state blob** stored on the server:
+
+- Encrypted and signed with the identity keys, so the server can neither read nor forge it.
+- Versioned with a monotonically increasing counter. Clients reject older versions, so the server cannot hide a key change by serving an old copy.
+- Merged per friend; on conflicts, the newer change wins.
+
+Friendships and permissions that the server already stores as metadata do not need to be in the blob, but pinned fingerprints and verification states must be, because the server must never be trusted for them.
+
+#### Location with multiple devices
+
+- Each device has its own device ID, session and presence.
+- Each device has a "share my location from this device" setting. It is on by default for the first device and off for linked devices.
+- If several devices of the same identity share, friends see one marker based on the most recent fresh update.
+
+#### Known limitations
+
+- Because linked devices hold the same keys, a lost or stolen linked device cannot be revoked individually. The only remedy is to create a new identity and ask friends to remove the old one. Document this in `docs/PRIVACY.md` and in the linking warning.
+- The server learns how many devices an identity uses.
+
+### Authentication protocol
+
+Use challenge-response authentication with the identity signing key:
+
+1. The client requests an authentication challenge.
+2. The server generates a short-lived, single-use random nonce.
+3. The client signs the nonce (bound to a fixed context string and the server origin) with its private signing key.
+4. The server verifies the signature against the registered public key and invalidates the nonce.
+5. The server issues a short-lived session credential.
+
+Requirements:
+
+- Hold the session credential in a `Secure`, `HttpOnly`, `SameSite` cookie.
+- Protect all state-changing requests against CSRF.
+- Authenticate the WebSocket handshake with the same session.
+- Never use a permanent bearer token stored in `localStorage`.
+- Challenges must expire quickly and must not be replayable.
+- Sessions must expire and be revocable.
+
+---
+
+## 10. Friend Connections
+
+Friends connect using QR codes.
+
+There must be no public user directory or attendee discovery.
+
+### Invitation flow
+
+Key verification must work in **both** directions. If only B scans A, then A receives B's public key from the server, and a malicious server could substitute it. The flow therefore requires a scan in each direction:
+
+1. User A opens the friend invitation screen.
+2. The application creates a short-lived invitation on the server.
+3. User A displays a QR code containing the invitation token and A's public-key fingerprint.
+4. User B scans A's QR code. B's client fetches A's public keys, checks them against the scanned fingerprint and pins them.
+5. User B's client displays a response QR code containing B's public-key fingerprint and a reference to the invitation.
+6. User A scans B's response QR code. A's client fetches B's public keys, checks them against the scanned fingerprint and pins them.
+7. Both users confirm the connection.
+8. The friendship becomes active, and sharing follows the default and per-friend permissions.
+
+### Link and short-code invitations
+
+Users can also invite friends without a camera:
+
+- **Link:** User A shares an invitation link through any channel (a messenger, email, etc.).
+- **Short code:** User A reads out or shows a short code, which User B types in.
+
+A friendship created this way is **unverified**, because the link or code passed through a channel that may be untrusted. Both clients display a safety number derived from both public keys, as in established messengers. The users compare it in person (on screen or read aloud) and both confirm. Until then:
+
+- No locations are exchanged.
+- The friend is clearly marked as unverified.
+
+The same safety-number check is also the fallback when a second QR scan is impractical.
+
+Short codes need enough entropy to resist guessing within their lifetime (at least about 40 bits, for example 8 base32 characters), and code redemption must be strictly rate-limited.
+
+### Scanner and URL rules
+
+- Put the invitation token and fingerprint in the URL fragment (`#…`), so they never appear in HTTP requests, proxy logs or `Referer` headers. The client submits the token through the API.
+- Use an in-app QR scanner. On iOS, the system Camera app opens links in Safari, whose storage is separate from the Home Screen PWA (see section 17).
+- If an invitation link opens in a browser context without an identity, do not silently create a new identity. Explain that the identity may live in the installed app, and show the short code so the user can enter it there.
+
+### Invitation requirements
+
+- Cryptographically random, single-use invitation tokens.
+- Expiration after approximately five minutes.
+- Invalidated immediately after use.
+- Only a hash of the token is stored on the server.
+- Rate-limited creation and redemption.
+- Never put private keys, persistent account secrets or a permanent account identifier in invitation URLs or QR codes.
+- Users can regenerate an invitation at any time.
+
+Scanning a QR code must never by itself establish a friendship or grant location access, and no location may be exposed during the invitation process.
+
+### Key verification
+
+The QR-based connection process must establish a trustworthy association between the identities and their public keys.
+
+The server must not be able to silently substitute public keys. Clients pin each friend's public-key fingerprint and never trust a different key merely because the backend returned it.
+
+Show each friend's key fingerprint (or safety number) and verification status in the friend details view.
+
+If an existing friend's public key changes unexpectedly, suspend location sharing with that friend and require re-verification in person.
+
+### Friendship management
+
+Users must be able to:
+
+- View their friends.
+- Accept or reject invitations.
+- Remove friends.
+- Block unwanted invitations.
+- Revoke existing friendships.
+
+A removed friendship must immediately stop future location delivery.
+
+Already received locations cannot be cryptographically recalled.
+
+---
+
+## 11. Directional Sharing Permissions
+
+Sharing permissions are independent in both directions.
+
+For every friendship, support:
+
+- `shareMyLocation`
+- `allowViewingTheirLocation`
+- `shareOnlyWhileActive`
+- `locationPrecision`
+
+The precise schema can be adjusted as long as the semantics remain intact.
+
+### Default behavior
+
+Location sharing should be active by default once a friendship is accepted.
+
+However, this does not mean sharing with everyone.
+
+Sharing is permitted only with accepted friends for whom the sender has enabled sharing.
+
+The sender must also have the relevant receiving relationship and authorization established.
+
+Location sharing is active only while the application is running in the foreground.
+
+### Examples
+
+| User A          | User B                 | Result                  |
+| --------------- | ---------------------- | ----------------------- |
+| Shares location | Allows viewing         | B can see A             |
+| Does not share  | Allows viewing         | B cannot see A          |
+| Shares location | Does not allow viewing | B cannot see A          |
+| Shares location | Shares location        | Both can see each other |
+
+### Server-side authorization
+
+The server may relay a location message from a sender to a recipient only if **all** of these are true:
+
+1. An accepted, key-verified friendship exists between them.
+2. The sender allows sharing with that recipient.
+3. The recipient allows viewing the sender.
+4. The sender has an active sharing session.
+5. The message is fresh (within the maximum accepted message age).
+6. The recipient is authenticated and connected.
+
+If any condition fails, the recipient receives no location information.
+
+Enforce this on the backend, not only in the frontend. Never rely on client-side filtering for authorization. The server must not accept arbitrary recipient lists supplied by a client without checking each recipient against these conditions, even though the client encrypts only for authorized recipients.
+
+### Location precision
+
+Support two modes per friend:
+
+- `precise`: the full estimated position and floor.
+- `approximate`: intentionally reduced precision (for example, snapped to the room/area or to a coarse grid on the correct floor).
+
+Reduce precision on the sender's device **before** encryption. Never transmit a precise position and merely display it less precisely.
+
+### Changing permissions
+
+Users must be able to change permissions at any time.
+
+Permission changes must take effect immediately. Revoking a permission must immediately stop delivery and clear any ephemeral ciphertext held for that relationship on the server, as well as any cached decrypted position on the recipient's client.
+
+The UI must clearly communicate whether the user is currently sharing their location and with whom.
+
+Provide an obvious global stop-sharing control.
+
+---
+
+## 12. End-to-End Encryption
+
+E2EE is mandatory for the MVP.
+
+The server must never receive plaintext coordinates.
+
+### Security model
+
+- Cryptographic operations happen on clients.
+- Private keys never leave the device.
+- Location updates are encrypted for authorized recipients.
+- The server relays encrypted messages.
+- The server cannot decrypt location data.
+- No plaintext coordinates are stored in PostgreSQL.
+- No plaintext coordinates are written to logs.
+
+### Cryptographic implementation
+
+Use established, maintained cryptographic libraries.
+
+Potential building blocks include:
+
+- Ed25519 for digital signatures.
+- X25519 for key agreement.
+- Authenticated encryption using a vetted implementation.
+- libsodium or another appropriate, maintained library.
+
+Do not invent cryptographic algorithms or protocols.
+
+Use a well-reviewed protocol design rather than composing primitives casually.
+
+The implementation must provide:
+
+- Confidentiality.
+- Message integrity.
+- Sender authentication.
+- Replay protection.
+- Message sequence handling.
+- Key verification.
+- Safe handling of key changes.
+- Recipient-specific authorization.
+
+Use timestamps, sequence numbers, and session identifiers where appropriate.
+
+### Protocol design gate
+
+Before implementing any E2EE code, write `docs/CRYPTOGRAPHY.md` covering:
+
+- Key generation and storage.
+- Key verification and pinning.
+- Message encryption and signatures.
+- Replay protection.
+- Key changes.
+- Friend revocation.
+- Multiple-recipient delivery.
+- Protocol versioning.
+- Known limitations, including forward secrecy.
+
+Have that design reviewed before proceeding with the cryptographic implementation.
+
+### Message format
+
+For each location update:
+
+1. Build the location payload, applying the per-recipient precision.
+2. Encrypt the payload separately for each authorized recipient.
+3. Sign the envelope (ciphertext plus routing and protocol metadata) with the sender's signing key.
+4. Send the envelopes over WSS.
+5. The server checks authentication and authorization, then relays the ciphertext without decrypting it.
+6. Recipients verify the signature, check freshness and sequence, then decrypt locally.
+
+Example logical structures:
+
+```ts
+interface LocationPayload {
+  version: 1;
+  floorId: string;
+  x: number;
+  y: number;
+  accuracyMeters: number;
+  source: "real" | "manual" | "simulated";
+  timestamp: number;
+  sequence: number;
+  sessionId: string;
+}
+
+interface EncryptedLocationEnvelope {
+  protocolVersion: 1;
+  senderId: string;
+  recipientId: string;
+  sessionId: string;
+  sequence: number;
+  timestamp: number;
+  ciphertext: string;
+  signature: string;
+}
+```
+
+Payloads contain only what is needed to display the position. Never include raw sensor data.
+
+Rules:
+
+- Version the protocol from the first release.
+- Never silently downgrade encryption or accept unversioned messages.
+- Reject invalid signatures, stale messages and non-increasing sequence numbers.
+- TLS remains mandatory; E2EE does not replace transport encryption.
+
+### Multiple recipients
+
+A sender may have multiple friends authorized to receive their location.
+
+Encrypt location updates separately for each authorized recipient, or use another properly designed group-encryption approach.
+
+Do not introduce custom group cryptography merely to optimize message size.
+
+### Important security limitation
+
+A basic public-key encryption construction does not automatically provide forward secrecy.
+
+Document the security properties and limitations of the chosen protocol.
+
+If a suitable established protocol can provide forward secrecy without jeopardizing delivery, prefer it.
+
+Otherwise, document the limitation explicitly.
+
+### Release requirement
+
+Do not enable real public location sharing if the cryptographic implementation has not been tested and its security properties reviewed.
+
+Before public release, the protocol and key-management implementation must be reviewed by someone other than the implementer. Do not describe the product as audited or "fully secure" unless such a review has actually happened.
+
+A limited demo is preferable to an insecure public location-sharing system.
+
+---
+
+## 13. Real-Time Communication
+
+Use WebSockets for real-time updates.
+
+### Requirements
+
+- Authenticated WebSocket sessions.
+- Authorization checks for every recipient.
+- Encrypted location messages.
+- Heartbeats.
+- Reconnection.
+- Stale-position detection.
+- Message size limits.
+- Rate limits.
+- Session expiration.
+
+Suggested initial parameters:
+
+| Parameter                | Initial value |
+| ------------------------ | ------------: |
+| Presence heartbeat       |     5 seconds |
+| Location updates         |   1–2 seconds |
+| Presence TTL             |    15 seconds |
+| Stale position threshold |    15 seconds |
+| Max accepted message age |    15 seconds |
+| Invitation lifetime      |     5 minutes |
+
+These are initial tuning values, not immutable requirements.
+
+Avoid unnecessary updates when a user is stationary.
+
+Do not persist location history.
+
+Use ephemeral in-memory state for current presence and message delivery.
+
+When an attendee disconnects or stops sharing, their position should disappear after the configured expiration period.
+
+Missing heartbeats mean loss of presence. Never assume a suspended client is still sharing.
+
+The server must validate, for every message:
+
+- Sender authentication and ownership of the session.
+- The authorization conditions in section 11.
+- Message age and sequence progression.
+- Rate limits and payload size limits.
+
+Lifecycle:
+
+- On connect: authenticate, then synchronize friend presence.
+- On a permission change: invalidate the affected routing state immediately.
+- On disconnect: mark presence as potentially stale.
+- On TTL expiry: remove presence and any held ciphertext.
+
+A server restart must never restore old presence or location messages.
+
+Presence, sessions and sequence numbers are tracked per device. A linked device uses its own session ID, so its sequence numbers are independent of the identity's other devices.
+
+If the backend is unavailable (including after the event shutdown), clients reconnect with exponential backoff instead of retrying endlessly at a fixed rate, and must never show sharing as active while disconnected.
+
+---
+
+## 14. Backend Data Model
+
+PostgreSQL should contain only the metadata required for the application.
+
+Potential entities:
+
+### Identity
+
+- Random identity ID.
+- Public signing key.
+- Public encryption key.
+- Public-key fingerprint.
+- Creation timestamp.
+- Relevant key and protocol version information.
+- Optional display name.
+- Optional avatar (a preset or generated identifier, never an uploaded image).
+
+No email, phone number, real-name or password fields.
+
+### Friendship
+
+- Friendship ID.
+- Participating identities (enforce uniqueness of the unordered pair).
+- Friendship status.
+- Key verification status.
+- Creation and acceptance timestamps.
+
+### Friend permissions
+
+- Friendship ID.
+- Sender identity.
+- Recipient identity.
+- Sharing permission.
+- Viewing permission.
+- Precision preference.
+
+### Invitation
+
+- Invitation token hash.
+- Creator identity.
+- Expiration timestamp.
+- Consumed timestamp (single use).
+- Kind: QR, link or short code.
+
+Delete expired invitations periodically.
+
+### Device
+
+- Device ID.
+- Identity ID.
+- Optional user-chosen label (visible only to the owner).
+- Creation and last-seen timestamps.
+
+### Encrypted client state
+
+- Identity ID.
+- Version counter.
+- Ciphertext.
+- Signature.
+- Update timestamp.
+
+Device pairing sessions are ephemeral (in memory, about 2 minutes) and are never persisted.
+
+Do not persist:
+
+- Private keys.
+- Plaintext coordinates.
+- Raw sensor data.
+- Location history.
+- Real names.
+- Email addresses.
+- Telephone numbers.
+
+Presence and encrypted messages should be ephemeral.
+
+Define appropriate cleanup behavior for expired invitations, sessions, and friendships.
+
+---
+
+## 15. Privacy and Security
+
+Privacy is a fundamental product requirement.
+
+### Data minimization
+
+Collect only what is required to provide the application.
+
+Avoid analytics and third-party tracking.
+
+Do not load unnecessary external fonts, scripts, or trackers.
+
+Do not store location history.
+
+### Logging
+
+Never log:
+
+- Coordinates or plaintext location payloads.
+- Sensor readings.
+- Private keys.
+- Invitation tokens.
+- Session secrets or cookies.
+- Authentication challenges and signatures.
+- Full encrypted payloads.
+
+Logs contain only the operational metadata needed to run the service. Avoid persistent IP logging: disable or redact the reverse proxy's access logs (Caddy logs client IPs by default) and review the hosting provider's defaults. Never include location data in error reports.
+
+### Entry points and posters
+
+QR codes on posters and flyers only open the website.
+
+- Every poster uses the same plain URL. No per-poster query parameters or paths: they would tell the server where someone was standing when they opened the site.
+- Poster QR codes never set or reveal a position.
+
+### Network security
+
+- HTTPS only.
+- WSS only.
+- HSTS.
+- Secure cookie settings where cookies are used.
+- Appropriate Content Security Policy.
+- Strict CORS policy.
+- CSRF protection where applicable.
+- Rate limiting.
+- Payload size limits.
+- Input validation.
+- Authentication and authorization on every relevant endpoint.
+
+### Infrastructure
+
+- Keep PostgreSQL inaccessible from the public internet.
+- Use separate application and database credentials.
+- Protect secrets outside the repository.
+- Apply least-privilege permissions.
+- Keep dependencies updated.
+- Backups must not retain sensitive data longer than necessary.
+
+### Threat model
+
+Document at least the following threats:
+
+- Malicious attendees trying to discover another user's location.
+- Malicious attendees trying to impersonate a friend.
+- Unauthorized location access.
+- QR invitation theft.
+- Public-key substitution by a malicious or compromised server.
+- Replay attacks.
+- WebSocket authorization bypass.
+- Server compromise.
+- Database compromise.
+- Unauthorized access to operational logs.
+- Device compromise or theft.
+- Browser storage loss or eviction.
+- Malicious dependencies (supply chain).
+- Metadata exposure.
+- Accidental production exposure of development features.
+- Device-linking phishing: tricking a user into scanning an attacker's linking QR code, which would hand over the identity keys.
+- A lost or stolen linked device, which cannot be revoked individually in the MVP.
+- Fake posters or QR codes pointing to look-alike sites.
+- Camera misuse: frames being stored or transmitted.
+
+For each threat, document mitigations and residual risks.
+
+### Anonymity limitations
+
+The application provides pseudonymous identities, not absolute anonymity.
+
+The hosting provider, reverse proxy, or network infrastructure may observe IP addresses and connection metadata.
+
+Explain this honestly in the privacy documentation.
+
+E2EE protects location content from the application server, but does not hide all communication metadata.
+
+### Privacy transparency
+
+`docs/PRIVACY.md` and the in-app privacy screen must clearly explain:
+
+- What data is stored, and for how long.
+- What data is transmitted.
+- What friends can see.
+- When location sharing is active.
+- What happens when the app is backgrounded or suspended.
+- That the server relays encrypted location messages but cannot decrypt them.
+- That network metadata (IP addresses, timing, who talks to whom) remains visible to the server and infrastructure providers.
+- That recipients can remember or record positions they have already received.
+- That account recovery is impossible.
+
+---
+
+## 16. User Interface
+
+The UI should be optimized for quick use during a busy conference.
+
+Avoid unnecessary configuration screens and complicated workflows.
+
+### Main screen
+
+The primary screen should be the 3D venue map.
+
+Show:
+
+- The user's current position.
+- Friends' positions.
+- Friend names or locally assigned labels.
+- Floor information.
+- Positioning accuracy.
+- Connection state.
+- Sharing state.
+
+Provide fast access to:
+
+- Friend list.
+- QR invitation.
+- Sharing permissions.
+- Manual positioning.
+- Settings.
+
+### Friend list
+
+Show:
+
+- Friend identity or locally assigned name.
+- Current floor.
+- Last known position status.
+- Connection status.
+- Whether location sharing is active.
+
+Do not imply that a stale position is current.
+
+### Friend details
+
+Show the friend's key fingerprint or safety number, its verification status, and the per-friend controls: outgoing sharing, incoming visibility and precision.
+
+Unverified friends (from link or short-code invitations) are clearly marked, with a prominent action to compare the safety number.
+
+### Devices
+
+Settings contain a Devices screen that:
+
+- Lists the identity's linked devices with their labels and last-seen time.
+- Starts linking a new device (see section 9).
+- Controls "share my location from this device" for the current device.
+- Explains that a lost linked device cannot be revoked individually.
+
+### Onboarding
+
+Keep onboarding short, but explain:
+
+1. Anonymous identity creation.
+2. That losing local data means irrecoverable identity loss (explicit acknowledgment required).
+3. QR-based friend connections and in-person verification.
+4. Active-by-default sharing with accepted friends, and how to stop it.
+5. Foreground-only sharing on mobile browsers.
+6. E2EE and its limitations (metadata, recipients can retain what they received).
+7. Why motion-sensor permissions are requested.
+8. That the camera is used only to read QR codes.
+
+On iOS, if the app is running in a Safari tab, recommend adding it to the Home Screen **before** creating the identity (see section 17). Offer "Link to an existing identity" as an alternative to creating a new one.
+
+Request sensor permissions only when they are needed, in response to a user gesture (iOS requires this), and handle denial gracefully.
+
+### Positioning indicators
+
+Distinguish between:
+
+- Real sensor-based positioning.
+- Manual positioning.
+- Simulated positioning.
+
+Clearly show when positioning is unavailable or inaccurate.
+
+### Mobile usability
+
+- Touch-friendly controls.
+- Minimal navigation depth.
+- Responsive layout.
+- Avoid tiny buttons.
+- Avoid unnecessarily complex gestures.
+- Keep the map usable in portrait orientation.
+
+---
+
+## 17. PWA and Browser Lifecycle
+
+The application must account for mobile browser lifecycle limitations.
+
+### Requirements
+
+- Installable PWA where supported.
+- Works without installation.
+- HTTPS.
+- Service worker for application assets.
+- Appropriate offline fallback.
+- Clear connection status.
+- WebSocket reconnection.
+- Sensor permission handling.
+- Foreground-only location sharing.
+
+Do not promise that location tracking continues when:
+
+- The browser is backgrounded.
+- The screen is locked.
+- The browser process is suspended.
+- The operating system terminates the application.
+
+When the application resumes, it must:
+
+1. Re-establish the connection.
+2. Validate the session.
+3. Re-check sharing permissions.
+4. Refresh current positioning.
+5. Resume location updates if authorized.
+
+Use the Screen Wake Lock API only as an optional convenience where supported. It must not be treated as a guarantee of continued execution.
+
+### iOS storage separation
+
+On iOS, a Home Screen PWA and Safari tabs have **separate storage**. An identity created in Safari is not available in the installed app, and vice versa. Links opened from other apps or from the system Camera app open in Safari.
+
+- Detect whether the app runs standalone (`display-mode: standalone` / `navigator.standalone`).
+- Recommend installing to the Home Screen before creating an identity.
+- Never silently create a second identity when a link opens in a context without one (see section 10).
+- Device linking (section 9) can move an identity between contexts if needed.
+- Safari may evict storage for sites that are not on the Home Screen after a period without use. Explain this risk to users who stay in Safari.
+
+---
+
+## 18. Event Configuration and Reusability
+
+Separate the generic application from the event-specific configuration.
+
+Example:
+
+```ts
+interface EventConfig {
+  id: string;
+  name: string;
+  venueId: string;
+  startsAt: string;
+  endsAt: string;
+
+  timeZone: string;
+
+  schedule?: {
+    sources: string[]; // for example the public schedule.json URL
+    roomMapping: string; // path to the room → venue location mapping
+    refreshIntervalSeconds: number;
+  };
+
+  features: {
+    locationSharing: boolean;
+    friendConnections: boolean;
+    threeDimensionalMap: boolean;
+    manualPositioning: boolean;
+    schedule: boolean;
+  };
+}
+```
+
+Keep venue geometry, POIs, event metadata, and simulation scenarios outside the core application logic.
+
+The application should not contain hardcoded assumptions that only make sense for 40C3.
+
+A future event should ideally require a new event configuration and venue dataset rather than a new application implementation.
+
+---
+
+## 19. Deployment and Operations
+
+Use a small EU-based VPS.
+
+Initial deployment:
+
+```text
+Internet
+   |
+   v
+Caddy / Reverse Proxy
+   |
+   +---- Nuxt PWA
+   |
+   +---- Rust Axum API
+              |
+              +---- PostgreSQL
+              |
+              +---- Ephemeral presence
+```
+
+Use Docker Compose for deployment.
+
+### Operational requirements
+
+- HTTPS.
+- Automated container restart.
+- Database migrations.
+- Health endpoint.
+- Readiness checks.
+- Structured logs.
+- Basic resource monitoring.
+- Backup and restore documentation.
+- Deployment documentation.
+- Rollback instructions.
+- Environment variable documentation.
+- Load testing against the expected event concurrency.
+- An event-day runbook (`docs/RUNBOOK.md`).
+- Graceful shutdown.
+- Session expiration.
+- Clear handling of backend unavailability.
+
+Backups contain only persistent metadata, never location data.
+
+Health endpoints must not expose secrets, attendee information, or internal infrastructure details.
+
+Do not log private location data.
+
+### Event shutdown
+
+The application may be shut down after 40C3.
+
+Provide a documented shutdown procedure:
+
+1. Announce the planned shutdown.
+2. Stop accepting new invitations.
+3. Stop location-sharing sessions.
+4. Notify connected clients where possible.
+5. Disable the event.
+6. Delete production identity, friendship, and invitation data according to the documented retention policy.
+7. Remove database backups containing data that is no longer meant to be retained.
+8. Decommission infrastructure.
+9. Keep the public source repository available.
+
+Production user data and public source code must remain separate.
+
+---
+
+## 20. Testing Strategy
+
+Testing is required at multiple levels.
+
+### Unit tests
+
+Test:
+
+- Coordinate transformations.
+- Venue model validation.
+- Position providers.
+- Movement simulation.
+- Map matching.
+- Permission evaluation.
+- Cryptographic message handling.
+- Protocol validation.
+- Expiration behavior.
+
+### Integration tests
+
+Test:
+
+- Identity creation.
+- QR invitation lifecycle.
+- Friendship establishment.
+- Permission changes.
+- Encrypted location delivery.
+- Unauthorized delivery rejection.
+- WebSocket lifecycle.
+- Reconnection.
+- Stale-position cleanup.
+
+### End-to-end tests
+
+Use Playwright where appropriate.
+
+Test:
+
+- Initial application startup.
+- Identity creation.
+- Friend invitations.
+- Friendship acceptance.
+- Sharing permissions.
+- Location display.
+- Manual positioning.
+- Map interactions.
+- Mobile layouts.
+- Error states.
+
+### Security tests
+
+Test explicitly that:
+
+1. An unrelated user cannot receive another user's location.
+2. A friend receives nothing when the sender disables sharing.
+3. A friend receives nothing when their own viewing permission is disabled.
+4. A revoked friend receives no subsequent updates.
+5. The backend cannot decrypt location messages.
+6. A substituted public key is detected and suspends sharing.
+7. Replayed or out-of-sequence messages are rejected.
+8. Expired or consumed invitations cannot be reused.
+9. Forged sender signatures are rejected.
+10. Authentication challenges cannot be replayed.
+11. Expired presence is never exposed as live.
+12. A client-supplied recipient list cannot bypass authorization.
+13. Approximate precision is applied before encryption.
+14. Unverified friends (link or short-code invitations) receive no locations until the safety number is confirmed.
+15. Short-code redemption is rate-limited and codes expire.
+16. The server cannot read the device-linking transfer bundle.
+17. A confirmation-code mismatch aborts device linking, and pairing sessions expire and cannot be reused.
+18. The friend scanner rejects linking QR codes and the linking scanner rejects invitation QR codes.
+19. Clients reject an older version of the encrypted client-state blob.
+20. Invitation tokens never appear in HTTP request paths, query strings or logs.
+21. No camera frames are persisted or transmitted.
+
+### Simulation tests
+
+Use deterministic scenarios to validate the entire application.
+
+Include multiple simulated clients communicating through the real backend.
+
+### Browser compatibility
+
+Test representative versions of:
+
+- iOS Safari.
+- Android Chrome.
+- Desktop Chrome.
+- Desktop Firefox.
+- Desktop Safari where available.
+
+Pay particular attention to sensor permission differences and browser lifecycle behavior.
+
+---
+
+## 21. Development Workflow and Priorities
+
+Do not attempt to implement everything simultaneously.
+
+Use small, independently testable milestones.
+
+### Phase 0 — Technical validation
+
+- Inspect available 40C3 venue data.
+- Establish coordinate conventions.
+- Validate the proposed technology stack.
+- Define the security threat model.
+- Write `docs/CRYPTOGRAPHY.md` (the E2EE protocol design) and get it reviewed.
+- Create the monorepo.
+- Set up Rust → TypeScript contract generation with a CI freshness check.
+- Establish CI and development tooling.
+
+Identify technical blockers early.
+
+### Phase 1 — Venue and 3D map
+
+- Import or construct the venue model.
+- Render floors, rooms, and corridors.
+- Implement floor selection.
+- Implement camera controls.
+- Validate coordinate transformations.
+- Create the first virtual venue.
+
+- Import the public schedule and create the room → venue location mapping.
+- Show current and upcoming events on map locations.
+
+The 3D map must be usable without any backend. For backend-free development, the schedule can be loaded from a committed snapshot.
+
+### Phase 2 — Simulation foundation
+
+- Implement `SimulatedPositionProvider`.
+- Implement `ManualPositionProvider`.
+- Create synthetic attendees.
+- Implement deterministic movement scenarios.
+- Add the development simulation panel.
+- Verify that positions render correctly on the actual venue model.
+
+This phase should make it possible to develop without physical access to Messehallen.
+
+### Phase 3 — Real positioning
+
+- Implement `RealPositionProvider`.
+- Investigate browser sensor support.
+- Implement available sensor integration.
+- Implement positioning and map matching.
+- Display accuracy and uncertainty.
+- Implement manual fallback.
+
+Do not block the rest of the application on achieving ideal indoor positioning accuracy.
+
+### Phase 4 — Identity and friendships
+
+- Implement anonymous identity creation with the no-recovery acknowledgment.
+- Implement local key storage.
+- Implement challenge-response authentication and sessions.
+- Implement QR invitations.
+- Implement mutual key verification (two-way scan or safety number).
+- Implement link and short-code invitations with the unverified state.
+- Implement device linking and the encrypted client-state sync.
+- Implement friendship lifecycle.
+- Implement directional permissions.
+
+### Phase 5 — Encryption and real-time communication
+
+- Implement the established cryptographic protocol.
+- Implement encrypted location messages.
+- Implement authorization.
+- Implement WebSockets.
+- Implement presence and expiration.
+- Integrate multiple simulated clients.
+
+Do not skip cryptographic testing to save time.
+
+### Phase 6 — Production hardening
+
+- Implement security controls.
+- Test mobile browser behavior.
+- Test network failures.
+- Run automated end-to-end tests.
+- Verify production configuration.
+- Remove development-only functionality from production builds.
+- Verify operational diagnostics.
+
+### Phase 7 — Event deployment
+
+- Deploy to EU infrastructure.
+- Validate the deployed application with synthetic clients.
+- Test on real iOS and Android devices remotely.
+- Verify the venue model.
+- Verify the manual positioning fallback.
+- Confirm that no simulation functionality is accidentally exposed.
+- Prepare the shutdown procedure.
+
+---
+
+## 22. Acceptance Criteria
+
+The application is ready for its initial production release only when the following conditions are satisfied.
+
+### Venue and map
+
+- [ ] The actual 40C3 venue model is available.
+- [ ] Coordinate conventions are documented.
+- [ ] Multiple floors are represented correctly.
+- [ ] The 3D map works on representative mobile devices.
+- [ ] Friends can be displayed at the correct map coordinates.
+- [ ] Locations show current and upcoming events from the official schedule.
+- [ ] Every schedule room is either mapped to a venue location or listed as unmapped; no mapping points to an unknown location.
+- [ ] The schedule works offline from the device cache and shows its version and last update.
+- [ ] The server cannot tell which events or locations a user looks at.
+
+### Simulation
+
+- [ ] Development works without physical access to Messehallen.
+- [ ] Multiple simulated attendees can move independently.
+- [ ] Simulated attendees use the actual venue coordinate system.
+- [ ] Positioning imperfections can be reproduced.
+- [ ] Network problems can be simulated.
+- [ ] Friendship and encrypted sharing work between synthetic clients.
+- [ ] Scenarios are deterministic and reproducible.
+- [ ] Simulation controls are absent from production builds.
+
+### Identity and privacy
+
+- [ ] No conventional registration is required.
+- [ ] Users explicitly acknowledge that identity loss is irrecoverable.
+- [ ] Private keys never leave the client and are not stored in `localStorage`.
+- [ ] Authentication uses challenge-response; challenges cannot be replayed.
+- [ ] QR-based friendships work.
+- [ ] Public-key verification is mutual, and a substituted key is detected.
+- [ ] `docs/CRYPTOGRAPHY.md` exists and has been reviewed.
+- [ ] Directional sharing permissions are enforced server-side.
+- [ ] Approximate precision is applied before encryption.
+- [ ] Unauthorized users cannot access location updates.
+- [ ] Replayed and forged messages are rejected.
+- [ ] No plaintext coordinates are stored or logged.
+- [ ] Reverse-proxy logs do not persist client IPs or secrets.
+- [ ] A server restart does not restore old locations.
+- [ ] Users can stop sharing immediately.
+- [ ] Friends can be added by link or short code; they stay unverified and receive no locations until the safety number is confirmed.
+- [ ] An identity can be linked to a second device (for example iPhone → Mac) with a matching confirmation code, and pinned fingerprints sync between devices.
+- [ ] The camera is used only for QR decoding, and every camera flow has a camera-free alternative.
+- [ ] Poster QR codes contain one plain URL without location or tracking information.
+- [ ] On iOS, Safari and the Home Screen PWA storage split is handled without silently creating duplicate identities.
+
+### Positioning
+
+- [ ] Real positioning is supported where browser capabilities permit.
+- [ ] Positioning accuracy and uncertainty are visible.
+- [ ] Manual positioning works.
+- [ ] Users can continue using the social experience without automatic positioning.
+- [ ] The application does not promise background tracking.
+
+### Production
+
+- [ ] Production deployment passes automated smoke tests.
+- [ ] Multiple synthetic clients can communicate through production.
+- [ ] WebSocket reconnect behavior works.
+- [ ] Mobile browser compatibility has been tested.
+- [ ] Health checks and operational diagnostics work.
+- [ ] No development simulation functionality is enabled in production.
+- [ ] Shutdown and data deletion procedures are documented.
+
+---
+
+## 23. Instructions to the Implementation Agent
+
+You are responsible for turning this specification into a working application.
+
+Follow these principles:
+
+1. Prioritize a working, secure MVP over architectural perfection.
+2. Do not silently omit requirements.
+3. Do not implement placeholder security or fake encryption.
+4. Do not invent venue geometry or claim that unverified data is authoritative.
+5. Do not claim real positioning accuracy based on simulated results.
+6. Do not introduce native-app requirements for the initial release.
+7. Do not implement background tracking promises that browsers cannot reliably fulfill.
+8. Keep simulation and real positioning behind the same interfaces.
+9. Test integration between frontend, backend, cryptography, and simulation continuously.
+10. Keep documentation synchronized with implementation.
+11. Use maintained dependencies and established cryptographic protocols.
+12. Prefer simple solutions that can be deployed and operated by one developer.
+13. Validate all external input with runtime schemas, and keep Rust and TypeScript contracts generated from one source.
+14. Create an ADR when changing an architectural decision.
+15. Never add analytics or tracking without explicit approval.
+16. Never invent or assume c3nav data formats; inspect the real data.
+
+### Work management
+
+Start by inspecting the repository and the available venue data.
+
+Then:
+
+- Identify ambiguities and technical blockers.
+- Propose a short implementation plan.
+- Establish the foundational architecture.
+- Implement one milestone at a time.
+- Run relevant tests after every milestone.
+- Keep a clear list of completed work, remaining work, and known limitations.
+
+Do not spend excessive time debating technology choices that are already specified.
+
+If a requirement cannot be implemented reliably with the chosen architecture, explain the limitation and propose the smallest viable alternative.
+
+Do not pretend that an incomplete feature is finished.
+
+**The final objective is a privacy-respecting, working social map that can be developed and tested virtually, deployed remotely, and used at 40C3 from day one even if automatic indoor positioning needs to be supplemented by manual positioning.**
