@@ -170,7 +170,20 @@ impl Hub {
 
     pub fn create_identity(&self) -> Uuid {
         let id = Uuid::new_v4();
-        self.lock().identities.insert(
+        self.ensure_identity(id);
+        id
+    }
+
+    /// Creates the identity unless it exists. Returns false if it existed already.
+    ///
+    /// Identities will live in PostgreSQL and survive restarts; until then development
+    /// clients recreate theirs with this after a server restart.
+    pub fn ensure_identity(&self, id: Uuid) -> bool {
+        let mut inner = self.lock();
+        if inner.identities.contains_key(&id) {
+            return false;
+        }
+        inner.identities.insert(
             id,
             IdentityState {
                 sessions: HashMap::new(),
@@ -180,7 +193,7 @@ impl Hub {
                 last_seen: Instant::now(),
             },
         );
-        id
+        true
     }
 
     /// Issues an authentication session token for an existing identity.
@@ -210,11 +223,15 @@ impl Hub {
         self.lock().auth.remove(token);
     }
 
-    /// Creates a friendship with full permissions in both directions.
+    /// Creates a friendship with full permissions in both directions. Idempotent.
     pub fn befriend(&self, a: Uuid, b: Uuid, verified: bool) -> bool {
         let mut inner = self.lock();
         if a == b || !inner.identities.contains_key(&a) || !inner.identities.contains_key(&b) {
             return false;
+        }
+        if inner.friendships.contains_key(&pair(a, b)) {
+            // Already friends: keep the permissions each side chose.
+            return true;
         }
         inner.friendships.insert(pair(a, b), verified);
         inner.permissions.insert((a, b), Permissions::ALL);
@@ -894,6 +911,25 @@ mod tests {
         let received = bob.locations().len();
         assert!(received < 20, "received {received}");
         assert!(bob.rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn befriending_again_keeps_permissions() {
+        let (hub, alice, mut bob, _) = setup();
+        hub.set_permissions(
+            alice.id,
+            bob.id,
+            Permissions {
+                share: false,
+                view: true,
+            },
+        );
+        bob.drain();
+        assert!(hub.befriend(alice.id, bob.id, true));
+        assert!(bob.drain().is_empty());
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
+        assert!(bob.locations().is_empty());
+        assert!(!hub.ensure_identity(alice.id));
     }
 
     #[test]

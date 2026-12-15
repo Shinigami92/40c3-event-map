@@ -72,26 +72,46 @@ mod dev {
             .route("/dev/friendships", post(befriend))
     }
 
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct CreateIdentity {
+        /// Recreate this identity (after a server restart) instead of a new one.
+        identity_id: Option<Uuid>,
+    }
+
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Created {
         identity_id: Uuid,
+        /// For clients that cannot use the cookie: the development simulator opens one
+        /// WebSocket per synthetic attendee from the same browser (`/ws?token=`).
+        token: String,
     }
 
-    /// Creates a synthetic identity and signs this browser in as it.
+    /// Creates (or recreates) a synthetic identity and signs this browser in as it.
     async fn create_identity(
         State(hub): State<Arc<Hub>>,
         jar: CookieJar,
-    ) -> (CookieJar, Json<Created>) {
-        let identity_id = hub.create_identity();
-        let token = hub.issue_session(identity_id).unwrap_or_default();
-        let cookie = Cookie::build((SESSION_COOKIE, token))
+        body: Option<Json<CreateIdentity>>,
+    ) -> Result<(CookieJar, Json<Created>), StatusCode> {
+        let request = body.map(|Json(body)| body).unwrap_or_default();
+        let identity_id = match request.identity_id {
+            Some(id) => {
+                hub.ensure_identity(id);
+                id
+            }
+            None => hub.create_identity(),
+        };
+        let token = hub
+            .issue_session(identity_id)
+            .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+        let cookie = Cookie::build((SESSION_COOKIE, token.clone()))
             .path("/")
             .http_only(true)
             .secure(true)
             .same_site(SameSite::Strict)
             .build();
-        (jar.add(cookie), Json(Created { identity_id }))
+        Ok((jar.add(cookie), Json(Created { identity_id, token })))
     }
 
     #[derive(Deserialize)]
@@ -99,10 +119,18 @@ mod dev {
     struct Friendship {
         a: Uuid,
         b: Uuid,
+        /// Whether both sides confirmed the safety number (SPEC.md §10). Unverified
+        /// friendships exchange no locations. Default: verified.
+        #[serde(default = "verified_by_default")]
+        verified: bool,
+    }
+
+    fn verified_by_default() -> bool {
+        true
     }
 
     async fn befriend(State(hub): State<Arc<Hub>>, Json(body): Json<Friendship>) -> StatusCode {
-        if hub.befriend(body.a, body.b, false) {
+        if hub.befriend(body.a, body.b, body.verified) {
             StatusCode::NO_CONTENT
         } else {
             StatusCode::NOT_FOUND

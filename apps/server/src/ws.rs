@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
@@ -15,14 +15,19 @@ use crate::hub::Hub;
 use crate::protocol::{ClientMessage, RejectCode, ServerMessage};
 
 pub const SESSION_COOKIE: &str = "session";
+/// How long a closing connection may take to send what is left.
+const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Upgrades an authenticated request from an allowed origin.
 pub async fn upgrade(
     State(hub): State<Arc<Hub>>,
     headers: HeaderMap,
     jar: CookieJar,
+    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Response {
+    #[cfg(not(feature = "dev-auth"))]
+    let _ = query;
     // Browsers always send Origin on WebSocket handshakes; refusing unknown ones stops
     // other sites from using a visitor's session cookie (cross-site WebSocket hijacking).
     let origin = headers
@@ -31,14 +36,27 @@ pub async fn upgrade(
     if !origin.is_some_and(|origin| hub.config().allowed_origins.iter().any(|o| o == origin)) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(identity_id) = jar
+    let token = jar
         .get(SESSION_COOKIE)
-        .and_then(|cookie| hub.authenticate(cookie.value()))
-    else {
+        .map(|cookie| cookie.value().to_owned());
+    // Development only: the simulator's synthetic attendees share one browser (and its
+    // cookie), so each passes its own token in the URL, which takes precedence. Never
+    // compiled into a normal build.
+    #[cfg(feature = "dev-auth")]
+    let token = dev_token(query.as_deref()).or(token);
+    let Some(identity_id) = token.and_then(|token| hub.authenticate(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ws.max_message_size(hub.config().max_message_bytes)
         .on_upgrade(move |socket| run(socket, hub, identity_id))
+}
+
+#[cfg(feature = "dev-auth")]
+fn dev_token(query: Option<&str>) -> Option<String> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("token="))
+        .map(str::to_owned)
 }
 
 async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid) {
@@ -95,11 +113,19 @@ async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid) {
         }
     };
 
-    tokio::select! {
-        _ = &mut writer => {},
-        () = reader => writer.abort(),
-    }
+    let writer_done = tokio::select! {
+        _ = &mut writer => true,
+        () = reader => false,
+    };
+    // Dropping the session drops its outbox, so the writer sends the close frame and ends.
     hub.disconnect(identity_id, session_id);
+    if !writer_done
+        && tokio::time::timeout(CLOSE_TIMEOUT, &mut writer)
+            .await
+            .is_err()
+    {
+        writer.abort();
+    }
     tracing::debug!(%session_id, "disconnected");
 }
 

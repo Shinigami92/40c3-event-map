@@ -146,3 +146,51 @@ async fn relays_encrypted_location_between_friends() {
         json!({ "type": "location", "envelope": envelope, "held": true })
     );
 }
+
+#[tokio::test]
+async fn token_in_url_only_with_dev_auth() {
+    let (hub, url) = start().await;
+    let token = hub.issue_session(hub.create_identity()).unwrap();
+    let result = open(&format!("{url}?token={token}"), Some(ORIGIN), None).await;
+    if cfg!(feature = "dev-auth") {
+        assert!(result.is_ok());
+    } else {
+        assert_eq!(status(result), 401);
+    }
+}
+
+/// The simulator's attendees share one browser cookie; each must still be itself.
+#[cfg(feature = "dev-auth")]
+#[tokio::test]
+async fn url_token_wins_over_cookie_with_dev_auth() {
+    let (hub, url) = start().await;
+    let (cookie_id, url_id) = (hub.create_identity(), hub.create_identity());
+    let cookie_token = hub.issue_session(cookie_id).unwrap();
+    let url_token = hub.issue_session(url_id).unwrap();
+    let mut socket = open(
+        &format!("{url}?token={url_token}"),
+        Some(ORIGIN),
+        Some(&cookie_token),
+    )
+    .await
+    .unwrap();
+    assert_eq!(next(&mut socket).await["identityId"], url_id.to_string());
+}
+
+#[tokio::test]
+async fn client_close_gets_a_close_frame() {
+    let (hub, url) = start().await;
+    let token = hub.issue_session(hub.create_identity()).unwrap();
+    let mut socket = open(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    assert_eq!(next(&mut socket).await["type"], "welcome");
+    socket.close(None).await.unwrap();
+    // The handshake completes instead of the connection being dropped.
+    loop {
+        match tokio::time::timeout(Duration::from_secs(2), socket.next()).await {
+            Ok(Some(Ok(_))) => continue,
+            Ok(None) => break,
+            Ok(Some(Err(error))) => panic!("{error}"),
+            Err(_) => panic!("no close within 2 s"),
+        }
+    }
+}
