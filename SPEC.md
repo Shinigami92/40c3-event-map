@@ -310,6 +310,7 @@ Users should be able to:
 - Switch between overview and closer exploration.
 - Select rooms and POIs (raycasting).
 - See rooms and important areas.
+- Read the names of rooms, stages, assemblies and other places on the map (labels can be switched off).
 - See their own position.
 - See the positions of friends.
 - Identify the floor on which a friend is located.
@@ -327,6 +328,7 @@ Use simple geometry and restrained visual effects.
 
 Avoid unnecessarily expensive rendering techniques.
 
+- Labels are HTML text over the canvas (crisp at any pixel ratio, cheap to lay out), only for the active floor. Which places get a label, from which zoom and how large comes from the venue data (c3nav's curated label settings). Labels that would overlap a more important one are left out, so the map gets more names as the user zooms in. Labels never take pointer input.
 - WebGL2 as the baseline; WebGPU only as an optional enhancement.
 - Render on demand: do not re-render continuously while the scene and camera are static.
 - Decouple rendering from position updates; a position update moves a marker and must not rebuild scene geometry.

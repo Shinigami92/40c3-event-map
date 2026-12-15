@@ -2,7 +2,9 @@
 import type { Point2D, VenueModel } from '@event-map/venue-model';
 import {
   buildVenueScene,
+  layoutLabels,
   palette,
+  type PlacedLabel,
   type EventMarker,
   type FloorPick,
   type OwnPositionMarker,
@@ -39,6 +41,8 @@ const props = defineProps<{
   friends: FriendMarker[];
   /** Placement mode: taps set a position on the floor instead of selecting things. */
   placing: boolean;
+  /** Show location names on the map. */
+  labels: boolean;
 }>();
 
 const emit = defineEmits<{ pick: [pick: Pick | null]; place: [hit: FloorPick] }>();
@@ -53,6 +57,8 @@ let controls: MapControls | null = null;
 let venue: VenueScene | null = null;
 let resizeObserver: ResizeObserver | null = null;
 const scene = new Scene();
+/** Labels currently on screen (HTML on top of the canvas: crisp text, cheap to lay out). */
+const placedLabels = shallowRef<PlacedLabel[]>([]);
 let frame = 0;
 
 /** Renders on demand only (camera moved, data changed), to save battery. */
@@ -64,6 +70,21 @@ function requestRender() {
     const distance = controls ? camera!.position.distanceTo(controls.target) : 0;
     venue?.setMarkerScale(Math.min(6, Math.max(1, distance / 50)));
     renderer!.render(scene, camera!);
+    updateLabels();
+  });
+}
+
+function updateLabels() {
+  const box = container.value;
+  if (!props.labels || !venue || !camera || !box) {
+    placedLabels.value = [];
+    return;
+  }
+  const width = box.clientWidth;
+  const height = box.clientHeight;
+  placedLabels.value = layoutLabels(venue.projectLabels(camera, width, height), {
+    width,
+    height,
   });
 }
 
@@ -189,6 +210,7 @@ watch(
   },
 );
 watch(() => props.showBelow, applyLevel);
+watch(() => props.labels, requestRender);
 watch(
   () => props.selectedId,
   (id) => {
@@ -260,6 +282,19 @@ defineExpose({ resetView, focusOn });
       @pointerup="onPointerUp"
       @contextmenu.prevent
     />
+    <div class="labels" aria-hidden="true">
+      <span
+        v-for="label in placedLabels"
+        :key="label.locationId"
+        class="label"
+        :class="{ selected: label.locationId === selectedId }"
+        :style="{
+          transform: `translate(${label.x}px, ${label.y}px) translate(-50%, -50%)`,
+          fontSize: `${label.fontSize}px`,
+        }"
+        >{{ label.text }}</span
+      >
+    </div>
   </div>
 </template>
 
@@ -268,6 +303,28 @@ defineExpose({ resetView, focusOn });
   position: absolute;
   inset: 0;
   overflow: hidden;
+}
+/* Labels never take pointer events: dragging and tapping go to the map. */
+.labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  color: #f4f6fb;
+  font-weight: 600;
+  line-height: 1.2;
+  text-shadow:
+    0 0 3px #10131a,
+    0 0 3px #10131a,
+    0 0 6px #10131a;
+}
+.label.selected {
+  color: #22d3ee;
 }
 .canvas.placing {
   cursor: crosshair;

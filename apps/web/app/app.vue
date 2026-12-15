@@ -48,6 +48,7 @@ const scheduleError = ref<string | null>(null);
 
 const levelId = ref<string | null>(null);
 const showBelow = ref(false);
+const showLabels = ref(true);
 const selectedLocationId = ref<string | null>(null);
 const selectedEvent = shallowRef<ScheduleEvent | null>(null);
 const schedulePanelOpen = ref(false);
@@ -579,6 +580,7 @@ onMounted(async () => {
       :model="model"
       :level-id="levelId"
       :show-below="showBelow"
+      :labels="showLabels"
       :selected-id="selectedLocationId"
       :markers="markers"
       :own-position="ownMarker"
@@ -753,6 +755,14 @@ onMounted(async () => {
         @click="showBelow = !showBelow"
       >
         ▤
+      </button>
+      <button
+        :class="{ active: showLabels }"
+        :aria-pressed="showLabels"
+        title="Show names"
+        @click="showLabels = !showLabels"
+      >
+        Aa
       </button>
       <button title="Reset view" @click="viewer?.resetView()">⌖</button>
     </nav>

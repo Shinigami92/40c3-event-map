@@ -1,7 +1,15 @@
-import type { Point2D, VenueArea, VenueLevel, VenueModel, VenuePoi } from '@event-map/venue-model';
+import type {
+  Point2D,
+  VenueArea,
+  VenueLabel,
+  VenueLevel,
+  VenueModel,
+  VenuePoi,
+} from '@event-map/venue-model';
 import {
   Box3,
   BufferGeometry,
+  type Camera,
   Color,
   ConeGeometry,
   Group,
@@ -29,6 +37,7 @@ import {
   lineSegments,
   mergeAndDispose,
 } from './geometry.ts';
+import type { LabelCandidate } from './labels.ts';
 
 export const palette = {
   background: 0x14161c,
@@ -57,6 +66,8 @@ const AREA_HIGHLIGHT_OPACITY = 0.8;
 /** Opacity factor for levels shown as context below the active level. */
 const CONTEXT_OPACITY = 0.15;
 /** Event pins: big enough to see the whole venue at once. */
+/** Labels sit slightly above the floor (metres). */
+const LABEL_HEIGHT = 0.5;
 const PIN = { radius: 1.6, height: 4, hover: 1 } as const;
 /** Own position: a dot above the floor and the accuracy circle on it. */
 const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07 } as const;
@@ -171,6 +182,11 @@ export interface VenueScene {
   setMarkerScale(scale: number): void;
   /** Shows a route (drawn on each floor it uses), or removes it. */
   setRoute(route: RouteDisplay | null): void;
+  /**
+   * Screen positions of the active display level's labels, for `layoutLabels`. `width` and
+   * `height` are the canvas size in CSS pixels.
+   */
+  projectLabels(camera: Camera, width: number, height: number): LabelCandidate[];
   dispose(): void;
 }
 
@@ -381,6 +397,12 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     root.updateMatrixWorld(true);
     return { id: floor.id, level: floor, members, group, bounds: new Box3().setFromObject(group) };
   });
+  const labelsByLevel = new Map<string, VenueLabel[]>();
+  for (const label of model.labels) {
+    let list = labelsByLevel.get(label.levelId);
+    if (!list) labelsByLevel.set(label.levelId, (list = []));
+    list.push(label);
+  }
   const displayOf = new Map<string, DisplayLevel>();
   for (const display of displayLevels) {
     for (const level of display.members) displayOf.set(level.id, display);
@@ -559,6 +581,35 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     },
 
     displayLevelOf: (levelId) => displayOf.get(levelId),
+
+    projectLabels(camera, width, height) {
+      const active = displayLevels.find((d) => d.id === activeId);
+      if (!active) return [];
+      camera.updateMatrixWorld();
+      // One metre to the camera's right, to measure the scale at each label.
+      const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      const world = new Vector3();
+      const ndc = new Vector3();
+      const ndcRight = new Vector3();
+      const result: LabelCandidate[] = [];
+      for (const level of active.members) {
+        const p = parts.get(level.id)!;
+        for (const label of labelsByLevel.get(level.id) ?? []) {
+          p.plan.localToWorld(world.set(label.point[0], label.point[1], LABEL_HEIGHT));
+          ndc.copy(world).project(camera);
+          if (ndc.z < -1 || ndc.z > 1) continue; // behind the camera or beyond the far plane
+          ndcRight.copy(world).add(right).project(camera);
+          const x = ((ndc.x + 1) / 2) * width;
+          const y = ((1 - ndc.y) / 2) * height;
+          const pixelsPerMeter = Math.hypot(
+            ((ndcRight.x - ndc.x) / 2) * width,
+            ((ndcRight.y - ndc.y) / 2) * height,
+          );
+          result.push({ label, x, y, pixelsPerMeter });
+        }
+      }
+      return result;
+    },
 
     worldPosition(levelId, point) {
       const p = parts.get(levelId);
