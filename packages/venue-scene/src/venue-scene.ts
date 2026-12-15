@@ -14,6 +14,10 @@ import {
   MeshLambertMaterial,
   Object3D,
   Raycaster,
+  MeshBasicMaterial,
+  Plane,
+  RingGeometry,
+  CircleGeometry,
   SphereGeometry,
   Vector3,
 } from 'three';
@@ -32,6 +36,8 @@ export const palette = {
   areaNow: 0xe8505b,
   areaSoon: 0xa78bfa,
   selected: 0xffd54f,
+  self: 0x2b8cff,
+  selfOutdated: 0x8a94a6,
   ramp: 0xc9a94b,
   hole: 0x3a3f4b,
   obstacle: 0x8a8f99,
@@ -50,6 +56,8 @@ const AREA_HIGHLIGHT_OPACITY = 0.8;
 const CONTEXT_OPACITY = 0.15;
 /** Event pins: big enough to see the whole venue at once. */
 const PIN = { radius: 1.6, height: 4, hover: 1 } as const;
+/** Own position: a dot above the floor and the accuracy circle on it. */
+const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07 } as const;
 
 export type LocationStatus = 'now' | 'soon';
 
@@ -63,11 +71,35 @@ export interface EventMarker {
 export type Pick =
   | { kind: 'area'; area: VenueArea }
   | { kind: 'poi'; poi: VenuePoi }
-  | { kind: 'marker'; marker: EventMarker };
+  | { kind: 'marker'; marker: EventMarker }
+  | { kind: 'self' };
 
-/** The location ID behind any pick. */
-export const pickLocationId = (pick: Pick) =>
-  pick.kind === 'area' ? pick.area.id : pick.kind === 'poi' ? pick.poi.id : pick.marker.locationId;
+/** The location ID behind a pick, or null for the own-position marker. */
+export const pickLocationId = (pick: Pick): string | null =>
+  pick.kind === 'area'
+    ? pick.area.id
+    : pick.kind === 'poi'
+      ? pick.poi.id
+      : pick.kind === 'marker'
+        ? pick.marker.locationId
+        : null;
+
+/** The user's own position, as drawn on the map. */
+export interface OwnPositionMarker {
+  levelId: string;
+  point: Point2D;
+  accuracyMeters: number;
+  /** Drawn greyed out (for example a manual position not confirmed for a while). */
+  outdated: boolean;
+}
+
+/** A tapped spot on the floor of the active display level. */
+export interface FloorPick {
+  levelId: string;
+  point: Point2D;
+  /** False if the tap missed the known floor outline and hit the level's plane instead. */
+  onFloor: boolean;
+}
 
 /**
  * A floor level as the user sees it, together with the intermediate levels on top of it
@@ -99,6 +131,10 @@ export interface VenueScene {
   select(locationId: string | null): void;
   /** Replaces the event pins and area tints. */
   setEventMarkers(markers: readonly EventMarker[]): void;
+  /** Hit-tests the floor of the active display level, for placing positions. */
+  pickFloor(raycaster: Raycaster): FloorPick | null;
+  /** Shows or hides the user's own position. */
+  setOwnPosition(marker: OwnPositionMarker | null): void;
   dispose(): void;
 }
 
@@ -314,6 +350,43 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     for (const level of display.members) displayOf.set(level.id, display);
   }
 
+  // Own position marker: built once, re-parented into the level it is on.
+  const selfMaterials = {
+    dot: new MeshLambertMaterial({ color: palette.self }),
+    base: new MeshBasicMaterial({ color: 0xffffff }),
+    circle: new MeshBasicMaterial({
+      color: palette.self,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    }),
+    ring: new MeshBasicMaterial({
+      color: palette.self,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+    }),
+  };
+  const selfGeometries = {
+    dot: new SphereGeometry(SELF.radius, 20, 14),
+    base: new CircleGeometry(SELF.radius * 1.35, 32),
+    circle: new CircleGeometry(1, 64),
+    ring: new RingGeometry(0.96, 1, 64),
+  };
+  geometries.push(...Object.values(selfGeometries));
+  const self = new Group();
+  self.name = 'own-position';
+  const selfDot = new Mesh(selfGeometries.dot, selfMaterials.dot);
+  selfDot.position.z = SELF.height;
+  selfDot.userData = { pick: { kind: 'self' } satisfies Pick };
+  const selfBase = new Mesh(selfGeometries.base, selfMaterials.base);
+  selfBase.position.z = SELF.circleLayer + 0.01;
+  const selfCircle = new Mesh(selfGeometries.circle, selfMaterials.circle);
+  const selfRing = new Mesh(selfGeometries.ring, selfMaterials.ring);
+  for (const mesh of [selfCircle, selfRing]) mesh.position.z = SELF.circleLayer;
+  self.add(selfCircle, selfRing, selfBase, selfDot);
+  let selfLevelId: string | null = null;
+
   let activeId: string | null = null;
   let selected: string | null = null;
   let statuses = new Map<string, LocationStatus>();
@@ -324,6 +397,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       const p = parts.get(level.id)!;
       // Pins only on the active level, so that they never point at the wrong floor.
       if (p.pinMesh) p.pinMesh.visible = mode === 'active';
+      if (selfLevelId === level.id) self.visible = mode === 'active';
       for (const m of p.materials) {
         const baseOpacity = m.userData['baseOpacity'] as number;
         const opacity = mode === 'context' ? baseOpacity * CONTEXT_OPACITY : baseOpacity;
@@ -399,6 +473,9 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       const active = displayLevels.find((d) => d.id === activeId);
       if (!active) return null;
       const candidates: Object3D[] = [];
+      if (self.visible && selfLevelId && displayOf.get(selfLevelId) === active) {
+        candidates.push(selfDot);
+      }
       for (const level of active.members) {
         const p = parts.get(level.id)!;
         if (p.pinMesh) candidates.push(p.pinMesh);
@@ -452,6 +529,53 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       refreshHighlights();
     },
 
+    pickFloor(raycaster) {
+      const active = displayLevels.find((d) => d.id === activeId);
+      if (!active) return null;
+      const floorMeshes = active.members
+        .map((level) => ({ level, mesh: parts.get(level.id)!.plan.getObjectByName('floors') }))
+        .filter((entry): entry is { level: VenueLevel; mesh: Object3D } => !!entry.mesh);
+      const hits = raycaster.intersectObjects(
+        floorMeshes.map((entry) => entry.mesh),
+        false,
+      );
+      // Prefer the floor itself over the stair levels between floors, which overlap it.
+      const hit = hits.find((h) => h.object === floorMeshes[0]?.mesh) ?? hits[0];
+      if (hit) {
+        const { level } = floorMeshes.find((entry) => entry.mesh === hit.object)!;
+        const local = parts.get(level.id)!.plan.worldToLocal(hit.point.clone());
+        return { levelId: level.id, point: [local.x, local.y], onFloor: true };
+      }
+      // Missed the (possibly incomplete) floor outline: use the level's plane near its bounds.
+      const plan = parts.get(active.id)!.plan;
+      const plane = new Plane(new Vector3(0, 1, 0), -plan.getWorldPosition(new Vector3()).y);
+      const point = raycaster.ray.intersectPlane(plane, new Vector3());
+      if (!point || !active.bounds.clone().expandByScalar(20).containsPoint(point)) return null;
+      const local = plan.worldToLocal(point.clone());
+      return { levelId: active.id, point: [local.x, local.y], onFloor: false };
+    },
+
+    setOwnPosition(marker) {
+      self.removeFromParent();
+      selfLevelId = marker?.levelId ?? null;
+      const p = marker ? parts.get(marker.levelId) : undefined;
+      if (!marker || !p) {
+        selfLevelId = null;
+        return;
+      }
+      self.position.set(marker.point[0], marker.point[1], 0);
+      for (const mesh of [selfCircle, selfRing]) {
+        mesh.scale.setScalar(Math.max(marker.accuracyMeters, SELF.radius * 1.5));
+      }
+      const color = marker.outdated ? palette.selfOutdated : palette.self;
+      for (const material of [selfMaterials.dot, selfMaterials.circle, selfMaterials.ring]) {
+        material.color.setHex(color);
+      }
+      p.plan.add(self);
+      self.visible = displayOf.get(marker.levelId)?.id === activeId;
+      self.updateMatrixWorld(true);
+    },
+
     dispose() {
       for (const geometry of geometries) geometry.dispose();
       for (const p of parts.values()) {
@@ -459,6 +583,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
         p.poiMesh?.dispose();
         p.pinMesh?.dispose();
       }
+      for (const material of Object.values(selfMaterials)) material.dispose();
       root.clear();
     },
   };

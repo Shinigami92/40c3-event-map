@@ -169,4 +169,30 @@ describe('buildVenueScene', () => {
     expect(position.z).toBeCloseTo(-4);
     expect(scene.displayLevelOf('L01')?.id).toBe('L0');
   });
+
+  it('turns floor taps into venue points on the active level', () => {
+    const scene = buildVenueScene(model());
+    scene.showLevel('L0');
+    const hit = scene.pickFloor(rayDownAt(20, 30))!;
+    expect(hit.levelId).toBe('L0');
+    expect(hit.onFloor).toBe(true);
+    expect(hit.point[0]).toBeCloseTo(20);
+    expect(hit.point[1]).toBeCloseTo(30);
+    // Next to the known floor: still accepted, but flagged.
+    expect(scene.pickFloor(rayDownAt(110, 50))).toMatchObject({ levelId: 'L0', onFloor: false });
+    expect(scene.pickFloor(rayDownAt(500, 500))).toBeNull();
+  });
+
+  it('shows the own position on its level only and makes it pickable', () => {
+    const scene = buildVenueScene(model());
+    scene.showLevel('L0');
+    scene.setOwnPosition({ levelId: 'L0', point: [40, 40], accuracyMeters: 8, outdated: false });
+    const marker = scene.root.getObjectByName('own-position')!;
+    expect(marker.visible).toBe(true);
+    expect(scene.pick(rayDownAt(40, 40))).toEqual({ kind: 'self' });
+    scene.showLevel('L1');
+    expect(marker.visible).toBe(false);
+    scene.setOwnPosition(null);
+    expect(scene.root.getObjectByName('own-position')).toBeUndefined();
+  });
 });
