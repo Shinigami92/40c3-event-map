@@ -1,0 +1,129 @@
+import { fingerprint, publicIdentity } from '@event-map/crypto';
+import { describe, expect, it } from 'vitest';
+import { AuthClient } from './auth-client.ts';
+import { FriendsClient } from './friends-client.ts';
+import { InvitationFlow, reconcile } from './friendship.ts';
+import { parseLink, type ScannedLink } from './invite-links.ts';
+import { IdentityManager } from './manager.ts';
+import { MemoryIdentityStore, MemoryPinStore } from './store.ts';
+
+/* The invitation flow of SPEC.md §10 between two clients, against the real server. */
+const SERVER = process.env['EVENT_MAP_SERVER_URL'];
+const ORIGIN = 'http://localhost:3040';
+
+function browser(): typeof fetch {
+  const jar = new Map<string, string>();
+  return async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', ORIGIN);
+    if (jar.size) headers.set('cookie', [...jar].map(([k, v]) => `${k}=${v}`).join('; '));
+    const response = await fetch(input, { ...init, headers });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [name, value] = cookie.split(';')[0]!.split('=') as [string, string];
+      if (value) jar.set(name, value);
+      else jar.delete(name);
+    }
+    return response;
+  };
+}
+
+async function person() {
+  const fetchImpl = browser();
+  const store = new MemoryIdentityStore();
+  const auth = new AuthClient({ baseUrl: SERVER!, origin: ORIGIN, fetch: fetchImpl });
+  const { identity } = await new IdentityManager(store, auth).create(true);
+  const pub = await publicIdentity(identity);
+  const client = new FriendsClient({ baseUrl: SERVER!, fetch: fetchImpl });
+  const pins = new MemoryPinStore();
+  return { id: identity.identityId, client, pins, fp: await fingerprint(pub), pub };
+}
+
+async function people() {
+  const a = await person();
+  const b = await person();
+  const flow = (p: typeof a) =>
+    new InvitationFlow({
+      client: p.client,
+      pins: p.pins,
+      me: { identity: p.pub, fingerprint: p.fp },
+      origin: ORIGIN,
+    });
+  return { a, b, flowA: flow(a), flowB: flow(b) };
+}
+
+const invite = (text: string) => parseLink(text) as ScannedLink & { kind: 'invite' };
+
+describe.skipIf(!SERVER)('invitations against the real server', () => {
+  it('QR codes in both directions make a verified friendship', async () => {
+    const { a, b, flowA, flowB } = await people();
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+
+    const joined = await flowB.redeem(invite(shown.qrText), true);
+    if (joined.step !== 'joined') throw new Error(JSON.stringify(joined));
+    expect(joined.verified).toBe(true);
+    expect(joined.peer.identity.identityId).toBe(a.id);
+
+    // Alice scans Bob's response code.
+    const scanned = await flowA.scanResponse(parseLink(joined.responseText!)!);
+    expect(scanned).toMatchObject({ step: 'joined', verified: true });
+
+    expect(await flowA.confirm('Bob')).toMatchObject({ step: 'waiting' });
+    expect(await flowB.confirm('Alice')).toMatchObject({ step: 'done' });
+    expect(await flowA.poll()).toMatchObject({ step: 'done' });
+
+    for (const [me, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const friends = await me.client.friends();
+      if (!friends.ok) throw new Error(friends.error);
+      const [entry] = reconcile(friends.value, await me.pins.all(), Date.now());
+      expect(entry).toMatchObject({ identityId: other.id, status: 'verified' });
+    }
+  });
+
+  it('a short code gives an unverified friendship until the safety number is compared', async () => {
+    const { a, b, flowA, flowB } = await people();
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+    expect(await flowB.redeemCode(shown.code.toLowerCase())).toMatchObject({
+      step: 'joined',
+      verified: false,
+    });
+    expect(await flowA.poll()).toMatchObject({ step: 'joined', verified: false });
+    await flowA.confirm('Bob');
+    await flowB.confirm('Alice');
+    const friends = await a.client.friends();
+    if (!friends.ok) throw new Error(friends.error);
+    expect(reconcile(friends.value, await a.pins.all(), Date.now())[0]?.status).toBe('unverified');
+    expect(b.id).toBe(friends.value[0]?.identity.identityId);
+  });
+
+  it('detects a fingerprint that does not match the keys the server returns', async () => {
+    const { a, flowA, flowB } = await people();
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+    // As if the server swapped Alice's keys: Bob's scanned fingerprint no longer matches.
+    const link = invite(shown.qrText);
+    const tampered = { ...link, fingerprint: link.fingerprint.map((x) => x ^ 1) };
+    expect(await flowB.redeem(tampered, true)).toEqual({
+      step: 'failed',
+      reason: 'fingerprint-mismatch',
+    });
+    // The invitation was cancelled.
+    expect((await a.client.invitation(shown.invitationId)).ok).toBe(false);
+  });
+
+  it('declining removes the invitation for both', async () => {
+    const { b, flowA, flowB } = await people();
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+    await flowB.redeem(invite(shown.qrText), true);
+    await flowA.poll();
+    await flowA.confirm('Bob');
+    await flowB.cancel();
+    expect(await flowA.poll()).toEqual({ step: 'failed', reason: 'declined' });
+    expect(await b.pins.all()).toEqual([]);
+  });
+});

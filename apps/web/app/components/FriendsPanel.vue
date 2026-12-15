@@ -7,7 +7,9 @@ const props = defineProps<{
   levelName: (levelId: string) => string;
   time: (at: number) => string;
 }>();
-defineEmits<{ select: [id: string]; close: [] }>();
+defineEmits<{ select: [id: string]; close: []; addFriend: [] }>();
+
+const connected = useFriendships().entries;
 
 const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
 const sorted = computed(() =>
@@ -24,13 +26,14 @@ const sorted = computed(() =>
       <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
-    <IdentitySection />
+    <IdentitySection @add-friend="$emit('addFriend')" />
+    <ConnectedFriends />
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.
     </p>
-    <p v-if="!friends.length" class="muted empty">
-      No friends yet. In development, load a scenario in the simulator to see simulated friends.
+    <p v-if="!friends.length && !connected.length" class="muted empty">
+      No friends yet. In development, the simulator adds simulated friends.
     </p>
     <ul>
       <li v-for="friend in sorted" :key="friend.profile.id">

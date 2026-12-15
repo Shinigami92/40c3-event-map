@@ -1,0 +1,330 @@
+import { base64url, fingerprint, fromBase64url, type PublicIdentity } from '@event-map/crypto';
+import type { FriendInfo, InvitationState, PublicIdentityBundle } from '@event-map/protocol';
+import type { ApiError, FriendsClient } from './friends-client.ts';
+import { invitationLink, responseLink, type ScannedLink } from './invite-links.ts';
+import type { PinnedFriend, PinStore } from './store.ts';
+
+/*
+ * The invitation flow (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend connections") and the
+ * friend list as this device trusts it.
+ *
+ * Trust comes only from what the user saw: a scanned fingerprint or a compared safety
+ * number. Keys from the server are checked against that and pinned; a different key later
+ * is a warning, never silently accepted.
+ */
+
+export function decodeBundle(bundle: PublicIdentityBundle): PublicIdentity | null {
+  try {
+    const signingKey = fromBase64url(bundle.signingKey);
+    const encryptionKey = fromBase64url(bundle.encryptionKey);
+    if (signingKey.length !== 32 || encryptionKey.length !== 32) return null;
+    return { identityId: bundle.identityId, signingKey, encryptionKey };
+  } catch {
+    return null;
+  }
+}
+
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+export function pinnedIdentity(pin: PinnedFriend): PublicIdentity {
+  return {
+    identityId: pin.identityId,
+    signingKey: fromBase64url(pin.signingKey),
+    encryptionKey: fromBase64url(pin.encryptionKey),
+  };
+}
+
+// ------------------------------------------------------------------------ friend list
+
+export type FriendStatus =
+  /** Both sides checked the keys. */
+  | 'verified'
+  /** This side checked; the friend has not yet. */
+  | 'awaiting-their-check'
+  /** Connected by link or code: compare the safety number. */
+  | 'unverified'
+  /** The server now reports a different key than the one pinned. */
+  | 'key-changed'
+  /** Confirmed here, the friend has not confirmed yet. */
+  | 'pending'
+  /** Pinned here, but the server knows no such friendship (removed, or the server forgot). */
+  | 'ended'
+  /** A friendship on the server this device never confirmed. */
+  | 'unknown';
+
+export interface FriendEntry {
+  identityId: string;
+  name: string;
+  status: FriendStatus;
+  pin: PinnedFriend | null;
+  /** The keys the server reports now. */
+  server: FriendInfo | null;
+}
+
+/** How long a confirmed invitation may wait for the other side (the server allows 10 min). */
+const PENDING_MS = 15 * 60 * 1000;
+
+export function reconcile(
+  server: readonly FriendInfo[],
+  pins: readonly PinnedFriend[],
+  now: number,
+): FriendEntry[] {
+  const byId = new Map(server.map((f) => [f.identity.identityId, f]));
+  const entries: FriendEntry[] = pins.map((pin) => {
+    const info = byId.get(pin.identityId) ?? null;
+    byId.delete(pin.identityId);
+    let status: FriendStatus;
+    if (!info) status = now - pin.addedAt < PENDING_MS ? 'pending' : 'ended';
+    else if (
+      info.identity.signingKey !== pin.signingKey ||
+      info.identity.encryptionKey !== pin.encryptionKey
+    )
+      status = 'key-changed';
+    else if (!pin.verified) status = 'unverified';
+    else status = info.verifiedByThem ? 'verified' : 'awaiting-their-check';
+    return { identityId: pin.identityId, name: pin.name, status, pin, server: info };
+  });
+  for (const info of byId.values()) {
+    entries.push({
+      identityId: info.identity.identityId,
+      name: 'Unknown friend',
+      status: 'unknown',
+      pin: null,
+      server: info,
+    });
+  }
+  return entries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ------------------------------------------------------------------------ invitation flow
+
+export type FlowFailure =
+  /** The keys the server returned do not match the scanned code: possible attack. */
+  | 'fingerprint-mismatch'
+  /** A response code that belongs to another invitation. */
+  | 'wrong-response'
+  | 'expired'
+  | 'declined'
+  | 'own-invitation'
+  | 'already-friends'
+  | 'rate-limited'
+  | 'unreachable'
+  | 'signed-out'
+  | 'invalid';
+
+export interface Peer {
+  identity: PublicIdentity;
+  fingerprint: Uint8Array;
+}
+
+export type FlowState =
+  | { step: 'idle' }
+  /** The inviter shows the QR code, link and short code and waits. */
+  | {
+      step: 'inviting';
+      invitationId: string;
+      qrText: string;
+      link: string;
+      code: string;
+      expiresAt: number;
+    }
+  /** The other side is known. The invitee shows `responseText` for the inviter to scan. */
+  | {
+      step: 'joined' | 'waiting';
+      role: 'inviter' | 'invitee';
+      invitationId: string;
+      peer: Peer;
+      verified: boolean;
+      responseText: string | null;
+    }
+  | { step: 'done'; friend: PinnedFriend }
+  | { step: 'failed'; reason: FlowFailure };
+
+export interface Me {
+  identity: PublicIdentity;
+  fingerprint: Uint8Array;
+}
+
+const failure = (error: ApiError): FlowFailure =>
+  error === 'not-found' ? 'expired' : error === 'rejected' ? 'invalid' : error;
+
+export class InvitationFlow {
+  state: FlowState = { step: 'idle' };
+  readonly #client: FriendsClient;
+  readonly #pins: PinStore;
+  readonly #me: Me;
+  readonly #origin: string;
+  readonly #now: () => number;
+  #name = '';
+
+  constructor(options: {
+    client: FriendsClient;
+    pins: PinStore;
+    me: Me;
+    origin: string;
+    now?: () => number;
+  }) {
+    this.#client = options.client;
+    this.#pins = options.pins;
+    this.#me = options.me;
+    this.#origin = options.origin;
+    this.#now = options.now ?? Date.now;
+  }
+
+  #set(state: FlowState): FlowState {
+    this.state = state;
+    return state;
+  }
+
+  #fail(reason: FlowFailure) {
+    return this.#set({ step: 'failed', reason });
+  }
+
+  /** Creates (or regenerates) an invitation to show. */
+  async invite(): Promise<FlowState> {
+    if ('invitationId' in this.state && this.state.step !== 'inviting') await this.cancel();
+    const result = await this.#client.createInvitation();
+    if (!result.ok) return this.#fail(failure(result.error));
+    const { invitationId, token, code, expiresInMs } = result.value;
+    return this.#set({
+      step: 'inviting',
+      invitationId,
+      qrText: invitationLink(this.#origin, token, this.#me.fingerprint),
+      link: invitationLink(this.#origin, token, this.#me.fingerprint, code),
+      code,
+      expiresAt: this.#now() + expiresInMs,
+    });
+  }
+
+  async #joined(
+    state: InvitationState,
+    role: 'inviter' | 'invitee',
+    expected: Uint8Array | null,
+  ): Promise<FlowState> {
+    const identity = state.peer && decodeBundle(state.peer);
+    if (!identity) return this.#fail('invalid');
+    const peer = { identity, fingerprint: await fingerprint(identity) };
+    if (expected && !sameBytes(expected, peer.fingerprint)) {
+      await this.#client.cancel(state.invitationId);
+      return this.#fail('fingerprint-mismatch');
+    }
+    return this.#set({
+      step: 'joined',
+      role,
+      invitationId: state.invitationId,
+      peer,
+      verified: expected !== null,
+      responseText:
+        role === 'invitee'
+          ? responseLink(this.#origin, state.invitationId, this.#me.fingerprint)
+          : null,
+    });
+  }
+
+  /**
+   * Redeems a scanned or opened invitation. `scanned`: read by the in-app scanner from the
+   * inviter's screen. A link that came through a messenger is not a verification.
+   */
+  async redeem(link: ScannedLink & { kind: 'invite' }, scanned: boolean): Promise<FlowState> {
+    const result = await this.#client.redeem({ token: link.token });
+    if (!result.ok) return this.#fail(failure(result.error));
+    // Even an unscanned link must match its own fingerprint: a mismatch is an attack.
+    const state = await this.#joined(result.value, 'invitee', link.fingerprint);
+    if (state.step === 'joined' && !scanned) state.verified = false;
+    return state;
+  }
+
+  async redeemCode(code: string): Promise<FlowState> {
+    const result = await this.#client.redeem({ code });
+    if (!result.ok) return this.#fail(failure(result.error));
+    return this.#joined(result.value, 'invitee', null);
+  }
+
+  /** The inviter scanned the invitee's response code. */
+  async scanResponse(link: ScannedLink): Promise<FlowState> {
+    if (this.state.step === 'inviting') await this.poll();
+    const state = this.state;
+    if (link.kind !== 'response' || !('invitationId' in state)) return state;
+    if (link.invitationId !== state.invitationId || state.step === 'inviting') {
+      return this.#fail('wrong-response');
+    }
+    if (!sameBytes(link.fingerprint, state.peer.fingerprint)) {
+      await this.#client.cancel(state.invitationId);
+      return this.#fail('fingerprint-mismatch');
+    }
+    return this.#set({ ...state, verified: true });
+  }
+
+  /** Accepts the friendship under a local name; pins the peer's key. */
+  async confirm(name: string): Promise<FlowState> {
+    const state = this.state;
+    if (state.step !== 'joined') return state;
+    this.#name = name.trim() || 'Friend';
+    const pin: PinnedFriend = {
+      identityId: state.peer.identity.identityId,
+      signingKey: base64url(state.peer.identity.signingKey),
+      encryptionKey: base64url(state.peer.identity.encryptionKey),
+      name: this.#name,
+      verified: state.verified,
+      addedAt: this.#now(),
+    };
+    await this.#pins.save(pin);
+    const result = await this.#client.confirm(state.invitationId, state.verified);
+    if (!result.ok) {
+      await this.#pins.remove(pin.identityId);
+      return this.#fail(failure(result.error));
+    }
+    return result.value.completed
+      ? this.#set({ step: 'done', friend: pin })
+      : this.#set({ ...state, step: 'waiting' });
+  }
+
+  /** Checks the server for the other side: joined, confirmed, or gone. */
+  async poll(): Promise<FlowState> {
+    const state = this.state;
+    if (!('invitationId' in state)) return state;
+    const result = await this.#client.invitation(state.invitationId);
+    if (!result.ok) {
+      if (result.error !== 'not-found') return state;
+      return this.#ended(state.step === 'inviting' ? 'expired' : 'declined');
+    }
+    const current = result.value;
+    if (state.step === 'inviting') {
+      return current.peer ? this.#joined(current, 'inviter', null) : state;
+    }
+    if (state.step === 'waiting' && current.completed) {
+      const pin = (await this.#pins.all()).find(
+        (p) => p.identityId === state.peer.identity.identityId,
+      );
+      if (pin) return this.#set({ step: 'done', friend: pin });
+    }
+    return state;
+  }
+
+  async #ended(reason: FlowFailure): Promise<FlowState> {
+    const state = this.state;
+    if (state.step === 'waiting') {
+      // Completed and since forgotten by the server, or declined?
+      const friends = await this.#client.friends();
+      const id = state.peer.identity.identityId;
+      const pin = (await this.#pins.all()).find((p) => p.identityId === id);
+      if (friends.ok && pin && friends.value.some((f) => f.identity.identityId === id)) {
+        return this.#set({ step: 'done', friend: pin });
+      }
+      await this.#pins.remove(id);
+    }
+    return this.#fail(reason);
+  }
+
+  /** Declines or withdraws. A completed friendship is removed from the friend list instead. */
+  async cancel(): Promise<FlowState> {
+    const state = this.state;
+    if ('invitationId' in state) {
+      await this.#client.cancel(state.invitationId);
+      if (state.step === 'waiting') await this.#pins.remove(state.peer.identity.identityId);
+    }
+    return this.#set({ step: 'idle' });
+  }
+}

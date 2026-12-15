@@ -3,6 +3,7 @@ import {
   AuthClient,
   IdentityManager,
   IndexedDbIdentityStore,
+  type Me,
   type SessionState,
 } from '@event-map/identity';
 
@@ -15,13 +16,15 @@ import {
 export type IdentityState = 'loading' | 'unsupported' | 'creating' | SessionState;
 
 /** Where the API is served (same origin; the dev server proxies it to the Rust backend). */
-const API_BASE = '/api';
+export const API_BASE = '/api';
 
 function setup() {
   const state = ref<IdentityState>('loading');
   const identityId = ref<string | null>(null);
   /** Human-readable fingerprint of the own keys, for comparing in person. */
   const fingerprintText = ref<string | null>(null);
+  /** The own public identity and fingerprint (for invitations and safety numbers). */
+  const me = shallowRef<Me | null>(null);
   const manager = new IdentityManager(
     new IndexedDbIdentityStore(),
     new AuthClient({ baseUrl: API_BASE, origin: window.location.origin }),
@@ -30,9 +33,14 @@ function setup() {
   async function describe() {
     const identity = await manager.load();
     identityId.value = identity?.identityId ?? null;
-    fingerprintText.value = identity
-      ? formatFingerprint(await fingerprint(await publicIdentity(identity)))
-      : null;
+    if (identity) {
+      const pub = await publicIdentity(identity);
+      me.value = { identity: pub, fingerprint: await fingerprint(pub) };
+      fingerprintText.value = formatFingerprint(me.value.fingerprint);
+    } else {
+      me.value = null;
+      fingerprintText.value = null;
+    }
   }
 
   async function connect() {
@@ -70,6 +78,7 @@ function setup() {
     state: computed(() => state.value),
     identityId: computed(() => identityId.value),
     fingerprint: computed(() => fingerprintText.value),
+    me: computed(() => me.value),
     retry: connect,
     create,
     forget,

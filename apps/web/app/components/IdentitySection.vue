@@ -4,6 +4,8 @@
  * name, and no recovery: the user must confirm that before anything is created.
  */
 const identity = useIdentity();
+const friendships = useFriendships();
+const emit = defineEmits<{ addFriend: [] }>();
 const confirming = ref(false);
 const acknowledged = ref(false);
 const deleting = ref(false);
@@ -17,6 +19,8 @@ async function create() {
 }
 
 async function forget() {
+  // End the friendships first: afterwards nobody could ever remove them.
+  await friendships.removeAll();
   await identity.forget();
   deleting.value = false;
 }
@@ -86,10 +90,13 @@ async function forget() {
         <span v-else class="warn">● The server did not accept this identity.</span>
         <button v-if="identity.state.value !== 'signed-in'" @click="identity.retry()">Retry</button>
       </p>
-      <p class="muted small">
-        Adding friends (QR invitations) comes next. Locations will only be shared end-to-end
-        encrypted, after the protocol has been reviewed.
-      </p>
+      <button
+        class="primary"
+        :disabled="identity.state.value !== 'signed-in'"
+        @click="emit('addFriend')"
+      >
+        Add a friend
+      </button>
       <button class="link" @click="showFingerprint = !showFingerprint">
         {{ showFingerprint ? 'Hide' : 'Show' }} your key fingerprint
       </button>
@@ -101,8 +108,7 @@ async function forget() {
       </template>
       <div v-else class="confirm">
         <p>
-          This deletes your identity for good. Friends will no longer reach you, and you cannot get
-          it back.
+          This deletes your identity for good and ends all your friendships. You cannot get it back.
         </p>
         <div class="actions">
           <button class="danger" @click="forget">Delete for good</button>

@@ -1,0 +1,94 @@
+import type {
+  FriendInfo,
+  InvitationCreated,
+  InvitationState,
+  RedeemInvitation,
+} from '@event-map/protocol';
+
+/*
+ * `/invitations` and `/friends` (SPEC.md §10). The server hands out public keys only; what
+ * the client trusts is decided against pinned fingerprints (`pins.ts`).
+ */
+
+export type ApiError =
+  | 'not-found'
+  | 'own-invitation'
+  | 'already-friends'
+  | 'rate-limited'
+  | 'signed-out'
+  | 'unreachable'
+  | 'rejected';
+
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
+
+const errors: Record<number, ApiError> = {
+  401: 'signed-out',
+  404: 'not-found',
+  409: 'already-friends',
+  422: 'own-invitation',
+  429: 'rate-limited',
+};
+
+export class FriendsClient {
+  readonly #base: string;
+  readonly #fetch: typeof fetch;
+
+  constructor(options: { baseUrl: string; fetch?: typeof fetch }) {
+    this.#base = options.baseUrl.replace(/\/$/, '');
+    this.#fetch = options.fetch ?? ((...args) => fetch(...args));
+  }
+
+  async #request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+    let response: Response;
+    try {
+      response = await this.#fetch(`${this.#base}${path}`, {
+        method,
+        credentials: 'same-origin',
+        // The custom header is the CSRF protection the server insists on.
+        headers: { 'content-type': 'application/json', 'x-event-map': '1' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      return { ok: false, error: 'unreachable' };
+    }
+    if (!response.ok) {
+      const error =
+        errors[response.status] ?? (response.status >= 500 ? 'unreachable' : 'rejected');
+      return { ok: false, error };
+    }
+    const value = (response.status === 204 ? undefined : await response.json()) as T;
+    return { ok: true, value };
+  }
+
+  createInvitation() {
+    return this.#request<InvitationCreated>('POST', '/invitations');
+  }
+
+  redeem(secret: RedeemInvitation) {
+    return this.#request<InvitationState>('POST', '/invitations/redeem', secret);
+  }
+
+  invitation(id: string) {
+    return this.#request<InvitationState>('GET', `/invitations/${id}`);
+  }
+
+  confirm(id: string, keyVerified: boolean) {
+    return this.#request<InvitationState>('POST', `/invitations/${id}/confirm`, { keyVerified });
+  }
+
+  cancel(id: string) {
+    return this.#request<void>('DELETE', `/invitations/${id}`);
+  }
+
+  friends() {
+    return this.#request<FriendInfo[]>('GET', '/friends');
+  }
+
+  verify(friendId: string) {
+    return this.#request<void>('POST', `/friends/${friendId}/verify`);
+  }
+
+  remove(friendId: string) {
+    return this.#request<void>('DELETE', `/friends/${friendId}`);
+  }
+}
