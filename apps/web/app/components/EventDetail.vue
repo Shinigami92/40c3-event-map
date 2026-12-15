@@ -32,11 +32,7 @@ const running = computed(() => isRunning(props.event, props.now));
       <dt>Room</dt>
       <dd>
         {{ roomName }}
-        <button v-if="locationName" class="link" @click="$emit('showOnMap', event)">
-          show on map
-        </button>
-        <button v-if="locationName" class="link" @click="$emit('route', event)">route here</button>
-        <span v-else class="muted">not on the map</span>
+        <span v-if="!locationName" class="muted">not on the map</span>
       </dd>
       <template v-if="event.persons.length">
         <dt>Speakers</dt>
@@ -51,6 +47,10 @@ const running = computed(() => isRunning(props.event, props.now));
         <dd>{{ event.language }}</dd>
       </template>
     </dl>
+    <div v-if="locationName" class="actions">
+      <button class="route" @click="$emit('route', event)">➜ Route here</button>
+      <button @click="$emit('showOnMap', event)">Show on map</button>
+    </div>
     <p v-if="event.abstract" class="abstract">{{ event.abstract }}</p>
     <a v-if="event.url" :href="event.url" target="_blank" rel="noopener noreferrer">
       Official event page ↗
@@ -99,21 +99,43 @@ dd {
   line-height: 1.4;
   margin: 0 0 0.5rem;
 }
-a,
-.link {
+a {
   color: #8fc1f0;
 }
-.link,
+@media (pointer: coarse) {
+  a {
+    display: inline-block;
+    padding-block: 0.75rem;
+  }
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 0.6rem;
+}
+.actions button {
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  border-radius: 6px;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+}
+.actions .route {
+  background: #22d3ee;
+  color: #10131a;
+  border-color: transparent;
+  font-weight: 600;
+}
 .back {
   border: 0;
   background: transparent;
   font: inherit;
   padding: 0;
   cursor: pointer;
-}
-.link {
-  margin-left: 0.4rem;
-  text-decoration: underline;
 }
 .back {
   color: inherit;

@@ -58,8 +58,10 @@ const status = computed(() =>
   padding: 0.35rem 0.4rem;
   cursor: pointer;
 }
-.item:hover {
-  background: rgb(255 255 255 / 0.06);
+@media (hover: hover) {
+  .item:hover {
+    background: rgb(255 255 255 / 0.06);
+  }
 }
 .item.past {
   opacity: 0.5;

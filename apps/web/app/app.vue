@@ -534,6 +534,11 @@ function removeOwnPosition() {
   placedOffFloor.value = false;
 }
 
+/** Phone-sized screens, where a side panel and the card at the bottom would overlap. */
+function isNarrow() {
+  return window.matchMedia('(max-width: 700px)').matches;
+}
+
 function closeCard() {
   selectedEvent.value = null;
   selectedLocationId.value = null;
@@ -548,7 +553,7 @@ async function showFriend(id: string) {
   selectedLocationId.value = null;
   selfSelected.value = false;
   selectedFriendId.value = id;
-  if (window.matchMedia('(max-width: 700px)').matches) friendsPanelOpen.value = false;
+  if (isNarrow()) friendsPanelOpen.value = false;
   const p = friend?.status !== 'hidden' ? friend?.position : null;
   if (!p) return;
   levelId.value = floorIdOf(p.levelId);
@@ -567,6 +572,8 @@ function togglePanel(panel: SidePanel) {
   const next = !open[panel].value;
   for (const flag of Object.values(open)) flag.value = false;
   open[panel].value = next;
+  // On narrow screens the card would cover the panel's lower part.
+  if (next && isNarrow()) closeCard();
 }
 
 /** Loads the simulator on first use (development builds only). */
@@ -671,7 +678,7 @@ function openEvent(event: ScheduleEvent, fromList = false) {
   selectedEvent.value = event;
   if (fromList) {
     // On narrow screens the list would cover the map.
-    if (window.matchMedia('(max-width: 700px)').matches) schedulePanelOpen.value = false;
+    if (isNarrow()) schedulePanelOpen.value = false;
     void showOnMap(event);
   }
 }
@@ -979,8 +986,8 @@ onMounted(async () => {
         <template v-if="movingSimName">Tap where {{ movingSimName }} should be on</template>
         <template v-else-if="pendingRouteTarget">To start the route, tap where you are on</template>
         <template v-else>Tap where you are on</template>
-        <strong>{{ levelId ? levelName(levelId) : 'the map' }}</strong>. Change the floor with the
-        level buttons.
+        {{ ' ' }}<strong>{{ levelId ? levelName(levelId) : 'the map' }}</strong
+        >. Change the floor with the level buttons.
       </span>
       <button @click="cancelPlacing">Cancel</button>
     </div>
@@ -1260,8 +1267,10 @@ body,
   font-weight: 600;
   cursor: pointer;
 }
-.levels button:hover {
-  background: rgb(255 255 255 / 0.08);
+@media (hover: hover) {
+  .levels button:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
 }
 .levels button.active {
   background: #6fa8dc;
@@ -1371,7 +1380,7 @@ body,
     width: 26rem;
   }
 }
-.close {
+.card > .close {
   position: absolute;
   top: 0.35rem;
   right: 0.5rem;
@@ -1380,5 +1389,55 @@ body,
   color: inherit;
   font-size: 1.3rem;
   cursor: pointer;
+}
+/*
+ * Touch screens: controls at least 2.75rem (44 px) high, the size of a fingertip. Text links keep
+ * their look and get a larger invisible hit area; the header chips stay a little smaller so the
+ * header does not cover more of the map. Components set none of these properties.
+ */
+@media (pointer: coarse) {
+  button,
+  select,
+  input:not([type='checkbox'], [type='radio'], [type='range']) {
+    min-height: 2.75rem;
+  }
+  input[type='range'] {
+    height: 2.75rem;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  summary {
+    box-sizing: border-box;
+    min-height: 2.75rem;
+    padding-block: 0.7rem;
+  }
+  .close,
+  .dismiss {
+    min-width: 2.75rem;
+  }
+  .card > .close {
+    top: 0;
+    right: 0;
+  }
+  .chip {
+    min-height: 2.4rem;
+  }
+  button:is(.link, .ui-link, .privacy, .back) {
+    min-height: 0;
+  }
+  button:is(.chip, .link, .ui-link, .privacy, .back) {
+    position: relative;
+  }
+  button:is(.chip, .link, .ui-link, .privacy, .back)::after {
+    content: '';
+    position: absolute;
+    inset: -0.9rem -0.25rem;
+  }
+  button.chip::after {
+    inset: -0.2rem -0.2rem;
+  }
 }
 </style>

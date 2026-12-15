@@ -215,8 +215,10 @@ li button {
   padding: 0.15rem 0;
   cursor: pointer;
 }
-li button:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  li button:hover {
+    text-decoration: underline;
+  }
 }
 .error {
   margin: 0.35rem 0 0;

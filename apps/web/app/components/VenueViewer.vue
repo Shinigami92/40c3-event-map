@@ -305,7 +305,9 @@ function onPointerUp(event: PointerEvent) {
   pointers.delete(event.pointerId);
   if (!camera || !venue || !canvas.value) return;
   if (wasPinch) return;
-  if (pointerDown.distanceTo(new Vector2(event.clientX, event.clientY)) > 6) return;
+  // A finger moves a little while tapping; a mouse barely does.
+  const slop = event.pointerType === 'touch' ? 12 : 6;
+  if (pointerDown.distanceTo(new Vector2(event.clientX, event.clientY)) > slop) return;
   const rect = canvas.value.getBoundingClientRect();
   const ndc = new Vector2(
     ((event.clientX - rect.left) / rect.width) * 2 - 1,

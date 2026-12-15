@@ -119,8 +119,10 @@ li button {
   border-radius: 6px;
   cursor: pointer;
 }
-li button:hover {
-  background: rgb(255 255 255 / 0.06);
+@media (hover: hover) {
+  li button:hover {
+    background: rgb(255 255 255 / 0.06);
+  }
 }
 .swatch {
   width: 0.8rem;
