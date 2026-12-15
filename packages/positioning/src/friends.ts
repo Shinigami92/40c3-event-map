@@ -9,6 +9,8 @@ import type { Position } from './position.ts';
 
 /** SPEC.md §13: a position older than this is no longer shown as current. */
 export const FRIEND_STALE_AFTER_MS = 15_000;
+/** SPEC.md §13: live messages older than this on arrival are rejected. */
+export const MAX_MESSAGE_AGE_MS = 15_000;
 
 export interface FriendProfile {
   id: string;
@@ -19,6 +21,9 @@ export interface FriendProfile {
   simulated: boolean;
 }
 
+/** The feed's connection to the server, as this device sees it. */
+export type FeedConnectionState = 'connected' | 'connecting' | 'offline';
+
 /** Events as a decrypted, validated feed delivers them. */
 export type FriendEvent =
   | {
@@ -27,6 +32,11 @@ export type FriendEvent =
       position: Position;
       /** End of the sender's last-known retention (SPEC.md §11), or null when it is off. */
       retainUntil: number | null;
+      /**
+       * Delivered from the server's held last known positions (after connecting), not live.
+       * Exempt from the freshness check, but only within `retainUntil` (SPEC.md §12).
+       */
+      held?: boolean;
     }
   /** The server's presence information: connected or gone (after the presence TTL). */
   | { kind: 'presence'; friendId: string; connected: boolean }
@@ -63,10 +73,22 @@ export interface FriendView extends FriendState {
   ageMs: number | null;
 }
 
+/** Messages the store refused, for diagnostics. */
+export interface FriendStoreStats {
+  applied: number;
+  /** Older than or as old as what we have: duplicates and late arrivals. */
+  outdated: number;
+  /** Live messages older than the maximum message age on arrival. */
+  stale: number;
+  /** Held positions past the sender's retention. */
+  expired: number;
+}
+
 /** Keeps the latest state per friend and derives what to show. */
 export class FriendStore {
   #friends = new Map<string, FriendState>();
   #listeners = new Set<() => void>();
+  readonly stats: FriendStoreStats = { applied: 0, outdated: 0, stale: 0, expired: 0 };
 
   /** Sets the friend list. Friends that are no longer listed are forgotten entirely. */
   setFriends(profiles: readonly FriendProfile[]): void {
@@ -84,17 +106,32 @@ export class FriendStore {
     this.#emit();
   }
 
-  apply(event: FriendEvent): void {
+  /** Applies an event that arrived at `now` (ms since epoch). */
+  apply(event: FriendEvent, now: number): void {
     const state = this.#friends.get(event.friendId);
     if (!state) return; // Not (or no longer) a friend: ignore.
     switch (event.kind) {
-      case 'position':
-        // Never go back in time: a delayed or replayed update must not replace a newer one.
-        if (state.position && event.position.timestamp <= state.position.timestamp) return;
+      case 'position': {
+        const timestamp = event.position.timestamp;
+        // Never go back in time: a duplicate or late update must not replace a newer one.
+        if (state.position && timestamp <= state.position.timestamp) {
+          this.stats.outdated++;
+          return;
+        }
+        if (event.held) {
+          if (event.retainUntil === null || now > event.retainUntil) {
+            this.stats.expired++;
+            return;
+          }
+        } else if (now - timestamp > MAX_MESSAGE_AGE_MS) {
+          this.stats.stale++;
+          return;
+        }
         state.position = event.position;
         state.retainUntil = event.retainUntil;
         state.sharing = true;
         break;
+      }
       case 'presence':
         state.connected = event.connected;
         break;
@@ -104,6 +141,7 @@ export class FriendStore {
         state.retainUntil = null;
         break;
     }
+    this.stats.applied++;
     this.#emit();
   }
 
@@ -113,6 +151,10 @@ export class FriendStore {
       status: friendStatus(state, now),
       ageMs: state.position ? Math.max(0, now - state.position.timestamp) : null,
     }));
+  }
+
+  resetStats(): void {
+    Object.assign(this.stats, { applied: 0, outdated: 0, stale: 0, expired: 0 });
   }
 
   onChange(listener: () => void): () => void {

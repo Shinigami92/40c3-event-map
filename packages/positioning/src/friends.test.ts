@@ -45,25 +45,50 @@ describe('FriendStore', () => {
     let changes = 0;
     store.onChange(() => changes++);
     store.setFriends([profile]);
-    store.apply({ kind: 'presence', friendId: 'a', connected: true });
-    store.apply({ kind: 'position', friendId: 'a', position: at(5_000, 5), retainUntil: 99_000 });
-    store.apply({ kind: 'position', friendId: 'a', position: at(4_000, 4), retainUntil: 99_000 });
-    store.apply({ kind: 'position', friendId: 'b', position: at(6_000), retainUntil: null });
+    store.apply({ kind: 'presence', friendId: 'a', connected: true }, 5_000);
+    store.apply(
+      { kind: 'position', friendId: 'a', position: at(5_000, 5), retainUntil: 99_000 },
+      5_100,
+    );
+    store.apply(
+      { kind: 'position', friendId: 'a', position: at(4_000, 4), retainUntil: 99_000 },
+      5_200,
+    );
+    store.apply({ kind: 'position', friendId: 'b', position: at(6_000), retainUntil: null }, 6_000);
     const [view] = store.view(6_000);
     expect(view).toMatchObject({ status: 'live', ageMs: 1_000, position: { point: [5, 0] } });
 
-    store.apply({ kind: 'presence', friendId: 'a', connected: false });
+    store.apply({ kind: 'presence', friendId: 'a', connected: false }, 20_000);
     expect(store.view(30_000)[0]!.status).toBe('last-known');
 
-    store.apply({ kind: 'stopped', friendId: 'a' });
+    store.apply({ kind: 'stopped', friendId: 'a' }, 30_000);
     expect(store.view(30_000)[0]).toMatchObject({ status: 'hidden', position: null });
     expect(changes).toBe(5); // the older position and the unknown friend 'b' change nothing
+    expect(store.stats).toEqual({ applied: 4, outdated: 1, stale: 0, expired: 0 });
+  });
+
+  it('rejects stale live messages but accepts held ones within retention', () => {
+    const store = new FriendStore();
+    store.setFriends([profile]);
+    const position = at(1_000);
+    store.apply({ kind: 'position', friendId: 'a', position, retainUntil: 50_000 }, 17_000);
+    expect(store.stats.stale).toBe(1);
+    store.apply(
+      { kind: 'position', friendId: 'a', position, retainUntil: 10_000, held: true },
+      17_000,
+    );
+    expect(store.stats.expired).toBe(1);
+    store.apply(
+      { kind: 'position', friendId: 'a', position, retainUntil: 50_000, held: true },
+      17_000,
+    );
+    expect(store.view(17_000)[0]).toMatchObject({ status: 'last-known', position });
   });
 
   it('forgets friends that are removed', () => {
     const store = new FriendStore();
     store.setFriends([profile]);
-    store.apply({ kind: 'position', friendId: 'a', position: at(5_000), retainUntil: null });
+    store.apply({ kind: 'position', friendId: 'a', position: at(5_000), retainUntil: null }, 5_000);
     store.setFriends([]);
     store.setFriends([profile]);
     expect(store.view(5_000)[0]!.position).toBeNull();
