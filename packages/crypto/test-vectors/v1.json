@@ -1,0 +1,28 @@
+{
+  "description": "Test vectors for docs/CRYPTOGRAPHY.md v1. Seeds are for tests only.",
+  "alice": {
+    "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+    "signingSeed": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+    "encryptionSeed": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+    "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+    "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo",
+    "fingerprint": "6f2bc1c82ec8d859af177ad7a533725be9b9f142f372ac5da11b898b71367a8f"
+  },
+  "bob": {
+    "identityId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    "signingSeed": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+    "encryptionSeed": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+    "signingKey": "dVxMuSVsp83ErP3Gz-7ahJAX5bn5UU6ZGRvWfgsNQnY",
+    "encryptionKey": "905bt1FdVlJ0lnr3XYhJfcb8f81gfandkaYX24atARA",
+    "fingerprint": "c2dffa1280537a8598a8922e3384c959471f88a8e6809813d7bfc0999768004a"
+  },
+  "safetyNumber": "75866 35244 69592 07970 42940 45752 01734 57396 02228 26495 13338 15969",
+  "auth": {
+    "origin": "https://events.example",
+    "nonce": "CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I",
+    "registerMessage": "6576656e742d6d61702f72656769737465722f7631000000001668747470733a2f2f6576656e74732e6578616d706c650910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe26576656e742d6d61702f6964656e746974792f7631003f2b8c1e9d4a4e6b8a7c1b2d3e4f5a6be4030998cfd5ad1723c169f956aa0b9eb8619b5992bd612c2af428ebc79f8df073e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a",
+    "registerSignature": "2m0I9CdhC_0cBD7S-a8muUAqcU6LlzYwqKKnvfc5IC_njt7GNlIvHgwsb3hAP-akDfk7wom9nJa5Kp37MdzKAw",
+    "loginMessage": "6576656e742d6d61702f6c6f67696e2f7631000000001668747470733a2f2f6576656e74732e6578616d706c650910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe23f2b8c1e9d4a4e6b8a7c1b2d3e4f5a6b",
+    "loginSignature": "IvnIJN5NZAJRjbe0lf8FOqp28CsuhIf_zSCb27G-ZKvXaLYCIWfW0mhcMvkTJBLiVdqyw-27bHc_LM2VKOmOCg"
+  }
+}

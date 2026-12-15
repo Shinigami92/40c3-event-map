@@ -1,0 +1,113 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  base64url,
+  cryptoSupported,
+  fingerprint,
+  formatFingerprint,
+  fromBase64url,
+  generateIdentity,
+  loginMessage,
+  publicIdentity,
+  registerMessage,
+  safetyNumber,
+  sign,
+  uuidBytes,
+  verify,
+} from './index.ts';
+import { identityFromSeeds } from './test-keys.ts';
+
+const vectors = JSON.parse(
+  readFileSync(new URL('../test-vectors/v1.json', import.meta.url), 'utf8'),
+) as {
+  alice: Record<string, string>;
+  bob: Record<string, string>;
+  safetyNumber: string;
+  auth: Record<string, string>;
+};
+const fromHex = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+const load = (v: Record<string, string>) =>
+  identityFromSeeds(v['identityId']!, fromHex(v['signingSeed']!), fromHex(v['encryptionSeed']!));
+
+describe('encoding', () => {
+  it('round-trips base64url without padding and rejects other alphabets', () => {
+    const bytes = Uint8Array.from({ length: 33 }, (_, i) => i * 7);
+    expect(base64url(bytes)).not.toMatch(/[+/=]/);
+    expect(fromBase64url(base64url(bytes))).toEqual(bytes);
+    expect(() => fromBase64url('a+b')).toThrow();
+  });
+
+  it('accepts only canonical lower-case UUIDs', () => {
+    expect(uuidBytes('00000000-0000-4000-8000-000000000001').at(-1)).toBe(1);
+    expect(() => uuidBytes('00000000-0000-4000-8000-00000000000A')).toThrow();
+    expect(() => uuidBytes('nope')).toThrow();
+  });
+});
+
+describe('test vectors (shared with apps/server)', () => {
+  it('reproduces keys, fingerprints and the safety number', async () => {
+    const alice = await publicIdentity(await load(vectors.alice));
+    const bob = await publicIdentity(await load(vectors.bob));
+    expect(base64url(alice.signingKey)).toBe(vectors.alice['signingKey']);
+    expect(base64url(alice.encryptionKey)).toBe(vectors.alice['encryptionKey']);
+    expect(hex(await fingerprint(alice))).toBe(vectors.alice['fingerprint']);
+    expect(hex(await fingerprint(bob))).toBe(vectors.bob['fingerprint']);
+    const forward = await safetyNumber(await fingerprint(alice), await fingerprint(bob));
+    const backward = await safetyNumber(await fingerprint(bob), await fingerprint(alice));
+    expect(forward.join(' ')).toBe(vectors.safetyNumber);
+    expect(backward).toEqual(forward);
+  });
+
+  it('reproduces the signed authentication messages', async () => {
+    const keys = await load(vectors.alice);
+    const alice = await publicIdentity(keys);
+    const nonce = fromBase64url(vectors.auth['nonce']!);
+    const origin = vectors.auth['origin']!;
+    const register = registerMessage(origin, nonce, alice);
+    const login = loginMessage(origin, nonce, alice.identityId);
+    expect(hex(register)).toBe(vectors.auth['registerMessage']);
+    expect(hex(login)).toBe(vectors.auth['loginMessage']);
+    // Ed25519 is deterministic: the same key and message give the same signature.
+    expect(base64url(await sign(keys, register))).toBe(vectors.auth['registerSignature']);
+    expect(base64url(await sign(keys, login))).toBe(vectors.auth['loginSignature']);
+  });
+});
+
+describe('identities', () => {
+  it('are supported here and get fresh keys and IDs', async () => {
+    expect(await cryptoSupported()).toBe(true);
+    const [a, b] = await Promise.all([generateIdentity(), generateIdentity()]);
+    expect(a.identityId).not.toBe(b.identityId);
+    const [pa, pb] = await Promise.all([publicIdentity(a), publicIdentity(b)]);
+    expect(pa.signingKey).not.toEqual(pb.signingKey);
+    expect(formatFingerprint(await fingerprint(pa))).toMatch(/^([A-Z2-7]{4} ){12}[A-Z2-7]{4}$/);
+  });
+
+  it('sign so that only the exact message verifies, and only with their key', async () => {
+    const keys = await generateIdentity();
+    const other = await publicIdentity(await generateIdentity());
+    const own = await publicIdentity(keys);
+    const nonce = crypto.getRandomValues(new Uint8Array(32));
+    const message = loginMessage('https://a.example', nonce, keys.identityId);
+    const signature = await sign(keys, message);
+    expect(await verify(own.signingKey, message, signature)).toBe(true);
+    expect(await verify(other.signingKey, message, signature)).toBe(false);
+    const elsewhere = loginMessage('https://b.example', nonce, keys.identityId);
+    expect(await verify(own.signingKey, elsewhere, signature)).toBe(false);
+    // A login signature is never a valid registration signature (different context).
+    expect(
+      await verify(own.signingKey, registerMessage('https://a.example', nonce, own), signature),
+    ).toBe(false);
+  });
+
+  it('change the fingerprint when any key or the ID changes', async () => {
+    const keys = await generateIdentity();
+    const identity = await publicIdentity(keys);
+    const base = hex(await fingerprint(identity));
+    const flipped = new Uint8Array(identity.encryptionKey);
+    flipped[0]! ^= 1;
+    expect(hex(await fingerprint({ ...identity, encryptionKey: flipped }))).not.toBe(base);
+    expect(hex(await fingerprint({ ...identity, identityId: crypto.randomUUID() }))).not.toBe(base);
+  });
+});
