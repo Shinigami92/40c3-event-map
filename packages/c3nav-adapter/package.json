@@ -1,0 +1,22 @@
+{
+  "name": "@event-map/c3nav-adapter",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "fetch": "node src/cli/fetch.ts",
+    "build-venue": "node src/cli/build-venue.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@event-map/venue-model": "workspace:*",
+    "concaveman": "^2.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/concaveman": "^1.1.6"
+  }
+}
