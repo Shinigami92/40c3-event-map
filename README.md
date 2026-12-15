@@ -24,7 +24,7 @@ events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 =
 
 ## Requirements
 
-- Node.js ≥ 24 (uses native TypeScript type stripping) and pnpm
+- Node.js ≥ 26 (`.node-version`; uses native TypeScript type stripping) and pnpm
 - Rust stable
 - Docker (for the local PostgreSQL; optional)
 
