@@ -137,9 +137,36 @@ describe('buildVenueScene', () => {
     const scene = buildVenueScene(model());
     const area = scene.root.getObjectByName('a1') as Mesh<never, MeshLambertMaterial>;
     scene.select('a1');
-    expect(area.material.color.getHex()).toBe(palette.areaSelected);
+    expect(area.material.color.getHex()).toBe(palette.selected);
     scene.select(null);
     expect(area.material.color.getHex()).toBe(palette.area);
     scene.dispose();
+  });
+
+  it('places event pins, tints areas by status and picks pins first', () => {
+    const scene = buildVenueScene(model());
+    scene.showLevel('L0');
+    scene.setEventMarkers([
+      { locationId: 'a1', levelId: 'L0', point: [15, 15], status: 'now' },
+      { locationId: 'p1', levelId: 'L0', point: [80, 20], status: 'soon' },
+    ]);
+    const area = scene.root.getObjectByName('a1') as Mesh<never, MeshLambertMaterial>;
+    expect(area.material.color.getHex()).toBe(palette.areaNow);
+    expect(scene.pick(rayDownAt(15, 15))).toMatchObject({
+      kind: 'marker',
+      marker: { locationId: 'a1', status: 'now' },
+    });
+    scene.setEventMarkers([]);
+    expect(area.material.color.getHex()).toBe(palette.area);
+    expect(scene.pick(rayDownAt(15, 15))).toMatchObject({ kind: 'area' });
+  });
+
+  it('converts venue points to world positions and finds display levels', () => {
+    const scene = buildVenueScene(model());
+    const position = scene.worldPosition('L01', [3, 4]);
+    expect(position.x).toBeCloseTo(3);
+    expect(position.y).toBeCloseTo(1);
+    expect(position.z).toBeCloseTo(-4);
+    expect(scene.displayLevelOf('L01')?.id).toBe('L0');
   });
 });
