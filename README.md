@@ -11,6 +11,7 @@ apps/web/                Nuxt 4 PWA (client-only)
 apps/server/             Rust / Axum backend
 packages/venue-model/    Generic venue model, validation, coordinate conventions, event config
 packages/c3nav-adapter/  c3nav fetcher and converter → venue model
+packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
