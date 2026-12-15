@@ -54,7 +54,7 @@ cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
 
 ## Simulator
 
-`pnpm dev:web` includes a development simulator (🧪 in the header). It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data.
+`pnpm dev:web` includes a development simulator (🧪 in the header). It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data. Messages pass through simulated network connections (latency, jitter, loss, duplicates, dropped connections with reconnect backoff) and a model of the server (presence, held last known positions, message checks, crashes); the panel controls both.
 
 Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build.
 

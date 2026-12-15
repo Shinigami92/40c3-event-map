@@ -689,8 +689,9 @@ The deployed production application must be tested with synthetic identities bef
 ### 8.7a Implementation status
 
 - `packages/simulator` implements the virtual venue (8.1, on the venue model and the on-device routing graph), simulated positioning (8.2), and the deterministic scenarios 1, 2, 3, 5, 6, 8, 9 and 10 of 8.5. The development panel (8.6) is only in development builds; production builds do not contain the code.
-- Until identities, encryption and the WebSocket server exist, simulated friends feed their positions directly into the client's friend store, which models the server's presence TTL, the sender's last-known retention and stop-sharing. This does **not** yet meet the requirement of 8.3 (exercise the real path): once those parts exist, the same attendees must drive synthetic clients through them.
-- Not yet possible: 4 (directional permissions), 7 (elevators: no geometry in the public data), 11 (linked devices), 12 (invitations), and network simulation (8.4).
+- Network simulation (8.4): each device has a connection with latency, jitter, packet loss and duplicates. Connections are modelled as WebSockets over TCP: in order, with packet loss turning into retransmission delay; messages are lost only when a connection drops. Devices (attendees and this one) go offline and reconnect with exponential backoff; the server can crash (losing presence and held positions) and come back.
+- Until identities, encryption and the WebSocket server exist, messages pass through a **model** of the server (authorization conditions 4–6, presence TTL, maximum message age and sequence check, held last known positions with the sender's retention, presence and held-position sync on connect) into the client's friend store. This does **not** yet meet the requirement of 8.3 (exercise the real path): once those parts exist, the same attendees must drive synthetic clients through them, and the server model becomes the reference for its tests.
+- Not yet possible: 4 (directional permissions), 7 (elevators: no geometry in the public data), 11 (linked devices), 12 (invitations).
 
 ### 8.8 Simulation limitations
 
