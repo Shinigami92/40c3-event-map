@@ -129,6 +129,23 @@ export const elevatorSchema = z.object({
 });
 export type VenueElevator = z.infer<typeof elevatorSchema>;
 
+/**
+ * A map label for a location, as curated in the source. Zoom follows c3nav: zoom `z` means
+ * 2^z screen pixels per metre. A label is shown from `minZoom`; above `maxZoom` it is only
+ * shown where it does not take space from others.
+ */
+export const labelSchema = z.object({
+  locationId: idSchema,
+  levelId: idSchema,
+  point: point2DSchema,
+  text: z.string().min(1),
+  minZoom: z.number(),
+  maxZoom: z.number(),
+  /** In CSS pixels. */
+  fontSize: z.number().positive(),
+});
+export type VenueLabel = z.infer<typeof labelSchema>;
+
 export const venueSourceSchema = z.object({
   kind: z.literal('c3nav'),
   instance: z.url(),
@@ -156,6 +173,8 @@ export const venueModelSchema = z.object({
   pois: z.array(poiSchema),
   /** Absent in models built before elevators were added. */
   elevators: z.array(elevatorSchema).default([]),
+  /** Absent in models built before labels were added. */
+  labels: z.array(labelSchema).default([]),
   /** Alternative identifiers (for example Hub UUIDs) → location ID (space, area or POI). */
   aliases: z.record(z.string(), idSchema),
 });

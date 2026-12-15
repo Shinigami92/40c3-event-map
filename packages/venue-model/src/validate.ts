@@ -80,6 +80,13 @@ export function validateVenueModel(input: unknown): ValidationResult {
     ...model.areas.map((a) => a.id),
     ...model.pois.map((p) => p.id),
   ]);
+  for (const label of model.labels) {
+    if (!levelIds.has(label.levelId)) errors.push(`label ${label.locationId}: unknown level`);
+    if (!locationIds.has(label.locationId)) {
+      errors.push(`label ${label.locationId}: unknown location`);
+    }
+  }
+
   for (const [alias, target] of Object.entries(model.aliases)) {
     if (!locationIds.has(target)) errors.push(`alias ${alias}: unknown location ${target}`);
   }

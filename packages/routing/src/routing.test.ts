@@ -101,6 +101,7 @@ const model = ({ elevator = false } = {}): VenueModel => ({
         },
       ]
     : [],
+  labels: [],
   aliases: {},
 });
 

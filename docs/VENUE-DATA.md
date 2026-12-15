@@ -146,6 +146,7 @@ Implemented in `packages/venue-model` (`venueToWorld`, `worldToVenue`).
 - 11 levels, 523 areas, 2,366 obstacles, 638 columns, 1,015 stairs, 356 POIs and 609 aliases (Hub UUIDs and other redirect slugs).
 - **Floors are synthetic.** Per level, the outlines of all public indoor features are sampled, clustered on a 6 m grid and wrapped in a concave hull (concaveman). Features in spaces flagged `outside` are excluded. These floors are flagged `synthetic: true`.
 - **There are no walls and no doors.** They cannot be derived without the restricted layers.
+- **Labels** come from the location list as well: 663 locations carry `effective_label_settings` (min/max zoom, font size) and an optional short `label_override` ("Gastro" for "Food Court D-G"). Zoom `z` means 2^z screen pixels per metre, as on c3nav's map.
 - **Elevators are inferred**, not confirmed: elevator spaces from the location list at the same position (within 1 m) on several floors form one elevator. 39C3 gives Main Elevators 1–3 (Level −1 to 4), the Glass elevator (−1 to 2) and the Radisson Basement Elevator (−1 to 0); elevators with a single stop on the map are dropped. The point is the middle of the car, not the door. Some 39C3 elevators were locked or staff-operated during the event, so the app uses elevators only when the user allows them.
 
 Use the fixture for developing the renderer, simulator and schedule mapping only. It is not a correct model of the CCH.

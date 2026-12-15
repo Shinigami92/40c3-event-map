@@ -85,6 +85,7 @@ const model = (): VenueModel => ({
   ],
   pois: [{ id: 'p1', levelId: 'L0', groups: [], position: [80, 20], name: 'Info desk' }],
   elevators: [],
+  labels: [],
   aliases: {},
 });
 

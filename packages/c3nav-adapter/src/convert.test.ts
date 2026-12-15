@@ -80,7 +80,25 @@ const bundle = (): RawBundle => ({
     { slug: '0b7ab120-e62b-4315-a23c-90b70fd93696', target: 20 },
     { slug: 'gone', target: 999 },
   ],
-  locations: [],
+  locations: [
+    {
+      locationtype: 'area',
+      id: 20,
+      title: 'Assembly',
+      label_override: 'Asm',
+      point: [1, 10, 10],
+      effective_label_settings: { min_zoom: 1.2, max_zoom: null, font_size: 16 },
+    },
+    // No label settings, unknown location, or a placeholder title: no label.
+    { locationtype: 'area', id: 21, title: 'Bar', point: [1, 5, 5] },
+    {
+      locationtype: 'area',
+      id: 999,
+      title: 'Gone',
+      point: [1, 5, 5],
+      effective_label_settings: { min_zoom: 0, max_zoom: 3, font_size: 12 },
+    },
+  ],
 });
 
 const meta = { instance: 'https://39c3.c3nav.de', fetchedAt: '2026-12-15T12:00:00.000Z' };
@@ -114,6 +132,20 @@ describe('convertC3navBundle', () => {
   it('keeps aliases only for known locations and reports the rest', () => {
     expect(model.aliases).toEqual({ '0b7ab120-e62b-4315-a23c-90b70fd93696': 'c3nav:20' });
     expect(warnings).toContain('skipped 1× redirect to a location that is not part of the model');
+  });
+
+  it('keeps c3nav labels for known locations, with defaults for missing zoom bounds', () => {
+    expect(model.labels).toEqual([
+      {
+        locationId: 'c3nav:20',
+        levelId: 'c3nav:level:1',
+        point: [10, 10],
+        text: 'Asm',
+        minZoom: 1.2,
+        maxZoom: 10,
+        fontSize: 16,
+      },
+    ]);
   });
 
   it('synthesizes indoor floors only, flagged as synthetic', () => {

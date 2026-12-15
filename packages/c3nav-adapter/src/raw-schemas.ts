@@ -112,6 +112,16 @@ export const rawLocationSchema = z.object({
   effective_icon: z.string().nullish(),
   /** `[level ID, x, y]`. */
   point: z.tuple([z.number(), z.number(), z.number()]).nullish(),
+  /** Short text for map labels, if different from the title. */
+  label_override: z.string().nullish(),
+  /** Set for locations that c3nav labels on its map. */
+  effective_label_settings: z
+    .object({
+      min_zoom: z.number().nullish(),
+      max_zoom: z.number().nullish(),
+      font_size: z.number(),
+    })
+    .nullish(),
 });
 export type RawLocation = z.infer<typeof rawLocationSchema>;
 

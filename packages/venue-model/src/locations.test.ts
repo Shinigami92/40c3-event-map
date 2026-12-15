@@ -52,6 +52,7 @@ const model: VenueModel = {
   stairs: [],
   pois: [{ id: 'p1', levelId: 'L0', spaceId: 's1', groups: [], position: [30, 10] }],
   elevators: [],
+  labels: [],
   aliases: { 'hub-uuid': 'p1' },
 };
 

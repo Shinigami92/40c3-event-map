@@ -255,6 +255,29 @@ export function convertC3navBundle(
 
   const elevators = deriveElevators(raw.locations, levels, levelId, locationId);
 
+  // Labels as c3nav curates them (which locations, from which zoom, how large).
+  const knownLevels = new Set(levels.map((l) => l.id));
+  const labels: VenueModel['labels'] = raw.locations.flatMap((location) => {
+    const settings = location.effective_label_settings;
+    const id = locationId(location.id);
+    if (!settings || !location.point || !locationIds.has(id)) return [];
+    const text = (location.label_override ?? realTitle(location.title) ?? '').trim();
+    const level = levelId(location.point[0]);
+    if (!text || !knownLevels.has(level)) return [];
+    return [
+      {
+        locationId: id,
+        levelId: level,
+        point: [location.point[1], location.point[2]] as Point2D,
+        text,
+        // c3nav's defaults when a bound is missing.
+        minZoom: settings.min_zoom ?? -10,
+        maxZoom: settings.max_zoom ?? 10,
+        fontSize: settings.font_size,
+      },
+    ];
+  });
+
   for (const [what, count] of skipped) warnings.push(`skipped ${count}× ${what}`);
 
   const hasSynthetic = floors.some((f) => f.synthetic);
@@ -293,6 +316,7 @@ export function convertC3navBundle(
     stairs,
     pois,
     elevators,
+    labels,
     aliases,
   };
   return { model, warnings };

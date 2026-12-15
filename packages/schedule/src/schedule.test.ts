@@ -121,6 +121,7 @@ const venue: VenueModel = {
   stairs: [],
   pois: [{ id: 'poi-bar', levelId: 'L0', spaceId: 'space-hall', groups: [], position: [8, 8] }],
   elevators: [],
+  labels: [],
   aliases: { 'room-stage': 'area-asm', 'asm-1': 'area-asm' },
 };
 
