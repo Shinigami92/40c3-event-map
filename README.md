@@ -16,7 +16,7 @@ packages/schedule/       Schedule (frab JSON) normalization, room → location m
 packages/positioning/    Position providers (manual placement for now), friend state (live / last known)
 packages/routing/        On-device routing: navigation grid from the venue model, A*, route steps
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
-packages/protocol/       WebSocket protocol types (generated from the server) and message validation
+packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
@@ -51,11 +51,13 @@ cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
 - `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.
 - `?location=<id, slug or Hub UUID>` selects a location and switches to its floor, for example `?location=sos-e`.
 - `?event=<schedule event GUID>` opens an event and shows its location.
-- `?sim=<scenario>&seed=<n>&speed=<factor>` (development only) loads a simulator scenario, for example `?sim=connection-loss&seed=3&speed=5`.
+- `?sim=<scenario>&seed=<n>&speed=<factor>&server=<model|real>` (development only) loads a simulator scenario, for example `?sim=connection-loss&seed=3&speed=5`.
 
 ## Simulator
 
 `pnpm dev:web` includes a development simulator (🧪 in the header). It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data. Messages pass through simulated network connections (latency, jitter, loss, duplicates, dropped connections with reconnect backoff) and a model of the server (presence, held last known positions, message checks, crashes); the panel controls both.
+
+With **server: real** in the panel (or `&server=real` in the URL) the simulated attendees go through the local server instead of the model: start it with `cargo run -p event-map-server --features dev-auth`; `nuxt dev` proxies it at `/api` (`EVENT_MAP_SERVER` changes the target, default `http://127.0.0.1:8080`). It runs in real time, and positions are sent **unencrypted** until the crypto design exists, so use it only with the synthetic attendees and a local server. `pnpm test:server` builds the server, starts it and runs the same path from Node.
 
 Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build.
 
@@ -71,6 +73,7 @@ The protocol types are defined once in `apps/server/src/protocol.rs`. `cargo tes
 
 ```sh
 pnpm format:check && pnpm typecheck && pnpm test
+pnpm test:server   # simulator through the real server (needs Rust)
 cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --features dev-auth
 ```
