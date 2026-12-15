@@ -1,10 +1,10 @@
 //! Event map backend: identity metadata, friendships, permissions and encrypted relay.
 //!
-//! The relay (`/ws`) works on ciphertext only. Authentication, invitations and key
-//! handling wait for the reviewed crypto design (SPEC.md §9); until then identities and
-//! friendships exist only in memory and, for local development, through the `dev-auth`
-//! feature.
+//! The relay (`/ws`) works on ciphertext only. Identities register and sign in by
+//! challenge-response (`auth`, docs/CRYPTOGRAPHY.md). Identities and friendships exist only
+//! in memory for now; for local development the `dev-auth` feature adds shortcuts.
 
+pub mod auth;
 pub mod config;
 pub mod hub;
 pub mod protocol;
@@ -32,7 +32,8 @@ async fn health() -> Json<Health> {
 pub fn router(hub: Arc<Hub>) -> Router {
     let router = Router::new()
         .route("/health", get(health))
-        .route("/ws", get(ws::upgrade));
+        .route("/ws", get(ws::upgrade))
+        .merge(auth::routes());
     #[cfg(feature = "dev-auth")]
     let router = router.merge(dev::routes());
     router.with_state(hub)

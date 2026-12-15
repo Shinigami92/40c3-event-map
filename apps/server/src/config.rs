@@ -17,8 +17,18 @@ pub struct Config {
     pub max_retention: Duration,
     /// How often presence, held positions and sessions are cleaned up.
     pub sweep_interval: Duration,
-    /// Lifetime of an authentication session.
+    /// Lifetime of an authentication session; the client signs in again afterwards.
     pub session_lifetime: Duration,
+    /// A session unused for this long expires early.
+    pub session_idle_timeout: Duration,
+    /// How long a sign-in challenge can be used (docs/CRYPTOGRAPHY.md, "Authentication").
+    pub challenge_lifetime: Duration,
+    /// Open challenges at most (protects memory against floods).
+    pub max_open_challenges: usize,
+    /// Challenges, registrations and sign-ins per second, with bursts up to `auth_burst`.
+    /// Global for now; per client address once the deployment's proxy setup is known.
+    pub auth_rate_per_second: f64,
+    pub auth_burst: f64,
     pub max_message_bytes: usize,
     pub max_envelopes_per_message: usize,
     pub max_ciphertext_bytes: usize,
@@ -39,7 +49,12 @@ impl Default for Config {
             max_clock_skew: Duration::from_secs(5),
             max_retention: Duration::from_secs(7 * 24 * 60 * 60),
             sweep_interval: Duration::from_secs(1),
-            session_lifetime: Duration::from_secs(12 * 60 * 60),
+            session_lifetime: Duration::from_secs(24 * 60 * 60),
+            session_idle_timeout: Duration::from_secs(2 * 60 * 60),
+            challenge_lifetime: Duration::from_secs(60),
+            max_open_challenges: 10_000,
+            auth_rate_per_second: 20.0,
+            auth_burst: 100.0,
             max_message_bytes: 64 * 1024,
             max_envelopes_per_message: 64,
             max_ciphertext_bytes: 4 * 1024,

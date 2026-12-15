@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -42,6 +43,35 @@ const MAX_SIGNATURE_BYTES: usize = 512;
 struct AuthSession {
     identity_id: Uuid,
     expires_at: Instant,
+    /// Refreshed on use; the session ends early when this passes.
+    idle_until: Instant,
+}
+
+/// An identity's public keys (docs/CRYPTOGRAPHY.md, "Public identity bundle").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdentityKeys {
+    /// Ed25519.
+    pub signing: [u8; 32],
+    /// X25519.
+    pub encryption: [u8; 32],
+}
+
+struct Challenge {
+    nonce: [u8; 32],
+    expires_at: Instant,
+}
+
+/// Why a registration failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterError {
+    /// The identity ID is taken.
+    Exists,
+}
+
+/// Sessions are stored by the hash of their token, so a memory dump does not reveal
+/// usable tokens.
+fn token_hash(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
 }
 
 struct TokenBucket {
@@ -58,6 +88,8 @@ struct LiveSession {
 }
 
 struct IdentityState {
+    /// None for development identities (`dev-auth`), which cannot sign in.
+    keys: Option<IdentityKeys>,
     sessions: HashMap<Uuid, LiveSession>,
     sharing: bool,
     /// Presence as announced to friends.
@@ -68,7 +100,9 @@ struct IdentityState {
 #[derive(Default)]
 struct Inner {
     identities: HashMap<Uuid, IdentityState>,
-    auth: HashMap<String, AuthSession>,
+    auth: HashMap<[u8; 32], AuthSession>,
+    challenges: HashMap<Uuid, Challenge>,
+    auth_bucket: Option<TokenBucket>,
     /// Unordered pair (smaller ID first) → key-verified.
     friendships: HashMap<(Uuid, Uuid), bool>,
     /// (owner, friend) → the owner's settings for that friend.
@@ -179,6 +213,10 @@ impl Hub {
     /// Identities will live in PostgreSQL and survive restarts; until then development
     /// clients recreate theirs with this after a server restart.
     pub fn ensure_identity(&self, id: Uuid) -> bool {
+        self.insert_identity(id, None)
+    }
+
+    fn insert_identity(&self, id: Uuid, keys: Option<IdentityKeys>) -> bool {
         let mut inner = self.lock();
         if inner.identities.contains_key(&id) {
             return false;
@@ -186,6 +224,7 @@ impl Hub {
         inner.identities.insert(
             id,
             IdentityState {
+                keys,
                 sessions: HashMap::new(),
                 // SPEC.md §11: sharing is active by default once a friendship exists.
                 sharing: true,
@@ -196,6 +235,66 @@ impl Hub {
         true
     }
 
+    /// Registers an identity with its public keys (after the caller checked the proof of
+    /// possession, see `auth`).
+    pub fn register_identity(&self, id: Uuid, keys: IdentityKeys) -> Result<(), RegisterError> {
+        if self.insert_identity(id, Some(keys)) {
+            Ok(())
+        } else {
+            Err(RegisterError::Exists)
+        }
+    }
+
+    /// The registered public keys of an identity.
+    pub fn identity_keys(&self, id: Uuid) -> Option<IdentityKeys> {
+        self.lock().identities.get(&id)?.keys
+    }
+
+    /// Takes one token from the global bucket for challenges, registrations and sign-ins.
+    pub fn admit_auth_request(&self) -> bool {
+        let config = &self.config;
+        let mut inner = self.lock();
+        let now = Instant::now();
+        let bucket = inner.auth_bucket.get_or_insert(TokenBucket {
+            tokens: config.auth_burst,
+            updated: now,
+        });
+        let elapsed = now.duration_since(bucket.updated).as_secs_f64();
+        bucket.updated = now;
+        bucket.tokens =
+            (bucket.tokens + elapsed * config.auth_rate_per_second).min(config.auth_burst);
+        if bucket.tokens < 1.0 {
+            return false;
+        }
+        bucket.tokens -= 1.0;
+        true
+    }
+
+    /// A new single-use challenge: its ID, nonce and lifetime. None when too many are open.
+    pub fn create_challenge(&self) -> Option<(Uuid, [u8; 32])> {
+        let mut inner = self.lock();
+        if inner.challenges.len() >= self.config.max_open_challenges {
+            return None;
+        }
+        let id = Uuid::new_v4();
+        let nonce = rand::random::<[u8; 32]>();
+        inner.challenges.insert(
+            id,
+            Challenge {
+                nonce,
+                expires_at: Instant::now() + self.config.challenge_lifetime,
+            },
+        );
+        Some((id, nonce))
+    }
+
+    /// Consumes a challenge (whatever the outcome of the attempt) and returns its nonce if
+    /// it was still valid.
+    pub fn take_challenge(&self, id: Uuid) -> Option<[u8; 32]> {
+        let challenge = self.lock().challenges.remove(&id)?;
+        (challenge.expires_at > Instant::now()).then_some(challenge.nonce)
+    }
+
     /// Issues an authentication session token for an existing identity.
     pub fn issue_session(&self, identity_id: Uuid) -> Option<String> {
         let mut inner = self.lock();
@@ -203,24 +302,32 @@ impl Hub {
             return None;
         }
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let now = Instant::now();
         inner.auth.insert(
-            token.clone(),
+            token_hash(&token),
             AuthSession {
                 identity_id,
-                expires_at: Instant::now() + self.config.session_lifetime,
+                expires_at: now + self.config.session_lifetime,
+                idle_until: now + self.config.session_idle_timeout,
             },
         );
         Some(token)
     }
 
+    /// The identity a session token belongs to; using it keeps it from idling out.
     pub fn authenticate(&self, token: &str) -> Option<Uuid> {
-        let inner = self.lock();
-        let session = inner.auth.get(token)?;
-        (session.expires_at > Instant::now()).then_some(session.identity_id)
+        let mut inner = self.lock();
+        let session = inner.auth.get_mut(&token_hash(token))?;
+        let now = Instant::now();
+        if session.expires_at <= now || session.idle_until <= now {
+            return None;
+        }
+        session.idle_until = now + self.config.session_idle_timeout;
+        Some(session.identity_id)
     }
 
     pub fn revoke_session(&self, token: &str) {
-        self.lock().auth.remove(token);
+        self.lock().auth.remove(&token_hash(token));
     }
 
     /// Creates a friendship with full permissions in both directions. Idempotent.
@@ -573,7 +680,12 @@ impl Hub {
         inner
             .held
             .retain(|_, envelope| envelope.retain_until.is_some_and(|until| until >= now_ms));
-        inner.auth.retain(|_, session| session.expires_at > now);
+        inner
+            .auth
+            .retain(|_, session| session.expires_at > now && session.idle_until > now);
+        inner
+            .challenges
+            .retain(|_, challenge| challenge.expires_at > now);
     }
 
     /// Number of held positions (for tests and diagnostics; never their content).

@@ -3,9 +3,9 @@
 //! These types are the single source of truth for the protocol: `cargo test` generates the
 //! TypeScript types in `packages/protocol` from them (SPEC.md §4, shared contracts).
 //!
-//! The server never decrypts anything. `ciphertext` and `signature` are opaque strings to
-//! it; how they are produced is defined in `docs/CRYPTOGRAPHY.md` (not written yet, and the
-//! server does not verify signatures until it is reviewed).
+//! The server never decrypts anything. `ciphertext` and `signature` of location envelopes
+//! are opaque strings to it; how they are produced is defined in `docs/CRYPTOGRAPHY.md`.
+//! The server verifies only the signatures of registration and sign-in (`auth`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -106,4 +106,55 @@ pub enum RejectCode {
     InvalidRetention,
     /// Sharing is stopped; send `startSharing` first.
     NotSharing,
+}
+
+// ------------------------------------------------------------------------ authentication
+//
+// HTTP bodies of `/auth/*` (docs/CRYPTOGRAPHY.md, "Authentication"). Byte fields are
+// base64url without padding.
+
+/// `POST /auth/challenge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AuthChallenge {
+    pub challenge_id: Uuid,
+    /// 32 random bytes.
+    pub nonce: String,
+    /// How long the challenge can be used.
+    pub expires_in_ms: u32,
+}
+
+/// `POST /auth/register`: a new identity with proof of possession of its signing key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RegisterRequest {
+    pub identity_id: Uuid,
+    /// Ed25519 public key, 32 bytes.
+    pub signing_key: String,
+    /// X25519 public key, 32 bytes.
+    pub encryption_key: String,
+    pub challenge_id: Uuid,
+    /// Ed25519 signature over the registration message, 64 bytes.
+    pub signature: String,
+}
+
+/// `POST /auth/login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct LoginRequest {
+    pub identity_id: Uuid,
+    pub challenge_id: Uuid,
+    /// Ed25519 signature over the sign-in message, 64 bytes.
+    pub signature: String,
+}
+
+/// `GET /auth/session` and the answer to a successful registration or sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SessionInfo {
+    pub identity_id: Uuid,
 }

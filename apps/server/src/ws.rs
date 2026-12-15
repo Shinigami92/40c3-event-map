@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::hub::Hub;
 use crate::protocol::{ClientMessage, RejectCode, ServerMessage};
 
-pub const SESSION_COOKIE: &str = "session";
+/// The `__Host-` prefix makes browsers insist on `Secure`, `Path=/` and no `Domain`, so no
+/// other host (or subdomain) can set or overwrite it.
+pub const SESSION_COOKIE: &str = "__Host-session";
 /// How long a closing connection may take to send what is left.
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
