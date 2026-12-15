@@ -116,7 +116,9 @@ The origin binds the signature to this site, so a signature obtained by another 
 ### Invitation tokens
 
 - 32 random bytes, valid for 5 minutes, single use, invalidated on use. The server stores only SHA-256(token).
-- Creation and redemption are rate-limited.
+- Creating a new invitation invalidates the inviter's unredeemed ones (regenerate at any time).
+- After redemption both sides have 10 minutes to confirm; then the unfinished invitation is dropped.
+- Creation and redemption are rate-limited: a few redemptions per minute per identity, and a global limit on short-code redemptions (identities are cheap to create, so only a global limit bounds guessing).
 - Tokens and fingerprints travel in the URL **fragment** (`#…`), which browsers do not send to servers. The client submits the token through the API.
 
 ### QR invitation (verified in both directions)
@@ -133,7 +135,7 @@ Scanning never establishes a friendship by itself; both users confirm. No positi
 
 ### Link or short code (unverified until checked)
 
-- **Link:** `#i=<token>.<fingerprintA>` sent through a messenger. The fingerprint came through the same, possibly untrusted channel, so the result is unverified.
+- **Link:** `#i=<token>.<fingerprintA>.<code>` sent through a messenger. The short code is included so that a browser without the identity (for example Safari instead of the installed app on iOS) can show it for typing into the app. The fingerprint came through the same, possibly untrusted channel, so the result is unverified.
 - **Short code:** 8 base32 characters (40 bits) that name the invitation for 5 minutes. Redemption is limited to a few attempts per minute per session and globally, which makes guessing a live code hopeless within its lifetime.
 
 An unverified friendship exchanges no positions. Both clients show a **safety number**; the users compare it in person and both confirm:

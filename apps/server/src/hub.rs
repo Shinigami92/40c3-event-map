@@ -4,7 +4,7 @@
 //! (SPEC.md §12–15). A restart loses presence and held positions by design (§13).
 //! Identities, friendships and permissions move to PostgreSQL later (§14).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -79,6 +79,119 @@ struct TokenBucket {
     updated: Instant,
 }
 
+impl TokenBucket {
+    fn full(burst: f64, now: Instant) -> Self {
+        Self {
+            tokens: burst,
+            updated: now,
+        }
+    }
+
+    /// Refills at `rate` per second up to `burst`, then takes a token if there is one.
+    fn take(&mut self, rate: f64, burst: f64, now: Instant) -> bool {
+        let elapsed = now.duration_since(self.updated).as_secs_f64();
+        self.updated = now;
+        self.tokens = (self.tokens + elapsed * rate).min(burst);
+        if self.tokens < 1.0 {
+            return false;
+        }
+        self.tokens -= 1.0;
+        true
+    }
+}
+
+/// An invitation (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend connections").
+struct Invitation {
+    inviter: Uuid,
+    /// SHA-256 of the token; the token itself is never stored.
+    token_hash: [u8; 32],
+    /// Short code (8 Crockford base32 characters), usable until redeemed.
+    code: String,
+    redeemer: Option<Uuid>,
+    /// Who confirmed, and whether they verified the other's key (QR scan).
+    confirmations: HashMap<Uuid, bool>,
+    completed: bool,
+    /// Before redemption: the end of redeemability. After: when the record is dropped.
+    expires_at: Instant,
+}
+
+/// How an invitation is named when redeemed.
+#[derive(Debug, Clone, Copy)]
+pub enum InvitationSecret<'a> {
+    /// The 32-byte token of a QR code or link, base64url.
+    Token(&'a str),
+    /// The short code, typed in.
+    Code(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvitationError {
+    /// Unknown, expired, already used, or not one's own to see.
+    NotFound,
+    /// Inviting oneself.
+    OwnInvitation,
+    AlreadyFriends,
+    RateLimited,
+    /// Too many open invitations on the server, or an identity without keys.
+    Unavailable,
+}
+
+/// An invitation as one participant sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitationView {
+    pub id: Uuid,
+    pub inviter: Uuid,
+    /// The other participant and their keys, once known (to the inviter after redemption).
+    pub peer: Option<(Uuid, IdentityKeys)>,
+    pub confirmed_by_me: bool,
+    pub confirmed_by_peer: bool,
+    pub completed: bool,
+    pub expires_in: std::time::Duration,
+}
+
+/// A newly created invitation. The token and code are returned once and never stored.
+#[derive(Debug, Clone)]
+pub struct CreatedInvitation {
+    pub id: Uuid,
+    pub token: String,
+    pub code: String,
+    pub expires_in: std::time::Duration,
+}
+
+/// A friend as one side sees them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FriendRecord {
+    pub id: Uuid,
+    pub keys: IdentityKeys,
+    pub verified_by_me: bool,
+    pub verified_by_them: bool,
+}
+
+/// Crockford's base32 alphabet: no I, L, O or U, so codes are easy to read aloud and type.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// 40 random bits as 8 characters.
+fn new_code() -> String {
+    let bits = rand::random::<u64>() & ((1 << 40) - 1);
+    (0..8)
+        .rev()
+        .map(|i| char::from(CODE_ALPHABET[((bits >> (i * 5)) & 31) as usize]))
+        .collect()
+}
+
+/// Accepts what people type: lower case, spaces, dashes, and O/I/L for 0/1.
+pub fn normalize_code(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        })
+        .collect()
+}
+
 struct LiveSession {
     outbox: Outbox,
     last_seen: Instant,
@@ -103,8 +216,16 @@ struct Inner {
     auth: HashMap<[u8; 32], AuthSession>,
     challenges: HashMap<Uuid, Challenge>,
     auth_bucket: Option<TokenBucket>,
-    /// Unordered pair (smaller ID first) → key-verified.
+    invitations: HashMap<Uuid, Invitation>,
+    /// Per identity, for redemptions.
+    redeem_buckets: HashMap<Uuid, TokenBucket>,
+    /// Global, for short-code redemptions.
+    code_bucket: Option<TokenBucket>,
+    /// Unordered pair (smaller ID first) → key-verified (by both sides).
     friendships: HashMap<(Uuid, Uuid), bool>,
+    /// (verifier, friend): the verifier checked the friend's key in person (QR scan or
+    /// safety number).
+    verifications: HashSet<(Uuid, Uuid)>,
     /// (owner, friend) → the owner's settings for that friend.
     permissions: HashMap<(Uuid, Uuid), Permissions>,
     /// (sender, recipient) → the held last known position.
@@ -166,6 +287,115 @@ impl Inner {
             .collect()
     }
 
+    fn friends_of(&self, identity: Uuid) -> Vec<Uuid> {
+        self.friendships
+            .keys()
+            .filter_map(|&(a, b)| match identity {
+                id if id == a => Some(b),
+                id if id == b => Some(a),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn visibility(&self, a: Uuid, b: Uuid) -> [bool; 2] {
+        [self.may_see(a, b), self.may_see(b, a)]
+    }
+
+    /// After a change to the pair: announces presence where one became visible to the
+    /// other, and stops delivery (deleting held positions) where one no longer is.
+    fn announce_changes(&mut self, a: Uuid, b: Uuid, before: [bool; 2]) {
+        for ((sender, recipient), was_visible) in [(a, b), (b, a)].into_iter().zip(before) {
+            let visible = self.may_see(sender, recipient);
+            if !was_visible && visible {
+                if self.identities.get(&sender).is_some_and(|s| s.online) {
+                    self.send(
+                        recipient,
+                        &ServerMessage::Presence {
+                            identity_id: sender,
+                            online: true,
+                        },
+                    );
+                }
+            } else if was_visible && !visible {
+                self.held.remove(&(sender, recipient));
+                self.send(
+                    recipient,
+                    &ServerMessage::SharingStopped {
+                        identity_id: sender,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Creates a friendship with full permissions in both directions; keeps an existing one
+    /// as it is (each side's permissions stay), only adding verifications.
+    fn befriend(&mut self, a: Uuid, b: Uuid, a_verified_b: bool, b_verified_a: bool) -> bool {
+        if a == b || !self.identities.contains_key(&a) || !self.identities.contains_key(&b) {
+            return false;
+        }
+        let before = self.visibility(a, b);
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.friendships.entry(pair(a, b))
+        {
+            entry.insert(false);
+            self.permissions.insert((a, b), Permissions::ALL);
+            self.permissions.insert((b, a), Permissions::ALL);
+        }
+        if a_verified_b {
+            self.verifications.insert((a, b));
+        }
+        if b_verified_a {
+            self.verifications.insert((b, a));
+        }
+        let verified = self.verifications.contains(&(a, b)) && self.verifications.contains(&(b, a));
+        self.friendships.insert(pair(a, b), verified);
+        self.announce_changes(a, b, before);
+        true
+    }
+
+    fn redeem_allowed(&mut self, config: &Config, identity: Uuid, by_code: bool) -> bool {
+        let now = Instant::now();
+        let own = self
+            .redeem_buckets
+            .entry(identity)
+            .or_insert_with(|| TokenBucket::full(config.redeem_burst, now))
+            .take(config.redeem_rate_per_second, config.redeem_burst, now);
+        own && (!by_code
+            || self
+                .code_bucket
+                .get_or_insert_with(|| TokenBucket::full(config.code_redeem_burst, now))
+                .take(
+                    config.code_redeem_rate_per_second,
+                    config.code_redeem_burst,
+                    now,
+                ))
+    }
+
+    fn invitation_view(&self, id: Uuid, viewer: Uuid) -> Option<InvitationView> {
+        let invitation = self.invitations.get(&id)?;
+        let now = Instant::now();
+        if invitation.expires_at <= now {
+            return None;
+        }
+        let peer = if viewer == invitation.inviter {
+            invitation.redeemer
+        } else if invitation.redeemer == Some(viewer) {
+            Some(invitation.inviter)
+        } else {
+            return None;
+        };
+        Some(InvitationView {
+            id,
+            inviter: invitation.inviter,
+            peer: peer.and_then(|peer| Some((peer, self.identities.get(&peer)?.keys?))),
+            confirmed_by_me: invitation.confirmations.contains_key(&viewer),
+            confirmed_by_peer: peer.is_some_and(|p| invitation.confirmations.contains_key(&p)),
+            completed: invitation.completed,
+            expires_in: invitation.expires_at - now,
+        })
+    }
+
     /// Queues a message for every connected device of an identity. Devices that cannot
     /// keep up are disconnected rather than buffered without limit.
     fn send(&mut self, identity: Uuid, message: &ServerMessage) {
@@ -199,8 +429,8 @@ impl Hub {
 
     // ------------------------------------------------------------ identities and friends
     //
-    // Until the authentication protocol and invitations exist (they need the reviewed crypto
-    // design), these are only reachable from tests and the `dev-auth` routes.
+    // Identities without keys come from tests and the `dev-auth` routes; real ones register
+    // with their keys (`auth`).
 
     pub fn create_identity(&self) -> Uuid {
         let id = Uuid::new_v4();
@@ -253,21 +483,11 @@ impl Hub {
     /// Takes one token from the global bucket for challenges, registrations and sign-ins.
     pub fn admit_auth_request(&self) -> bool {
         let config = &self.config;
-        let mut inner = self.lock();
         let now = Instant::now();
-        let bucket = inner.auth_bucket.get_or_insert(TokenBucket {
-            tokens: config.auth_burst,
-            updated: now,
-        });
-        let elapsed = now.duration_since(bucket.updated).as_secs_f64();
-        bucket.updated = now;
-        bucket.tokens =
-            (bucket.tokens + elapsed * config.auth_rate_per_second).min(config.auth_burst);
-        if bucket.tokens < 1.0 {
-            return false;
-        }
-        bucket.tokens -= 1.0;
-        true
+        self.lock()
+            .auth_bucket
+            .get_or_insert_with(|| TokenBucket::full(config.auth_burst, now))
+            .take(config.auth_rate_per_second, config.auth_burst, now)
     }
 
     /// A new single-use challenge: its ID, nonce and lifetime. None when too many are open.
@@ -330,31 +550,10 @@ impl Hub {
         self.lock().auth.remove(&token_hash(token));
     }
 
-    /// Creates a friendship with full permissions in both directions. Idempotent.
+    /// Creates a friendship with full permissions in both directions (development and tests;
+    /// real ones come from invitations). Idempotent.
     pub fn befriend(&self, a: Uuid, b: Uuid, verified: bool) -> bool {
-        let mut inner = self.lock();
-        if a == b || !inner.identities.contains_key(&a) || !inner.identities.contains_key(&b) {
-            return false;
-        }
-        if inner.friendships.contains_key(&pair(a, b)) {
-            // Already friends: keep the permissions each side chose.
-            return true;
-        }
-        inner.friendships.insert(pair(a, b), verified);
-        inner.permissions.insert((a, b), Permissions::ALL);
-        inner.permissions.insert((b, a), Permissions::ALL);
-        for (identity, friend) in [(a, b), (b, a)] {
-            if inner.identities[&identity].online && inner.may_see(identity, friend) {
-                inner.send(
-                    friend,
-                    &ServerMessage::Presence {
-                        identity_id: identity,
-                        online: true,
-                    },
-                );
-            }
-        }
-        true
+        self.lock().befriend(a, b, verified, verified)
     }
 
     /// Changes one direction of a friendship. Revoking takes effect at once (SPEC.md §11):
@@ -380,6 +579,190 @@ impl Hub {
         true
     }
 
+    // ------------------------------------------------------------ invitations and friends
+
+    /// A new invitation from a registered identity. Replaces the inviter's unredeemed ones:
+    /// regenerating an invitation invalidates the old QR code, link and short code.
+    pub fn create_invitation(&self, inviter: Uuid) -> Result<CreatedInvitation, InvitationError> {
+        let mut inner = self.lock();
+        if inner
+            .identities
+            .get(&inviter)
+            .and_then(|s| s.keys)
+            .is_none()
+        {
+            return Err(InvitationError::Unavailable);
+        }
+        inner
+            .invitations
+            .retain(|_, i| i.inviter != inviter || i.redeemer.is_some());
+        if inner.invitations.len() >= self.config.max_open_invitations {
+            return Err(InvitationError::Unavailable);
+        }
+        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let code = loop {
+            let code = new_code();
+            if !inner.invitations.values().any(|i| i.code == code) {
+                break code;
+            }
+        };
+        let id = Uuid::new_v4();
+        inner.invitations.insert(
+            id,
+            Invitation {
+                inviter,
+                token_hash: token_hash(&token),
+                code: code.clone(),
+                redeemer: None,
+                confirmations: HashMap::new(),
+                completed: false,
+                expires_at: Instant::now() + self.config.invitation_lifetime,
+            },
+        );
+        Ok(CreatedInvitation {
+            id,
+            token,
+            code,
+            expires_in: self.config.invitation_lifetime,
+        })
+    }
+
+    /// Redeems an invitation: single use, it cannot be redeemed again afterwards. Returns
+    /// the inviter's keys for the redeemer to check against the scanned fingerprint.
+    pub fn redeem_invitation(
+        &self,
+        redeemer: Uuid,
+        secret: InvitationSecret<'_>,
+    ) -> Result<InvitationView, InvitationError> {
+        let mut inner = self.lock();
+        if inner
+            .identities
+            .get(&redeemer)
+            .and_then(|s| s.keys)
+            .is_none()
+        {
+            return Err(InvitationError::Unavailable);
+        }
+        let by_code = matches!(secret, InvitationSecret::Code(_));
+        if !inner.redeem_allowed(&self.config, redeemer, by_code) {
+            return Err(InvitationError::RateLimited);
+        }
+        let now = Instant::now();
+        let (hash, code) = match secret {
+            InvitationSecret::Token(token) => (Some(token_hash(token)), None),
+            InvitationSecret::Code(code) => (None, Some(normalize_code(code))),
+        };
+        let found = inner.invitations.iter().find_map(|(&id, i)| {
+            let matches = hash.is_some_and(|h| h == i.token_hash)
+                || code.as_deref().is_some_and(|c| c == i.code);
+            (matches && i.redeemer.is_none() && i.expires_at > now).then_some((id, i.inviter))
+        });
+        let Some((id, inviter)) = found else {
+            return Err(InvitationError::NotFound);
+        };
+        if inviter == redeemer {
+            return Err(InvitationError::OwnInvitation);
+        }
+        if inner.friendships.contains_key(&pair(inviter, redeemer)) {
+            inner.invitations.remove(&id);
+            return Err(InvitationError::AlreadyFriends);
+        }
+        let invitation = inner
+            .invitations
+            .get_mut(&id)
+            .ok_or(InvitationError::NotFound)?;
+        invitation.redeemer = Some(redeemer);
+        invitation.expires_at = now + self.config.invitation_completion;
+        inner
+            .invitation_view(id, redeemer)
+            .ok_or(InvitationError::NotFound)
+    }
+
+    /// An invitation, for its inviter or redeemer only.
+    pub fn invitation(&self, viewer: Uuid, id: Uuid) -> Option<InvitationView> {
+        self.lock().invitation_view(id, viewer)
+    }
+
+    /// One side accepts the friendship, saying whether it verified the other's key. When
+    /// both accepted, the friendship exists; it is key-verified once both sides verified.
+    pub fn confirm_invitation(
+        &self,
+        identity: Uuid,
+        id: Uuid,
+        key_verified: bool,
+    ) -> Option<InvitationView> {
+        let mut inner = self.lock();
+        let view = inner.invitation_view(id, identity)?;
+        let (peer, _) = view.peer?;
+        if view.completed {
+            return Some(view);
+        }
+        let invitation = inner.invitations.get_mut(&id)?;
+        invitation.confirmations.insert(identity, key_verified);
+        if let (Some(&mine), Some(&theirs)) = (
+            invitation.confirmations.get(&identity),
+            invitation.confirmations.get(&peer),
+        ) {
+            invitation.completed = true;
+            inner.befriend(identity, peer, mine, theirs);
+        }
+        inner.invitation_view(id, identity)
+    }
+
+    /// Either side declines or withdraws an invitation that is not completed yet.
+    pub fn cancel_invitation(&self, identity: Uuid, id: Uuid) -> bool {
+        let mut inner = self.lock();
+        let Some(view) = inner.invitation_view(id, identity) else {
+            return false;
+        };
+        if !view.completed {
+            inner.invitations.remove(&id);
+        }
+        true
+    }
+
+    /// An identity's friends with their keys (development identities without keys left out).
+    pub fn friends(&self, identity: Uuid) -> Vec<FriendRecord> {
+        let inner = self.lock();
+        inner
+            .friends_of(identity)
+            .into_iter()
+            .filter_map(|friend| {
+                Some(FriendRecord {
+                    id: friend,
+                    keys: inner.identities.get(&friend)?.keys?,
+                    verified_by_me: inner.verifications.contains(&(identity, friend)),
+                    verified_by_them: inner.verifications.contains(&(friend, identity)),
+                })
+            })
+            .collect()
+    }
+
+    /// The verifier compared the safety number with the friend in person.
+    pub fn verify_friend(&self, verifier: Uuid, friend: Uuid) -> bool {
+        let mut inner = self.lock();
+        if !inner.friendships.contains_key(&pair(verifier, friend)) {
+            return false;
+        }
+        inner.befriend(verifier, friend, true, false)
+    }
+
+    /// Ends a friendship. Delivery stops at once and held positions are deleted (SPEC.md
+    /// §10, "Friendship management").
+    pub fn unfriend(&self, identity: Uuid, friend: Uuid) -> bool {
+        let mut inner = self.lock();
+        let before = inner.visibility(identity, friend);
+        if inner.friendships.remove(&pair(identity, friend)).is_none() {
+            return false;
+        }
+        for (a, b) in [(identity, friend), (friend, identity)] {
+            inner.permissions.remove(&(a, b));
+            inner.verifications.remove(&(a, b));
+        }
+        inner.announce_changes(identity, friend, before);
+        true
+    }
+
     // ------------------------------------------------------------ connections
 
     /// Registers a connected device and queues the welcome, friends' presence and held
@@ -396,10 +779,7 @@ impl Hub {
                 outbox: outbox.clone(),
                 last_seen: now,
                 sequences: HashMap::new(),
-                bucket: TokenBucket {
-                    tokens: config.rate_burst,
-                    updated: now,
-                },
+                bucket: TokenBucket::full(config.rate_burst, now),
             },
         );
         state.last_seen = now;
@@ -487,15 +867,9 @@ impl Hub {
         };
         session.last_seen = now;
         state.last_seen = now;
-        let bucket = &mut session.bucket;
-        let elapsed = now.duration_since(bucket.updated).as_secs_f64();
-        bucket.tokens = (bucket.tokens + elapsed * config.rate_per_second).min(config.rate_burst);
-        bucket.updated = now;
-        if bucket.tokens < 1.0 {
-            return false;
-        }
-        bucket.tokens -= 1.0;
-        true
+        session
+            .bucket
+            .take(config.rate_per_second, config.rate_burst, now)
     }
 
     /// Handles a message from a device. Returns rejections to send back to that device.
@@ -686,6 +1060,14 @@ impl Hub {
         inner
             .challenges
             .retain(|_, challenge| challenge.expires_at > now);
+        inner.invitations.retain(|_, i| i.expires_at > now);
+        // A bucket idle this long has refilled; dropping it changes nothing.
+        let refill = std::time::Duration::from_secs_f64(
+            self.config.redeem_burst / self.config.redeem_rate_per_second,
+        );
+        inner
+            .redeem_buckets
+            .retain(|_, bucket| now.duration_since(bucket.updated) < refill);
     }
 
     /// Number of held positions (for tests and diagnostics; never their content).
@@ -966,6 +1348,72 @@ mod tests {
             }]
         );
         assert_eq!(hub.held_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn unfriending_stops_delivery_and_deletes_held_positions() {
+        let (hub, mut alice, mut bob, _) = setup();
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
+        bob.drain();
+        assert_eq!(hub.held_count(), 1);
+        assert!(hub.unfriend(bob.id, alice.id));
+        assert_eq!(hub.held_count(), 0);
+        assert_eq!(
+            bob.drain(),
+            vec![S::SharingStopped {
+                identity_id: alice.id
+            }]
+        );
+        assert_eq!(
+            alice.drain(),
+            vec![S::SharingStopped {
+                identity_id: bob.id
+            }]
+        );
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 2)]);
+        assert!(bob.locations().is_empty());
+        assert!(!hub.unfriend(bob.id, alice.id));
+    }
+
+    #[tokio::test]
+    async fn unverified_friends_exchange_nothing_until_both_verify() {
+        let hub = Hub::new(Config::default());
+        let (a, b) = (hub.create_identity(), hub.create_identity());
+        let (mut alice, mut bob) = (connect(&hub, a), connect(&hub, b));
+        alice.drain();
+        bob.drain();
+        assert!(hub.befriend(a, b, false));
+        send(&hub, &alice, vec![envelope(&alice, b, 1)]);
+        assert!(bob.drain().is_empty());
+
+        assert!(hub.verify_friend(a, b));
+        assert!(bob.drain().is_empty(), "one side is not enough");
+        assert!(hub.verify_friend(b, a));
+        // Now verified: each sees the other online, and positions flow.
+        assert_eq!(
+            bob.drain(),
+            vec![S::Presence {
+                identity_id: a,
+                online: true
+            }]
+        );
+        assert_eq!(
+            alice.drain(),
+            vec![S::Presence {
+                identity_id: b,
+                online: true
+            }]
+        );
+        send(&hub, &alice, vec![envelope(&alice, b, 2)]);
+        assert_eq!(bob.locations().len(), 1);
+    }
+
+    #[test]
+    fn short_codes_are_forgiving_to_type() {
+        let code = new_code();
+        assert_eq!(code.len(), 8);
+        assert!(code.bytes().all(|c| CODE_ALPHABET.contains(&c)));
+        assert_eq!(normalize_code(" ab0l-oi9z "), "AB01019Z");
     }
 
     #[tokio::test(start_paused = true)]

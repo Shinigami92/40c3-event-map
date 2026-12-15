@@ -29,6 +29,20 @@ pub struct Config {
     /// Global for now; per client address once the deployment's proxy setup is known.
     pub auth_rate_per_second: f64,
     pub auth_burst: f64,
+    /// How long an invitation can be redeemed (SPEC.md §10: about five minutes).
+    pub invitation_lifetime: Duration,
+    /// After redemption, how long both sides have to confirm the friendship.
+    pub invitation_completion: Duration,
+    /// Open invitations at most (protects memory against floods).
+    pub max_open_invitations: usize,
+    /// Redemptions per identity per second, with bursts up to `redeem_burst`.
+    pub redeem_rate_per_second: f64,
+    pub redeem_burst: f64,
+    /// Short-code redemptions per second over all identities, with bursts up to
+    /// `code_redeem_burst`. Identities are cheap to create, so this global limit is what
+    /// keeps guessing a 40-bit code hopeless (docs/CRYPTOGRAPHY.md, "Short code").
+    pub code_redeem_rate_per_second: f64,
+    pub code_redeem_burst: f64,
     pub max_message_bytes: usize,
     pub max_envelopes_per_message: usize,
     pub max_ciphertext_bytes: usize,
@@ -55,6 +69,13 @@ impl Default for Config {
             max_open_challenges: 10_000,
             auth_rate_per_second: 20.0,
             auth_burst: 100.0,
+            invitation_lifetime: Duration::from_secs(5 * 60),
+            invitation_completion: Duration::from_secs(10 * 60),
+            max_open_invitations: 10_000,
+            redeem_rate_per_second: 5.0 / 60.0,
+            redeem_burst: 5.0,
+            code_redeem_rate_per_second: 5.0,
+            code_redeem_burst: 50.0,
             max_message_bytes: 64 * 1024,
             max_envelopes_per_message: 64,
             max_ciphertext_bytes: 4 * 1024,

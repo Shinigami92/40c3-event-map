@@ -6,6 +6,12 @@
  * them by hand. `parseServerMessage` checks incoming messages at runtime.
  */
 export type { ClientMessage } from './generated/ClientMessage.ts';
+export type { ConfirmInvitation } from './generated/ConfirmInvitation.ts';
+export type { FriendInfo } from './generated/FriendInfo.ts';
+export type { InvitationCreated } from './generated/InvitationCreated.ts';
+export type { InvitationState } from './generated/InvitationState.ts';
+export type { PublicIdentityBundle } from './generated/PublicIdentityBundle.ts';
+export type { RedeemInvitation } from './generated/RedeemInvitation.ts';
 export type { AuthChallenge } from './generated/AuthChallenge.ts';
 export type { LoginRequest } from './generated/LoginRequest.ts';
 export type { RegisterRequest } from './generated/RegisterRequest.ts';

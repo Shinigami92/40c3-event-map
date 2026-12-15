@@ -331,3 +331,275 @@ async fn rejects_cross_site_requests_and_duplicates() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+// ------------------------------------------------------------------ invitations and friends
+
+/// Registers and returns the session token.
+async fn signed_in(app: &Router, identity: &Identity) -> String {
+    let response = register(app, identity).await;
+    assert_eq!(response.status, StatusCode::OK);
+    token_of(&response.cookie.unwrap()).to_owned()
+}
+
+async fn as_user(
+    app: &Router,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Response {
+    call_with(app, method, path, body, true, ORIGIN, Some(token)).await
+}
+
+#[tokio::test]
+async fn qr_invitation_verified_in_both_directions() {
+    let (_, app) = app();
+    let (alice, bob) = (Identity::new(10), Identity::new(11));
+    let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+
+    let created = as_user(&app, &a, "POST", "/invitations", None).await;
+    assert_eq!(created.status, StatusCode::OK);
+    let id = created.body["invitationId"].as_str().unwrap().to_owned();
+    let token = created.body["token"].as_str().unwrap().to_owned();
+    assert_eq!(created.body["code"].as_str().unwrap().len(), 8);
+
+    // Alice sees nobody yet.
+    let waiting = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(waiting.body["peer"], Value::Null);
+
+    // Bob redeems and gets Alice's keys to check against the scanned fingerprint.
+    let redeemed = as_user(
+        &app,
+        &b,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": token })),
+    )
+    .await;
+    assert_eq!(redeemed.status, StatusCode::OK);
+    assert_eq!(redeemed.body["inviter"], json!(false));
+    assert_eq!(redeemed.body["peer"]["identityId"], json!(alice.id));
+    assert_eq!(
+        redeemed.body["peer"]["signingKey"],
+        json!(b64(&alice.keys().signing))
+    );
+
+    // Single use.
+    let again = as_user(
+        &app,
+        &b,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": token })),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+
+    // Alice now sees Bob's keys (to check against his response QR).
+    let seen = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(seen.body["peer"]["identityId"], json!(bob.id));
+    assert_eq!(
+        seen.body["peer"]["encryptionKey"],
+        json!(b64(&bob.encryption))
+    );
+
+    // A third person learns nothing about it.
+    let carol = signed_in(&app, &Identity::new(12)).await;
+    let nosy = as_user(&app, &carol, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(nosy.status, StatusCode::NOT_FOUND);
+
+    let confirm = json!({ "keyVerified": true });
+    let first = as_user(
+        &app,
+        &a,
+        "POST",
+        &format!("/invitations/{id}/confirm"),
+        Some(confirm.clone()),
+    )
+    .await;
+    assert_eq!(first.body["completed"], json!(false));
+    assert!(
+        as_user(&app, &a, "GET", "/friends", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let second = as_user(
+        &app,
+        &b,
+        "POST",
+        &format!("/invitations/{id}/confirm"),
+        Some(confirm),
+    )
+    .await;
+    assert_eq!(second.body["completed"], json!(true));
+    let done = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(done.body["completed"], json!(true));
+
+    let friends = as_user(&app, &a, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["identity"]["identityId"], json!(bob.id));
+    assert_eq!(friends[0]["verifiedByMe"], json!(true));
+    assert_eq!(friends[0]["verifiedByThem"], json!(true));
+}
+
+#[tokio::test]
+async fn short_code_friendship_stays_unverified_until_both_compare() {
+    let (_, app) = app();
+    let (alice, bob) = (Identity::new(20), Identity::new(21));
+    let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+    let created = as_user(&app, &a, "POST", "/invitations", None).await;
+    let id = created.body["invitationId"].as_str().unwrap().to_owned();
+    let code = created.body["code"].as_str().unwrap().to_lowercase();
+    let typed = format!("{}-{}", &code[..4], &code[4..]);
+    let redeemed = as_user(
+        &app,
+        &b,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "code": typed })),
+    )
+    .await;
+    assert_eq!(redeemed.status, StatusCode::OK, "{:?}", redeemed.body);
+    let confirm = json!({ "keyVerified": false });
+    as_user(
+        &app,
+        &a,
+        "POST",
+        &format!("/invitations/{id}/confirm"),
+        Some(confirm.clone()),
+    )
+    .await;
+    as_user(
+        &app,
+        &b,
+        "POST",
+        &format!("/invitations/{id}/confirm"),
+        Some(confirm),
+    )
+    .await;
+
+    let friend = |token: String| {
+        let app = app.clone();
+        async move { as_user(&app, &token, "GET", "/friends", None).await.body[0].clone() }
+    };
+    assert_eq!(friend(a.clone()).await["verifiedByMe"], json!(false));
+
+    // Safety numbers compared in person: each side marks the other verified.
+    let verify = as_user(
+        &app,
+        &a,
+        "POST",
+        &format!("/friends/{}/verify", bob.id),
+        None,
+    )
+    .await;
+    assert_eq!(verify.status, StatusCode::NO_CONTENT);
+    let from_bob = friend(b.clone()).await;
+    assert_eq!(
+        (
+            from_bob["verifiedByMe"].clone(),
+            from_bob["verifiedByThem"].clone()
+        ),
+        (json!(false), json!(true))
+    );
+    as_user(
+        &app,
+        &b,
+        "POST",
+        &format!("/friends/{}/verify", alice.id),
+        None,
+    )
+    .await;
+    assert_eq!(friend(b.clone()).await["verifiedByMe"], json!(true));
+
+    // Removing ends it for both.
+    let removed = as_user(&app, &b, "DELETE", &format!("/friends/{}", alice.id), None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    assert_eq!(friend(a).await, Value::Null);
+}
+
+#[tokio::test]
+async fn invitation_misuse_is_refused() {
+    let (_, app) = app();
+    let (alice, bob) = (Identity::new(30), Identity::new(31));
+    let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+
+    // No session, no CSRF header.
+    let anonymous = call(&app, "POST", "/invitations", None, true).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let forged = call_with(&app, "POST", "/invitations", None, false, ORIGIN, Some(&a)).await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+
+    // Own invitation.
+    let first = as_user(&app, &a, "POST", "/invitations", None).await;
+    let old_token = first.body["token"].as_str().unwrap().to_owned();
+    let own = as_user(
+        &app,
+        &a,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": old_token })),
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Regenerating invalidates the old QR code.
+    let second = as_user(&app, &a, "POST", "/invitations", None).await;
+    let stale = as_user(
+        &app,
+        &b,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": old_token })),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::NOT_FOUND);
+
+    // Declined by the invitee: gone for both.
+    let token = second.body["token"].as_str().unwrap().to_owned();
+    let id = second.body["invitationId"].as_str().unwrap().to_owned();
+    as_user(
+        &app,
+        &b,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": token })),
+    )
+    .await;
+    let declined = as_user(&app, &b, "DELETE", &format!("/invitations/{id}"), None).await;
+    assert_eq!(declined.status, StatusCode::NO_CONTENT);
+    let gone = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    // Guessing codes: a few attempts, then the identity is slowed down.
+    let mut statuses = Vec::new();
+    for _ in 0..6 {
+        let guess = as_user(
+            &app,
+            &b,
+            "POST",
+            "/invitations/redeem",
+            Some(json!({ "code": "ZZZZZZZZ" })),
+        )
+        .await;
+        statuses.push(guess.status);
+    }
+    assert_eq!(
+        statuses.last(),
+        Some(&StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+
+    // Exactly one of token and code.
+    let both = as_user(
+        &app,
+        &a,
+        "POST",
+        "/invitations/redeem",
+        Some(json!({ "token": "x", "code": "y" })),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST);
+}

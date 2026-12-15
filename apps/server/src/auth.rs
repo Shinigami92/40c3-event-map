@@ -89,7 +89,7 @@ fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 /// CSRF protection for state-changing requests: an allowed `Origin` and the custom header.
 /// Returns the origin, which the signatures are bound to.
-fn check_request(hub: &Hub, headers: &HeaderMap) -> Result<String, StatusCode> {
+pub fn check_csrf(hub: &Hub, headers: &HeaderMap) -> Result<String, StatusCode> {
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
@@ -98,10 +98,22 @@ fn check_request(hub: &Hub, headers: &HeaderMap) -> Result<String, StatusCode> {
     if headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
         return Err(StatusCode::FORBIDDEN);
     }
+    Ok(origin.to_owned())
+}
+
+/// The signed-in identity of the request's session cookie.
+pub fn session_identity(hub: &Hub, jar: &CookieJar) -> Result<Uuid, StatusCode> {
+    jar.get(SESSION_COOKIE)
+        .and_then(|cookie| hub.authenticate(cookie.value()))
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+fn check_request(hub: &Hub, headers: &HeaderMap) -> Result<String, StatusCode> {
+    let origin = check_csrf(hub, headers)?;
     if !hub.admit_auth_request() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    Ok(origin.to_owned())
+    Ok(origin)
 }
 
 /// A browser-session cookie: no `Max-Age`, the server enforces the lifetime, and the client
@@ -214,11 +226,8 @@ async fn logout(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar)
 }
 
 async fn session(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {
-    match jar
-        .get(SESSION_COOKIE)
-        .and_then(|cookie| hub.authenticate(cookie.value()))
-    {
-        Some(identity_id) => Json(SessionInfo { identity_id }).into_response(),
-        None => StatusCode::UNAUTHORIZED.into_response(),
+    match session_identity(&hub, &jar) {
+        Ok(identity_id) => Json(SessionInfo { identity_id }).into_response(),
+        Err(status) => status.into_response(),
     }
 }

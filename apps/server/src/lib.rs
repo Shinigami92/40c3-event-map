@@ -1,11 +1,13 @@
 //! Event map backend: identity metadata, friendships, permissions and encrypted relay.
 //!
 //! The relay (`/ws`) works on ciphertext only. Identities register and sign in by
-//! challenge-response (`auth`, docs/CRYPTOGRAPHY.md). Identities and friendships exist only
-//! in memory for now; for local development the `dev-auth` feature adds shortcuts.
+//! challenge-response (`auth`, docs/CRYPTOGRAPHY.md) and become friends through invitations
+//! (`friends`). Identities and friendships exist only in memory for now; for local
+//! development the `dev-auth` feature adds shortcuts.
 
 pub mod auth;
 pub mod config;
+pub mod friends;
 pub mod hub;
 pub mod protocol;
 mod ws;
@@ -33,7 +35,8 @@ pub fn router(hub: Arc<Hub>) -> Router {
     let router = Router::new()
         .route("/health", get(health))
         .route("/ws", get(ws::upgrade))
-        .merge(auth::routes());
+        .merge(auth::routes())
+        .merge(friends::routes());
     #[cfg(feature = "dev-auth")]
     let router = router.merge(dev::routes());
     router.with_state(hub)

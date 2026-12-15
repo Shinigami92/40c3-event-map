@@ -158,3 +158,84 @@ pub struct LoginRequest {
 pub struct SessionInfo {
     pub identity_id: Uuid,
 }
+
+// ------------------------------------------------------------------------ invitations
+//
+// HTTP bodies of `/invitations` and `/friends` (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend
+// connections").
+
+/// An identity's public keys, base64url (32 bytes each).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PublicIdentityBundle {
+    pub identity_id: Uuid,
+    /// Ed25519.
+    pub signing_key: String,
+    /// X25519.
+    pub encryption_key: String,
+}
+
+/// `POST /invitations`. The token and code are shown once; the server keeps only a hash of
+/// the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InvitationCreated {
+    pub invitation_id: Uuid,
+    /// 32 random bytes, base64url: goes into the QR code or link fragment.
+    pub token: String,
+    /// 8 Crockford base32 characters, to read out or type.
+    pub code: String,
+    pub expires_in_ms: u32,
+}
+
+/// `POST /invitations/redeem`: exactly one of `token` and `code`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RedeemInvitation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<String>,
+}
+
+/// An invitation as one participant sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InvitationState {
+    pub invitation_id: Uuid,
+    /// Whether the viewer created the invitation (otherwise they redeemed it).
+    pub inviter: bool,
+    /// The other side's keys: the inviter's for the redeemer, the redeemer's for the inviter
+    /// once redeemed. Check them against a scanned fingerprint before trusting them.
+    pub peer: Option<PublicIdentityBundle>,
+    pub confirmed_by_me: bool,
+    pub confirmed_by_peer: bool,
+    /// Both confirmed: the friendship exists.
+    pub completed: bool,
+    pub expires_in_ms: u32,
+}
+
+/// `POST /invitations/{id}/confirm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct ConfirmInvitation {
+    /// The confirming side checked the peer's key against a fingerprint it scanned.
+    pub key_verified: bool,
+}
+
+/// `GET /friends`: one friend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FriendInfo {
+    pub identity: PublicIdentityBundle,
+    pub verified_by_me: bool,
+    pub verified_by_them: bool,
+}
