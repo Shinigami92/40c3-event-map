@@ -5,3 +5,5 @@ target/
 .nuxt/
 .output/
 SPEC.md
+packages/protocol/src/generated/
+.claude/settings.local.json

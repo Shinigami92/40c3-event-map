@@ -263,6 +263,8 @@ importers:
         specifier: workspace:*
         version: link:../venue-model
 
+  packages/protocol: {}
+
   packages/routing:
     dependencies:
       '@event-map/venue-model':
