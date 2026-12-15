@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { FriendView } from '@event-map/positioning';
+import type { FeedConnectionState, FriendView } from '@event-map/positioning';
 
 const props = defineProps<{
   friends: FriendView[];
+  connection: FeedConnectionState | null;
   levelName: (levelId: string) => string;
   time: (at: number) => string;
 }>();
@@ -23,6 +24,10 @@ const sorted = computed(() =>
       <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
+    <p v-if="connection && connection !== 'connected'" class="warn" role="status">
+      {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
+      Positions are not updated meanwhile; they turn into last known positions.
+    </p>
     <p v-if="!friends.length" class="muted empty">
       No friends yet. Adding friends needs identities and the server, which are not built yet. In
       development, load a scenario in the simulator.
@@ -70,6 +75,11 @@ header {
 }
 .empty {
   margin: 0;
+}
+.warn {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #f4c84a;
 }
 ul {
   list-style: none;

@@ -1,4 +1,4 @@
-import { FriendStore, type FriendView } from '@event-map/positioning';
+import { FriendStore, type FeedConnectionState, type FriendView } from '@event-map/positioning';
 
 /** How often the friend list and markers refresh (statuses also change with time). */
 const REFRESH_MS = 250;
@@ -13,6 +13,8 @@ export function useFriends() {
   /** The clock friend statuses are judged by (the simulator's while it runs). */
   let clock: () => number = Date.now;
   const now = ref(clock());
+  /** Connection of the feed, or null while there is no feed (no server yet). */
+  const connection = ref<FeedConnectionState | null>(null);
 
   const refresh = () => {
     now.value = clock();
@@ -25,6 +27,10 @@ export function useFriends() {
     store,
     friends,
     now: readonly(now),
+    connection: readonly(connection),
+    setConnection(state: FeedConnectionState | null) {
+      connection.value = state;
+    },
     setClock(next: (() => number) | null) {
       clock = next ?? Date.now;
       refresh();

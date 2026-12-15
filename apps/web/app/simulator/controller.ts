@@ -1,4 +1,4 @@
-import type { FriendStore } from '@event-map/positioning';
+import type { FeedConnectionState, FriendStore, FriendStoreStats } from '@event-map/positioning';
 import type { NavGrid } from '@event-map/routing';
 import {
   createScenario,
@@ -6,6 +6,7 @@ import {
   scenarios,
   syntheticAttendee,
   type AttendeeSnapshot,
+  type NetworkSnapshot,
   type SimWorld,
   type Simulation,
 } from '@event-map/simulator';
@@ -29,6 +30,9 @@ export interface SimulatorController {
   speed: Ref<number>;
   elapsedSeconds: Ref<number>;
   attendees: ShallowRef<AttendeeSnapshot[]>;
+  network: ShallowRef<NetworkSnapshot | null>;
+  /** What the app's friend store refused (duplicates, late or stale messages). */
+  appStats: ShallowRef<FriendStoreStats | null>;
   /** The loaded simulation, if any. */
   simulation: ShallowRef<Simulation | null>;
   load(scenarioId: string, seed: number): void;
@@ -47,6 +51,8 @@ export function createSimulatorController(options: {
   store: FriendStore;
   /** Where simulated time starts (the app's event clock). */
   startTime: () => number;
+  /** This device's simulated connection, or null when no simulation runs. */
+  onConnection: (state: FeedConnectionState | null) => void;
 }): SimulatorController {
   const world: SimWorld = createWorld(options.model, options.nav);
   const scenarioId = ref(scenarios[0]!.id);
@@ -55,6 +61,8 @@ export function createSimulatorController(options: {
   const speed = ref(1);
   const elapsedSeconds = ref(0);
   const attendees = shallowRef<AttendeeSnapshot[]>([]);
+  const network = shallowRef<NetworkSnapshot | null>(null);
+  const appStats = shallowRef<FriendStoreStats | null>(null);
   const simulation = shallowRef<Simulation | null>(null);
   let unsubscribe: (() => void)[] = [];
   let nextIndex = 0;
@@ -62,6 +70,8 @@ export function createSimulatorController(options: {
   const refresh = () => {
     const sim = simulation.value;
     attendees.value = sim ? sim.snapshot() : [];
+    network.value = sim ? sim.network() : null;
+    appStats.value = sim ? { ...options.store.stats } : null;
     elapsedSeconds.value = sim ? sim.elapsedSeconds : 0;
   };
 
@@ -71,6 +81,7 @@ export function createSimulatorController(options: {
     simulation.value = null;
     running.value = false;
     options.store.setFriends([]);
+    options.onConnection(null);
     refresh();
   }
 
@@ -84,10 +95,13 @@ export function createSimulatorController(options: {
       seed: nextSeed,
       startTime: options.startTime(),
     });
+    options.store.resetStats();
     options.store.setFriends(sim.profiles());
+    options.onConnection(sim.connectionState);
     unsubscribe = [
-      sim.onEvent((event) => options.store.apply(event)),
+      sim.onEvent((event) => options.store.apply(event, sim.now)),
       sim.onRosterChange(() => options.store.setFriends(sim.profiles())),
+      sim.onConnectionChange((state) => options.onConnection(state)),
     ];
     nextIndex = sim.snapshot().length;
     simulation.value = sim;
@@ -120,6 +134,8 @@ export function createSimulatorController(options: {
     speed,
     elapsedSeconds,
     attendees,
+    network,
+    appStats,
     simulation,
     load,
     reset: () => load(scenarioId.value, seed.value),

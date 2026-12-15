@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { PENDING_SCENARIOS, type AttendeeSnapshot } from '@event-map/simulator';
+import {
+  NETWORK_PRESETS,
+  PENDING_SCENARIOS,
+  presetOf,
+  type AttendeeSnapshot,
+  type NetworkConditions,
+  type NetworkPreset,
+} from '@event-map/simulator';
 import { computed, ref } from 'vue';
 import { SPEEDS, type SimulatorController } from './controller';
 
@@ -20,9 +27,29 @@ const selected = computed(() => props.sim.attendees.value.find((a) => a.id === s
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
+const PRESET_LABELS: Record<NetworkPreset, string> = {
+  good: 'Good',
+  'congress-wifi': 'Busy congress Wi-Fi',
+  'mobile-weak': 'Weak mobile',
+};
+const presetValue = (conditions: NetworkConditions) => presetOf(conditions) ?? 'custom';
+const presetFrom = (event: Event) =>
+  NETWORK_PRESETS[(event.target as HTMLSelectElement).value as NetworkPreset];
+
+const net = computed(() => props.sim.network.value);
+const connectionText = computed(() => {
+  const viewer = net.value?.viewer;
+  if (!viewer) return '';
+  if (viewer.state === 'connected') return 'connected';
+  if (viewer.state === 'offline') return 'offline';
+  const next = viewer.nextAttemptInMs;
+  return `reconnecting (attempt ${viewer.attempt + 1}${next !== null ? `, next in ${Math.max(0, next / 1000).toFixed(0)} s` : ''})`;
+});
+
 function state(a: AttendeeSnapshot): string {
   if (!a.sharing) return 'not sharing';
-  if (!a.connected) return 'offline';
+  if (!a.online) return 'offline';
+  if (!a.connected) return 'reconnecting';
   if (a.sensorLost) return 'no readings';
   return 'sharing';
 }
@@ -73,6 +100,51 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
       <button title="Remove all simulated friends" @click="sim.unload()">Stop</button>
     </div>
 
+    <section v-if="loaded && net" class="net">
+      <div class="row between">
+        <strong class="small">Network</strong>
+        <span class="conn" :class="net.viewer.state">This device: {{ connectionText }}</span>
+      </div>
+      <div class="row">
+        <label
+          ><input
+            type="checkbox"
+            :checked="net.serverAvailable"
+            @change="act((s) => s.setServerAvailable(!net!.serverAvailable))"
+          />
+          server up</label
+        >
+        <label
+          ><input
+            type="checkbox"
+            :checked="net.viewer.online"
+            @change="act((s) => s.setViewerOnline(!net!.viewer.online))"
+          />
+          this device online</label
+        >
+        <select
+          aria-label="Network of this device"
+          :value="presetValue(net.viewer.conditions)"
+          @change="act((s) => s.setViewerNetwork(presetFrom($event)))"
+        >
+          <option v-for="(label, key) in PRESET_LABELS" :key="key" :value="key">{{ label }}</option>
+          <option v-if="presetValue(net.viewer.conditions) === 'custom'" value="custom" disabled>
+            custom
+          </option>
+        </select>
+      </div>
+      <p class="muted stats">
+        sent {{ net.stats.sent }} · delivered {{ net.stats.delivered }} · lost
+        {{ net.stats.lost }} · duplicated {{ net.stats.duplicated }} · max delay
+        {{ (net.stats.maxDelayMs / 1000).toFixed(1) }} s<br />
+        server rejected {{ net.stats.rejectedStale }} stale, {{ net.stats.rejectedOutdated }} old
+        <template v-if="sim.appStats.value">
+          · app ignored {{ sim.appStats.value.outdated }} old, {{ sim.appStats.value.stale }} stale,
+          {{ sim.appStats.value.expired }} expired
+        </template>
+      </p>
+    </section>
+
     <template v-if="loaded">
       <div class="row between">
         <strong class="small">Attendees ({{ sim.attendees.value.length }})</strong>
@@ -118,11 +190,23 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
           <label
             ><input
               type="checkbox"
-              :checked="selected.connected"
-              @change="act((s) => s.setConnected(selected!.id, !selected!.connected))"
+              :checked="selected.online"
+              @change="act((s) => s.setOnline(selected!.id, !selected!.online))"
             />
-            connected</label
+            online</label
           >
+          <select
+            aria-label="Network of this attendee"
+            :value="presetValue(selected.network)"
+            @change="act((s) => s.setNetwork(selected!.id, presetFrom($event)))"
+          >
+            <option v-for="(label, key) in PRESET_LABELS" :key="key" :value="key">
+              {{ label }}
+            </option>
+            <option v-if="presetValue(selected.network) === 'custom'" value="custom" disabled>
+              custom
+            </option>
+          </select>
           <label
             ><input
               type="checkbox"
@@ -221,8 +305,8 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
           §8.5 no. {{ p.specNumber }}: {{ p.reason }}
         </li>
         <li>
-          Friend positions go straight into the friend list. Identities, encryption and the server
-          are not built yet, so they are not exercised (SPEC.md §8.3).
+          The server is a model of SPEC.md §11–13. Identities, encryption and the real WebSocket
+          server are not built yet, so they are not exercised (SPEC.md §8.3).
         </li>
       </ul>
     </details>
@@ -340,6 +424,26 @@ select option {
   height: 0.65rem;
   border-radius: 50%;
   flex: none;
+}
+.net {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.4rem;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.04);
+}
+.conn.connected {
+  color: #7ee2a8;
+}
+.conn.connecting {
+  color: #f4c84a;
+}
+.conn.offline {
+  color: #ff8a80;
+}
+.stats {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 .detail {
   display: grid;

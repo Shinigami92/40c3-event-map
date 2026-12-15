@@ -422,6 +422,7 @@ async function openSimulator() {
       nav: navigationGrid(venue),
       store: friends.store,
       startTime: () => clock.now.value,
+      onConnection: (state) => friends.setConnection(state),
     });
     friends.setClock(() => simulator.value?.now() ?? Date.now());
   }
@@ -622,6 +623,18 @@ onMounted(async () => {
               >{{ liveFriends }}/{{ friends.friends.value.length }} live</span
             >
           </button>
+          <span
+            v-if="friends.connection.value && friends.connection.value !== 'connected'"
+            class="chip warn"
+            role="status"
+            :title="
+              friends.connection.value === 'offline'
+                ? 'This device has no network. Friends\' positions are not updated.'
+                : 'No connection to the server. Trying again…'
+            "
+          >
+            {{ friends.connection.value === 'offline' ? '⚠ Offline' : '⟳ Reconnecting…' }}
+          </span>
           <button
             v-if="simulatorAvailable && model"
             class="chip sim"
@@ -678,6 +691,7 @@ onMounted(async () => {
         v-if="friendsPanelOpen"
         class="panel side"
         :friends="friends.friends.value"
+        :connection="friends.connection.value"
         :level-name="levelName"
         :time="friendTime"
         @select="showFriend"
@@ -971,6 +985,11 @@ body,
   background: #ff9f43;
   color: #10131a;
   line-height: 0.8rem;
+}
+.chip.warn {
+  cursor: default;
+  border-color: rgb(244 200 74 / 0.7);
+  color: #f4c84a;
 }
 .chip.sim {
   border-color: rgb(167 139 250 / 0.6);
