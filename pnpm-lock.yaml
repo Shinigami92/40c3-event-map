@@ -203,6 +203,9 @@ importers:
       '@event-map/positioning':
         specifier: workspace:*
         version: link:../../packages/positioning
+      '@event-map/routing':
+        specifier: workspace:*
+        version: link:../../packages/routing
       '@event-map/schedule':
         specifier: workspace:*
         version: link:../../packages/schedule
@@ -252,6 +255,12 @@ importers:
         version: 1.1.6
 
   packages/positioning:
+    dependencies:
+      '@event-map/venue-model':
+        specifier: workspace:*
+        version: link:../venue-model
+
+  packages/routing:
     dependencies:
       '@event-map/venue-model':
         specifier: workspace:*

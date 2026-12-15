@@ -1,0 +1,186 @@
+import type { Polygon, VenueModel } from '@event-map/venue-model';
+import { describe, expect, it } from 'vitest';
+import { buildNavGrid } from './nav-grid.ts';
+import { findRoute, routeSteps } from './route.ts';
+
+const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
+  [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ],
+];
+
+const level = (id: string, baseAltitude: number, extra: object = {}) => ({
+  id,
+  shortLabel: id,
+  name: id,
+  baseAltitude,
+  defaultHeight: 4,
+  kind: 'floor' as const,
+  order: baseAltitude,
+  ...extra,
+});
+
+/**
+ * L0 and L1: 40 × 20 m each, with a wall on L0 at x = 19–21 leaving a gap at y > 15.
+ * A staircase (intermediate level L01) connects L0 and L1 near (10, 18).
+ * L2 has no staircase: unreachable.
+ */
+const model = (): VenueModel => ({
+  schemaVersion: 1,
+  id: 'test',
+  name: 'Test',
+  source: { kind: 'c3nav', instance: 'x', fetchedAt: 'x', license: null, notes: [] },
+  levels: [
+    level('L0', 0),
+    level('L01', 1, { kind: 'intermediate', onTopOf: 'L0' }),
+    level('L1', 5),
+    level('L2', 10),
+  ],
+  floors: [
+    { id: 'f0', levelId: 'L0', polygon: rect(0, 0, 40, 20), synthetic: true },
+    { id: 'f1', levelId: 'L1', polygon: rect(0, 0, 40, 20), synthetic: true },
+    { id: 'f2', levelId: 'L2', polygon: rect(100, 0, 120, 20), synthetic: true },
+  ],
+  spaces: [],
+  areas: [],
+  obstacles: [{ id: 'wall', levelId: 'L0', polygon: rect(19, 0, 21, 15), altitude: 0, height: 3 }],
+  lineObstacles: [],
+  columns: [],
+  holes: [],
+  ramps: [],
+  stairs: [
+    {
+      id: 's1',
+      levelId: 'L01',
+      line: [
+        [9, 17],
+        [11, 17],
+      ],
+    },
+    {
+      id: 's2',
+      levelId: 'L01',
+      line: [
+        [9, 18],
+        [11, 18],
+      ],
+    },
+    {
+      id: 's3',
+      levelId: 'L01',
+      line: [
+        [9, 19],
+        [11, 19],
+      ],
+    },
+  ],
+  pois: [],
+  aliases: {},
+});
+
+describe('buildNavGrid', () => {
+  it('marks floors walkable, obstacles not, and links floors at staircases', () => {
+    const nav = buildNavGrid(model());
+    expect(nav.levels.map((l) => l.levelId)).toEqual(['L0', 'L1', 'L2']);
+    const l0 = nav.levels[0]!;
+    const at = (x: number, y: number) =>
+      l0.walkable[
+        Math.floor((y - l0.originY) / nav.cellSize) * l0.width +
+          Math.floor((x - l0.originX) / nav.cellSize)
+      ];
+    expect(at(5, 5)).toBe(1);
+    expect(at(20, 5)).toBe(0);
+    expect(at(-0.3, 5)).toBe(0); // grid margin outside the floor
+    expect(nav.portals).toHaveLength(1);
+    expect(nav.portals[0]).toMatchObject({ point: [10, 18], climbMeters: 5, viaLevelId: 'L01' });
+  });
+});
+
+describe('findRoute', () => {
+  const nav = buildNavGrid(model());
+
+  it('walks around obstacles and keeps the path short', () => {
+    const result = findRoute(
+      nav,
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L0', point: [35, 5] },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    const [leg] = result.route.legs;
+    expect(result.route.legs).toHaveLength(1);
+    expect(Math.max(...leg!.points.map((p) => p[1]))).toBeGreaterThan(15); // through the gap
+    expect(leg!.points.length).toBeLessThanOrEqual(6); // smoothed, not a staircase of cells
+    expect(result.route.lengthMeters).toBeGreaterThan(30);
+    expect(result.route.lengthMeters).toBeLessThan(45);
+  });
+
+  it('uses a straight line where nothing is in the way', () => {
+    const result = findRoute(
+      nav,
+      { levelId: 'L1', point: [5, 5] },
+      { levelId: 'L1', point: [35, 5] },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.route.lengthMeters).toBeCloseTo(30, 0);
+  });
+
+  it('changes floors over the staircase', () => {
+    const result = findRoute(
+      nav,
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L1', point: [35, 5] },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.route.legs.map((l) => l.levelId)).toEqual(['L0', 'L1']);
+    expect(result.route.transitions).toEqual([
+      { fromLevelId: 'L0', toLevelId: 'L1', point: [10, 18], direction: 'up', kind: 'stairs' },
+    ]);
+    expect(result.route.legs[0]!.points[0]).toEqual([5, 5]);
+    expect(result.route.legs[1]!.points.at(-1)).toEqual([35, 5]);
+    // 5 m of climbing adds time on top of walking.
+    expect(result.route.durationSeconds).toBeGreaterThan(result.route.lengthMeters / 1.2);
+  });
+
+  it('reports unreachable destinations and points off the map', () => {
+    expect(
+      findRoute(nav, { levelId: 'L0', point: [5, 5] }, { levelId: 'L2', point: [110, 10] }),
+    ).toEqual({ ok: false, reason: 'unreachable' });
+    expect(
+      findRoute(nav, { levelId: 'L0', point: [500, 500] }, { levelId: 'L0', point: [5, 5] }),
+    ).toEqual({ ok: false, reason: 'start-off-map' });
+    expect(
+      findRoute(nav, { levelId: 'L0', point: [5, 5] }, { levelId: 'nope', point: [5, 5] }),
+    ).toEqual({ ok: false, reason: 'destination-off-map' });
+  });
+
+  it('snaps points inside obstacles to the nearest walkable spot', () => {
+    const result = findRoute(
+      nav,
+      { levelId: 'L0', point: [20, 5] },
+      { levelId: 'L0', point: [5, 5] },
+    );
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('routeSteps', () => {
+  it('alternates walking and stairs', () => {
+    const nav = buildNavGrid(model());
+    const result = findRoute(
+      nav,
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L1', point: [35, 5] },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    expect(
+      routeSteps(result.route).map((s) => [s.kind, 'levelId' in s ? s.levelId : s.toLevelId]),
+    ).toEqual([
+      ['walk', 'L0'],
+      ['stairs', 'L1'],
+      ['walk', 'L1'],
+    ]);
+  });
+});
