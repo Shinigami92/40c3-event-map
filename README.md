@@ -12,6 +12,7 @@ apps/server/             Rust / Axum backend
 packages/venue-model/    Generic venue model, validation, coordinate conventions, event config
 packages/c3nav-adapter/  c3nav fetcher and converter → venue model
 packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
+packages/schedule/       Schedule (frab JSON) normalization, room → location mapping, now/next queries
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
@@ -33,9 +34,19 @@ pnpm venue:fetch --event 39c3
 # per-level SVG previews, and apps/web/public/generated/venue-39c3.json
 pnpm venue:build --event 39c3
 
+# Normalize the schedule and place its rooms on the map; writes
+# apps/web/public/generated/schedule-39c3.json
+pnpm schedule:build --event 39c3
+
 pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
 ```
+
+## Web app URL parameters
+
+- `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.
+- `?location=<id, slug or Hub UUID>` selects a location and switches to its floor, for example `?location=sos-e`.
+- `?event=<schedule event GUID>` opens an event and shows its location.
 
 ## Checks
 

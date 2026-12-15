@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { isRunning, type ScheduleEvent } from '@event-map/schedule';
+
+const props = defineProps<{
+  event: ScheduleEvent;
+  now: number;
+  roomName: string;
+  /** Name of the map location, or null if the room is not on the map. */
+  locationName: string | null;
+  format: {
+    range(event: ScheduleEvent): string;
+    day(at: string): string;
+    durationMinutes(event: ScheduleEvent): number;
+  };
+}>();
+defineEmits<{ back: []; showOnMap: [event: ScheduleEvent] }>();
+
+const running = computed(() => isRunning(props.event, props.now));
+</script>
+
+<template>
+  <article class="event">
+    <button class="back" @click="$emit('back')">‹ Back</button>
+    <h2>{{ event.title }}</h2>
+    <p v-if="event.subtitle" class="subtitle">{{ event.subtitle }}</p>
+    <p class="when">
+      <span v-if="running" class="now">now</span>
+      {{ format.day(event.start) }}, {{ format.range(event) }} ({{ format.durationMinutes(event) }}
+      min)
+    </p>
+    <dl>
+      <dt>Room</dt>
+      <dd>
+        {{ roomName }}
+        <button v-if="locationName" class="link" @click="$emit('showOnMap', event)">
+          show on map
+        </button>
+        <span v-else class="muted">not on the map</span>
+      </dd>
+      <template v-if="event.persons.length">
+        <dt>Speakers</dt>
+        <dd>{{ event.persons.join(', ') }}</dd>
+      </template>
+      <template v-if="event.track">
+        <dt>Track</dt>
+        <dd>{{ event.track }}</dd>
+      </template>
+      <template v-if="event.language">
+        <dt>Language</dt>
+        <dd>{{ event.language }}</dd>
+      </template>
+    </dl>
+    <p v-if="event.abstract" class="abstract">{{ event.abstract }}</p>
+    <a v-if="event.url" :href="event.url" target="_blank" rel="noopener noreferrer">
+      Official event page ↗
+    </a>
+  </article>
+</template>
+
+<style scoped>
+.event h2 {
+  margin: 0.3rem 1.5rem 0.2rem 0;
+  font-size: 1.1rem;
+}
+.subtitle {
+  margin: 0 0 0.3rem;
+  opacity: 0.8;
+}
+.when {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+.now {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  background: #e8505b;
+  color: #fff;
+}
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.15rem 0.75rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+dt {
+  opacity: 0.6;
+}
+dd {
+  margin: 0;
+}
+.abstract {
+  white-space: pre-line;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  margin: 0 0 0.5rem;
+}
+a,
+.link {
+  color: #8fc1f0;
+}
+.link,
+.back {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.link {
+  margin-left: 0.4rem;
+  text-decoration: underline;
+}
+.back {
+  color: inherit;
+  opacity: 0.7;
+  font-size: 0.85rem;
+}
+.muted {
+  opacity: 0.6;
+  margin-left: 0.4rem;
+}
+</style>

@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import type { VenueModel } from '@event-map/venue-model';
-import { buildVenueScene, palette, type Pick, type VenueScene } from '@event-map/venue-scene';
+import type { Point2D, VenueModel } from '@event-map/venue-model';
+import {
+  buildVenueScene,
+  palette,
+  type EventMarker,
+  type Pick,
+  type VenueScene,
+} from '@event-map/venue-scene';
 import {
   DirectionalLight,
   HemisphereLight,
@@ -22,6 +28,8 @@ const props = defineProps<{
   /** Draw lower levels translucent below the active one. */
   showBelow: boolean;
   selectedId: string | null;
+  /** Pins and tints for locations with running or upcoming events. */
+  markers: EventMarker[];
 }>();
 
 const emit = defineEmits<{ pick: [pick: Pick | null] }>();
@@ -89,6 +97,7 @@ function buildScene(model: VenueModel) {
   venue = buildVenueScene(model);
   scene.add(venue.root);
   applyLevel();
+  venue.setEventMarkers(props.markers);
   venue.select(props.selectedId);
   resetView();
 }
@@ -176,7 +185,28 @@ onBeforeUnmount(() => {
   renderer?.dispose();
 });
 
-defineExpose({ resetView });
+watch(
+  () => props.markers,
+  (markers) => {
+    venue?.setEventMarkers(markers);
+    requestRender();
+  },
+);
+
+/** Centres a venue point, keeping the viewing angle and zooming in if far away. */
+function focusOn(levelId: string, point: Point2D) {
+  if (!venue || !camera || !controls) return;
+  const target = venue.worldPosition(levelId, point);
+  const offset = camera.position.clone().sub(controls.target);
+  const MAX_DISTANCE = 90;
+  if (offset.length() > MAX_DISTANCE) offset.setLength(MAX_DISTANCE);
+  controls.target.copy(target);
+  camera.position.copy(target).add(offset);
+  controls.update();
+  requestRender();
+}
+
+defineExpose({ resetView, focusOn });
 </script>
 
 <template>

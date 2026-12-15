@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { isRunning, startsSoon, type ScheduleEvent } from '@event-map/schedule';
+
+const props = defineProps<{
+  event: ScheduleEvent;
+  now: number;
+  format: { range(event: ScheduleEvent): string; day(at: string): string };
+  /** Shown below the title, for example the room name. */
+  detail?: string;
+  showDay?: boolean;
+  /** The event's room is not on the map. */
+  unmapped?: boolean;
+}>();
+defineEmits<{ select: [event: ScheduleEvent] }>();
+
+const status = computed(() =>
+  isRunning(props.event, props.now)
+    ? 'now'
+    : startsSoon(props.event, props.now)
+      ? 'soon'
+      : Date.parse(props.event.end) <= props.now
+        ? 'past'
+        : null,
+);
+</script>
+
+<template>
+  <li>
+    <button class="item" :class="status" @click="$emit('select', event)">
+      <span class="time">
+        <span v-if="showDay" class="day">{{ format.day(event.start) }}</span>
+        {{ format.range(event) }}
+      </span>
+      <span class="title">
+        <span v-if="status === 'now'" class="tag now">now</span>
+        <span v-else-if="status === 'soon'" class="tag soon">soon</span>
+        {{ event.title }}
+      </span>
+      <span v-if="detail || unmapped" class="detail">
+        {{ detail }}<template v-if="unmapped"> · not on the map</template>
+      </span>
+    </button>
+  </li>
+</template>
+
+<style scoped>
+.item {
+  display: grid;
+  grid-template-columns: 6.5rem 1fr;
+  gap: 0 0.5rem;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0.35rem 0.4rem;
+  cursor: pointer;
+}
+.item:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.item.past {
+  opacity: 0.5;
+}
+.time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+.day {
+  display: block;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+.title {
+  font-weight: 500;
+}
+.detail {
+  grid-column: 2;
+  font-size: 0.8rem;
+  opacity: 0.65;
+}
+.tag {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  margin-right: 0.25rem;
+  vertical-align: 1px;
+}
+.tag.now {
+  background: #e8505b;
+  color: #fff;
+}
+.tag.soon {
+  background: #a78bfa;
+  color: #10131a;
+}
+</style>
