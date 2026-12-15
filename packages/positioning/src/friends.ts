@@ -1,0 +1,126 @@
+import type { Position } from './position.ts';
+
+/*
+ * What the app knows about friends' positions, independent of where updates come from:
+ * the end-to-end encrypted WebSocket feed (later) or the development simulator (now).
+ * Both deliver the same events, so the UI cannot tell them apart except by the
+ * `simulated` flag, which it must show (SPEC.md §8.8).
+ */
+
+/** SPEC.md §13: a position older than this is no longer shown as current. */
+export const FRIEND_STALE_AFTER_MS = 15_000;
+
+export interface FriendProfile {
+  id: string;
+  /** Display name from the friend's encrypted profile, or a local label. */
+  name: string;
+  /** Marker colour (0xRRGGBB), assigned on this device. */
+  color: number;
+  simulated: boolean;
+}
+
+/** Events as a decrypted, validated feed delivers them. */
+export type FriendEvent =
+  | {
+      kind: 'position';
+      friendId: string;
+      position: Position;
+      /** End of the sender's last-known retention (SPEC.md §11), or null when it is off. */
+      retainUntil: number | null;
+    }
+  /** The server's presence information: connected or gone (after the presence TTL). */
+  | { kind: 'presence'; friendId: string; connected: boolean }
+  /** The friend stopped sharing or revoked it: forget the position immediately. */
+  | { kind: 'stopped'; friendId: string };
+
+export interface FriendState {
+  profile: FriendProfile;
+  connected: boolean;
+  /** Whether the friend currently shares with us (false after `stopped`). */
+  sharing: boolean;
+  position: Position | null;
+  retainUntil: number | null;
+}
+
+/**
+ * - `live`: connected and the position is recent.
+ * - `last-known`: not current, but still within the sender's retention.
+ * - `hidden`: nothing to show.
+ */
+export type FriendStatus = 'live' | 'last-known' | 'hidden';
+
+export function friendStatus(state: FriendState, now: number): FriendStatus {
+  const position = state.position;
+  if (!position || !state.sharing) return 'hidden';
+  if (state.connected && now - position.timestamp <= FRIEND_STALE_AFTER_MS) return 'live';
+  if (state.retainUntil !== null && now <= state.retainUntil) return 'last-known';
+  return 'hidden';
+}
+
+export interface FriendView extends FriendState {
+  status: FriendStatus;
+  /** Age of the position in ms, or null if there is none. */
+  ageMs: number | null;
+}
+
+/** Keeps the latest state per friend and derives what to show. */
+export class FriendStore {
+  #friends = new Map<string, FriendState>();
+  #listeners = new Set<() => void>();
+
+  /** Sets the friend list. Friends that are no longer listed are forgotten entirely. */
+  setFriends(profiles: readonly FriendProfile[]): void {
+    const next = new Map<string, FriendState>();
+    for (const profile of profiles) {
+      const existing = this.#friends.get(profile.id);
+      next.set(
+        profile.id,
+        existing
+          ? { ...existing, profile }
+          : { profile, connected: false, sharing: true, position: null, retainUntil: null },
+      );
+    }
+    this.#friends = next;
+    this.#emit();
+  }
+
+  apply(event: FriendEvent): void {
+    const state = this.#friends.get(event.friendId);
+    if (!state) return; // Not (or no longer) a friend: ignore.
+    switch (event.kind) {
+      case 'position':
+        // Never go back in time: a delayed or replayed update must not replace a newer one.
+        if (state.position && event.position.timestamp <= state.position.timestamp) return;
+        state.position = event.position;
+        state.retainUntil = event.retainUntil;
+        state.sharing = true;
+        break;
+      case 'presence':
+        state.connected = event.connected;
+        break;
+      case 'stopped':
+        state.sharing = false;
+        state.position = null;
+        state.retainUntil = null;
+        break;
+    }
+    this.#emit();
+  }
+
+  view(now: number): FriendView[] {
+    return [...this.#friends.values()].map((state) => ({
+      ...state,
+      status: friendStatus(state, now),
+      ageMs: state.position ? Math.max(0, now - state.position.timestamp) : null,
+    }));
+  }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #emit() {
+    for (const listener of this.#listeners) listener();
+  }
+}
