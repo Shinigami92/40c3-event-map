@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#14161c"/>
+  <!-- Three stacked floors in perspective -->
+  <g stroke-linejoin="round">
+    <path d="M256 392 L436 318 L256 244 L76 318 Z" fill="#2a3040" stroke="#3a4256" stroke-width="6"/>
+    <path d="M256 330 L436 256 L256 182 L76 256 Z" fill="#33405a" stroke="#45547a" stroke-width="6"/>
+    <path d="M256 268 L436 194 L256 120 L76 194 Z" fill="#3f5a86" stroke="#5a7bb0" stroke-width="6"/>
+  </g>
+  <!-- Location pin on the top floor -->
+  <path d="M256 228 C256 228 318 160 318 118 A62 62 0 0 0 194 118 C194 160 256 228 256 228 Z" fill="#6fa8dc"/>
+  <circle cx="256" cy="118" r="24" fill="#14161c"/>
+</svg>

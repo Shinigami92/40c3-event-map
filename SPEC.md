@@ -1558,6 +1558,14 @@ On iOS, a Home Screen PWA and Safari tabs have **separate storage**. An identity
 - Device linking (section 9) can move an identity between contexts if needed.
 - Safari may evict storage for sites that are not on the Home Screen after a period without use. Explain this risk to users who stay in Safari.
 
+### Implementation status
+
+- Web app manifest and icons (`apps/web/public/manifest.webmanifest`, `icons/`, rendered from `icons/icon.svg`), standalone display, iOS Home Screen meta tags.
+- Service worker, production builds only: `apps/web/modules/service-worker.ts` writes `sw.js` after `nuxt generate`, with the app shell (HTML, all scripts and styles, icons) cached at install and a version that changes with their contents. Venue and schedule data are fetched network first and served from the device's copy when offline; that copy is marked, and the schedule panel shows "Offline copy from …" next to the schedule's update time and version. `/api/` is never cached. A new version shows an "Update" chip that reloads into it.
+- Header shows "Offline" without network. Back in the foreground the app checks the session, refreshes friends and looks for a new version.
+- Identity creation on iOS in Safari first recommends adding to the Home Screen (with "create it in Safari anyway"), and an identity kept in Safari carries a note about eviction. Chromium browsers get an install button.
+- `pnpm preview:web` serves the production build on localhost (with `/api` passed to the local server) to try the service worker; `nuxt dev` has none.
+
 ---
 
 ## 18. Event Configuration and Reusability

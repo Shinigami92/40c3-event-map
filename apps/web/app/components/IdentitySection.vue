@@ -4,6 +4,9 @@
  * name, and no recovery: the user must confirm that before anything is created.
  */
 const identity = useIdentity();
+const install = useInstall();
+/** On iOS in Safari: the user chose to create the identity here anyway. */
+const createInBrowser = ref(false);
 const friendships = useFriendships();
 const emit = defineEmits<{ addFriend: [] }>();
 const confirming = ref(false);
@@ -46,10 +49,27 @@ async function forget() {
     </template>
 
     <template v-else-if="identity.state.value === 'none'">
-      <template v-if="!confirming">
+      <template v-if="install.iosBrowser.value && !createInBrowser">
+        <p><strong>Add Event Map to your Home Screen first.</strong></p>
+        <p>
+          On iPhone and iPad, the Home Screen app and Safari keep separate data. An identity created
+          here stays in Safari, and Safari may delete it after a few weeks without use.
+        </p>
+        <p class="muted">
+          Tap the Share button (the square with an arrow), choose
+          <em>Add to Home Screen</em>, then open Event Map from the Home Screen and create your
+          identity there.
+        </p>
+        <button class="link" @click="createInBrowser = true">Create it in Safari anyway</button>
+      </template>
+      <template v-else-if="!confirming">
         <p>
           To add friends you need an identity. It is anonymous: no email, phone number, password or
           name. Your friends only see what you choose to share with them.
+        </p>
+        <p v-if="install.canPrompt.value" class="muted small">
+          Tip: install the app first, so your identity is kept with it.
+          <button class="link" @click="install.prompt()">Install</button>
         </p>
         <button class="primary" @click="confirming = true">Create identity</button>
       </template>
@@ -89,6 +109,10 @@ async function forget() {
         </span>
         <span v-else class="warn">● The server did not accept this identity.</span>
         <button v-if="identity.state.value !== 'signed-in'" @click="identity.retry()">Retry</button>
+      </p>
+      <p v-if="install.iosBrowser.value" class="warn small">
+        This identity lives in Safari, which may delete it after a few weeks without use. Open Event
+        Map regularly; the Home Screen app would have its own, separate identity.
       </p>
       <button
         class="primary"

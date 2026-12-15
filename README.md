@@ -54,6 +54,10 @@ The compass (follow view, 🧭 in the level bar) needs HTTPS. `pnpm dev:web:phon
 
 The QR scanner needs HTTPS too. Identities and friends need the server to accept the phone's origin, which is part of every signed sign-in: start it with `ALLOWED_ORIGINS=https://<your computer's IP>:3040,http://localhost:3040 cargo run -p event-map-server`. To try invitations alone, use the phone and a desktop browser as the two friends.
 
+### Production build, offline and installing
+
+`pnpm --filter @event-map/web build` writes the static app to `apps/web/.output/public`, including the service worker (`sw.js`): after one visit the map and the schedule work offline, and a new build shows an "Update" chip. `pnpm preview:web` serves that build on http://localhost:3040 and passes `/api` to the local server (start it with `ALLOWED_ORIGINS=http://localhost:3040`, the default). Service workers need a trusted certificate, so on a phone they only work once the app is deployed with a real one; installing to the Home Screen works without it.
+
 ## Web app URL parameters
 
 - `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.

@@ -11,7 +11,22 @@ const props = defineProps<{
   now: number;
   roomNames: ReadonlyMap<string, string>;
   format: { range(event: ScheduleEvent): string; day(at: string): string };
+  /** Set when the schedule is this device's offline copy: when it was stored. */
+  offlineSince: string | null;
 }>();
+
+const updated = computed(() => {
+  const at = new Date(props.schedule.generatedAt);
+  return at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+});
+const storedAt = computed(() =>
+  props.offlineSince
+    ? new Date(props.offlineSince).toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : null,
+);
 defineEmits<{ select: [event: ScheduleEvent]; close: [] }>();
 
 const query = ref('');
@@ -56,6 +71,10 @@ const results = computed(() => {
     <p v-if="results.length > LIMIT" class="hint">
       {{ results.length - LIMIT }} more; refine the search.
     </p>
+    <p v-if="offlineSince" class="source offline">Offline copy from {{ storedAt }}.</p>
+    <p class="source" :title="schedule.version">
+      Schedule updated {{ updated }} · version {{ schedule.version }}
+    </p>
   </aside>
 </template>
 
@@ -84,6 +103,18 @@ input {
   color: inherit;
   font-size: 1.3rem;
   cursor: pointer;
+}
+.source {
+  margin: 0.4rem 0 0;
+  font-size: 0.72rem;
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source.offline {
+  opacity: 1;
+  color: #ffcf70;
 }
 .hint {
   margin: 0.4rem 0;

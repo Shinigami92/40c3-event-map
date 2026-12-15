@@ -75,7 +75,26 @@ const clock = useEventClock();
 const own = useManualPosition();
 // Signs the identity on this device in (or registers it) at start, not only when the friends
 // panel opens.
-useIdentity();
+const identity = useIdentity();
+
+// ---------------------------------------------------------------------------- app lifecycle
+
+const serviceWorker = useServiceWorker();
+const online = useOnline();
+
+/*
+ * Back in the foreground (SPEC.md §17): check the session again, refresh friends, look for a
+ * new version. Positioning and sharing resume through their own visibility handling.
+ */
+function onVisible() {
+  if (document.visibilityState !== 'visible') return;
+  serviceWorker.checkForUpdate();
+  if (identity.state.value !== 'none' && identity.state.value !== 'unsupported') {
+    void identity.retry().then(() => useFriendships().refresh());
+  }
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible));
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible));
 
 // ---------------------------------------------------------------------------- invitations
 
@@ -661,11 +680,15 @@ const eventLocationName = (event: ScheduleEvent) => {
 
 // ---------------------------------------------------------------------------- loading
 
-async function loadJson(url: string): Promise<unknown> {
+/** Loads JSON; `offlineSince` is set when the service worker answered from its copy. */
+async function loadJson(url: string): Promise<{ data: unknown; offlineSince: string | null }> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  return { data: await response.json(), offlineSince: response.headers.get('x-event-map-offline') };
 }
+
+/** Where the shown schedule came from (SPEC.md §6: version and last update are shown). */
+const scheduleOfflineSince = ref<string | null>(null);
 
 /** Picks the initial clock: `?now=` in the URL, live during the event, else day 2, 14:00. */
 function initClock(loaded: MappedSchedule) {
@@ -682,7 +705,7 @@ function initClock(loaded: MappedSchedule) {
 
 onMounted(async () => {
   try {
-    const result = validateVenueModel(await loadJson(VENUE_URL));
+    const result = validateVenueModel((await loadJson(VENUE_URL)).data);
     problems.value = result.errors;
     const ground =
       result.model.levels.find((l) => l.kind === 'floor' && l.shortLabel === '0') ??
@@ -694,7 +717,9 @@ onMounted(async () => {
     return;
   }
   try {
-    const loaded = mappedScheduleSchema.parse(await loadJson(SCHEDULE_URL));
+    const response = await loadJson(SCHEDULE_URL);
+    const loaded = mappedScheduleSchema.parse(response.data);
+    scheduleOfflineSince.value = response.offlineSince;
     initClock(loaded);
     schedule.value = loaded;
   } catch (error) {
@@ -780,6 +805,22 @@ onMounted(async () => {
           >
             {{ friends.connection.value === 'offline' ? '⚠ Offline' : '⟳ Reconnecting…' }}
           </span>
+          <span
+            v-if="!online"
+            class="chip warn"
+            role="status"
+            title="No network. The map and the schedule work from this device's copy."
+          >
+            ⚠ Offline
+          </span>
+          <button
+            v-if="serviceWorker.updateReady.value"
+            class="chip update"
+            title="A new version of the app is ready"
+            @click="serviceWorker.applyUpdate()"
+          >
+            ⟳ Update
+          </button>
           <button
             v-if="simulatorAvailable && model"
             class="chip sim"
@@ -863,6 +904,7 @@ onMounted(async () => {
         :now="clock.now.value"
         :room-names="roomNames"
         :format="format"
+        :offline-since="scheduleOfflineSince"
         @select="openEvent($event, true)"
         @close="schedulePanelOpen = false"
       />
@@ -1225,6 +1267,10 @@ body,
   background: #ff9f43;
   color: #10131a;
   line-height: 0.8rem;
+}
+.chip.update {
+  border-color: rgb(111 168 220 / 0.8);
+  color: #9cc6ef;
 }
 .chip.warn {
   cursor: default;
