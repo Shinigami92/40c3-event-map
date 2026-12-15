@@ -37,6 +37,11 @@ const presetFrom = (event: Event) =>
   NETWORK_PRESETS[(event.target as HTMLSelectElement).value as NetworkPreset];
 
 const net = computed(() => props.sim.network.value);
+const real = computed(() => props.sim.realServer.value);
+const rejectedText = computed(() => {
+  const rejected = Object.entries(real.value?.stats.rejected ?? {});
+  return rejected.length ? rejected.map(([code, n]) => `${n} ${code}`).join(', ') : 'none';
+});
 const connectionText = computed(() => {
   const viewer = net.value?.viewer;
   if (!viewer) return '';
@@ -79,14 +84,34 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
       <label class="seed">seed <input v-model.number="chosenSeed" type="number" min="0" /></label>
       <button class="primary" @click="sim.load(chosenScenario, chosenSeed)">Load</button>
     </div>
+    <div class="row">
+      <label
+        >server
+        <select v-model="sim.serverMode.value" aria-label="Server">
+          <option value="model">simulated (model)</option>
+          <option value="real">real, local (dev-auth)</option>
+        </select></label
+      >
+      <span v-if="sim.serverMode.value === 'real'" class="muted small"
+        >needs <code>cargo run -p event-map-server --features dev-auth</code>; positions are sent
+        <strong>unencrypted</strong> (synthetic only)</span
+      >
+    </div>
     <p v-if="scenario" class="muted">{{ scenario.description }}</p>
 
     <div v-if="loaded" class="row">
-      <button :aria-pressed="sim.running.value" @click="sim.running.value = !sim.running.value">
+      <button
+        v-if="!real"
+        :aria-pressed="sim.running.value"
+        @click="sim.running.value = !sim.running.value"
+      >
         {{ sim.running.value ? '⏸ Pause' : '▶ Run' }}
       </button>
       <button title="Restart this scenario with the same seed" @click="sim.reset()">⟲ Reset</button>
-      <span class="speeds" role="group" aria-label="Speed">
+      <span v-if="real" class="muted small" title="The server checks message ages against its clock"
+        >real time</span
+      >
+      <span v-else class="speeds" role="group" aria-label="Speed">
         <button
           v-for="s in SPEEDS"
           :key="s"
@@ -100,7 +125,38 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
       <button title="Remove all simulated friends" @click="sim.unload()">Stop</button>
     </div>
 
-    <section v-if="loaded && net" class="net">
+    <section v-if="loaded && real && net" class="net">
+      <div class="row between">
+        <strong class="small">Real server</strong>
+        <span class="conn" :class="real.viewer.state">This device: {{ real.viewer.state }}</span>
+      </div>
+      <div class="row">
+        <label
+          ><input
+            type="checkbox"
+            :checked="net.viewer.online"
+            @change="act((s) => s.setViewerOnline(!net!.viewer.online))"
+          />
+          this device online</label
+        >
+        <span class="muted small"
+          >attendees connected {{ real.attendeesConnected }}/{{ real.attendees }}</span
+        >
+      </div>
+      <p class="muted stats">
+        {{ real.baseUrl }} · sent {{ real.stats.sent }} · delivered {{ real.stats.delivered }} ({{
+          real.stats.held
+        }}
+        held) · ignored {{ real.stats.ignored }}<br />
+        server rejected {{ rejectedText }}
+        <template v-if="sim.appStats.value">
+          · app ignored {{ sim.appStats.value.outdated }} old, {{ sim.appStats.value.stale }} stale,
+          {{ sim.appStats.value.expired }} expired
+        </template>
+        <template v-if="real.lastProblem"><br />last problem: {{ real.lastProblem }}</template>
+      </p>
+    </section>
+    <section v-else-if="loaded && net" class="net">
       <div class="row between">
         <strong class="small">Network</strong>
         <span class="conn" :class="net.viewer.state">This device: {{ connectionText }}</span>
@@ -196,6 +252,7 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
             online</label
           >
           <select
+            v-if="!real"
             aria-label="Network of this attendee"
             :value="presetValue(selected.network)"
             @change="act((s) => s.setNetwork(selected!.id, presetFrom($event)))"
@@ -305,8 +362,9 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
           §8.5 no. {{ p.specNumber }}: {{ p.reason }}
         </li>
         <li>
-          The server is a model of SPEC.md §11–13. Identities, encryption and the real WebSocket
-          server are not built yet, so they are not exercised (SPEC.md §8.3).
+          With the real server: encryption (positions travel unencrypted until the crypto design is
+          reviewed), network conditions (the local connection is used as is) and server crashes
+          (stop and restart the server process instead).
         </li>
       </ul>
     </details>

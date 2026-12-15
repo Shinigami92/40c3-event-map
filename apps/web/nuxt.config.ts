@@ -17,6 +17,15 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   // Not 3000: that port is commonly taken by other local tools (Grafana, other dev servers).
   devServer: { port: 3040 },
+  // The local backend, same-origin under /api (the simulator's real-server mode uses it).
+  nitro: {
+    devProxy: {
+      '/api': {
+        target: process.env['EVENT_MAP_SERVER'] ?? 'http://127.0.0.1:8080',
+        ws: true,
+      },
+    },
+  },
   typescript: { strict: true },
   app: {
     head: {

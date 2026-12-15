@@ -485,11 +485,13 @@ async function showOnMap(event: ScheduleEvent) {
  */
 async function applyDeepLink() {
   const params = new URLSearchParams(window.location.search);
-  // Development: `?sim=<scenario>&seed=<n>&speed=<1|5|20>` starts a simulator scenario.
+  // Development: `?sim=<scenario>&seed=<n>&speed=<1|5|20>&server=<model|real>` starts a
+  // simulator scenario.
   const scenario = params.get('sim');
   if (__SIMULATOR__ && scenario) {
     const sim = await openSimulator();
     if (sim?.scenarios.some((s) => s.id === scenario)) {
+      sim.serverMode.value = params.get('server') === 'real' ? 'real' : 'model';
       sim.load(scenario, Number(params.get('seed') ?? 1) || 1);
       sim.speed.value = Number(params.get('speed') ?? 1) || 1;
       friendsPanelOpen.value = true;

@@ -3,10 +3,12 @@ import type { NavGrid } from '@event-map/routing';
 import {
   createScenario,
   createWorld,
+  RealServerBridge,
   scenarios,
   syntheticAttendee,
   type AttendeeSnapshot,
   type NetworkSnapshot,
+  type RealServerSnapshot,
   type SimWorld,
   type Simulation,
 } from '@event-map/simulator';
@@ -19,6 +21,15 @@ import { shallowRef, ref, type Ref, type ShallowRef } from 'vue';
  */
 
 export const SPEEDS = [1, 5, 20] as const;
+
+/**
+ * - `model`: the simulator's network and server models (deterministic, any speed).
+ * - `real`: the local server (`cargo run -p event-map-server --features dev-auth`) through
+ *   the dev proxy at `/api`, in real time (SPEC.md §8.3).
+ */
+export type ServerMode = 'model' | 'real';
+/** Where `nuxt dev` proxies the server (see nuxt.config.ts). */
+const SERVER_PATH = '/api';
 const FRAME_MS = 100;
 const SNAPSHOT_MS = 250;
 
@@ -35,6 +46,10 @@ export interface SimulatorController {
   appStats: ShallowRef<FriendStoreStats | null>;
   /** The loaded simulation, if any. */
   simulation: ShallowRef<Simulation | null>;
+  /** Server mode for the next `load`. */
+  serverMode: Ref<ServerMode>;
+  /** The real-server connection of the loaded simulation, in `real` mode. */
+  realServer: ShallowRef<RealServerSnapshot | null>;
   load(scenarioId: string, seed: number): void;
   reset(): void;
   unload(): void;
@@ -64,6 +79,9 @@ export function createSimulatorController(options: {
   const network = shallowRef<NetworkSnapshot | null>(null);
   const appStats = shallowRef<FriendStoreStats | null>(null);
   const simulation = shallowRef<Simulation | null>(null);
+  const serverMode = ref<ServerMode>('model');
+  const realServer = shallowRef<RealServerSnapshot | null>(null);
+  let bridge: RealServerBridge | null = null;
   let unsubscribe: (() => void)[] = [];
   let nextIndex = 0;
 
@@ -72,12 +90,15 @@ export function createSimulatorController(options: {
     attendees.value = sim ? sim.snapshot() : [];
     network.value = sim ? sim.network() : null;
     appStats.value = sim ? { ...options.store.stats } : null;
+    realServer.value = bridge?.snapshot() ?? null;
     elapsedSeconds.value = sim ? sim.elapsedSeconds : 0;
   };
 
   function unload() {
     for (const stop of unsubscribe) stop();
     unsubscribe = [];
+    bridge?.dispose();
+    bridge = null;
     simulation.value = null;
     running.value = false;
     options.store.setFriends([]);
@@ -89,20 +110,35 @@ export function createSimulatorController(options: {
     unload();
     scenarioId.value = id;
     seed.value = nextSeed;
+    const real = serverMode.value === 'real';
     const sim = createScenario({
       world,
       scenarioId: id,
       seed: nextSeed,
       startTime: options.startTime(),
+      transport: real ? 'external' : 'model',
     });
     options.store.resetStats();
     options.store.setFriends(sim.profiles());
-    options.onConnection(sim.connectionState);
-    unsubscribe = [
-      sim.onEvent((event) => options.store.apply(event, sim.now)),
-      sim.onRosterChange(() => options.store.setFriends(sim.profiles())),
-      sim.onConnectionChange((state) => options.onConnection(state)),
-    ];
+    unsubscribe = [sim.onRosterChange(() => options.store.setFriends(sim.profiles()))];
+    if (real) {
+      // The server judges message ages by its clock, so this runs in real time.
+      speed.value = 1;
+      options.onConnection('connecting');
+      bridge = new RealServerBridge({
+        sim,
+        baseUrl: `${window.location.origin}${SERVER_PATH}`,
+        createSocket: (url) => new WebSocket(url),
+        onEvent: (event) => options.store.apply(event, sim.now),
+        onConnection: (state) => options.onConnection(state),
+      });
+    } else {
+      options.onConnection(sim.connectionState);
+      unsubscribe.push(
+        sim.onEvent((event) => options.store.apply(event, sim.now)),
+        sim.onConnectionChange((state) => options.onConnection(state)),
+      );
+    }
     nextIndex = sim.snapshot().length;
     simulation.value = sim;
     running.value = true;
@@ -113,12 +149,19 @@ export function createSimulatorController(options: {
   let sinceSnapshot = 0;
   const timer = setInterval(() => {
     const current = performance.now();
-    // Cap long gaps (background tab) so that the simulation does not jump.
-    const realMs = Math.min(current - last, 500);
+    const elapsed = current - last;
     last = current;
     const sim = simulation.value;
-    if (!sim || !running.value) return;
-    sim.advance(realMs * speed.value);
+    if (!sim) return;
+    if (bridge) {
+      // Real server: keep up with the wall clock, without pauses or caps.
+      sim.advance(elapsed);
+    } else {
+      if (!running.value) return;
+      // Cap long gaps (background tab) so that the simulation does not jump.
+      sim.advance(Math.min(elapsed, 500) * speed.value);
+    }
+    const realMs = Math.min(elapsed, 500);
     sinceSnapshot += realMs;
     if (sinceSnapshot >= SNAPSHOT_MS) {
       sinceSnapshot = 0;
@@ -137,6 +180,8 @@ export function createSimulatorController(options: {
     network,
     appStats,
     simulation,
+    serverMode,
+    realServer,
     load,
     reset: () => load(scenarioId.value, seed.value),
     unload,
