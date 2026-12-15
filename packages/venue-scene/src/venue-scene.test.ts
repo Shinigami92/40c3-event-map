@@ -231,4 +231,30 @@ describe('buildVenueScene', () => {
     scene.setRoute(null);
     expect(names('level:L0')).toEqual([]);
   });
+
+  it('shows friends on their level, reuses them and picks them', () => {
+    const scene = buildVenueScene(model());
+    scene.showLevel('L0');
+    const friend = (id: string, levelId: string, lastKnown = false) => ({
+      id,
+      levelId,
+      point: [10, 10] as [number, number],
+      accuracyMeters: 4,
+      color: 0xff9f43,
+      lastKnown,
+    });
+    scene.setFriends([friend('a', 'L0'), friend('b', 'L1', true)]);
+    const a = scene.root.getObjectByName('friend:a')!;
+    const b = scene.root.getObjectByName('friend:b')!;
+    expect([a.visible, b.visible]).toEqual([true, false]);
+    scene.setFriends([friend('a', 'L0'), friend('b', 'L1', true)]);
+    expect(scene.root.getObjectByName('friend:a')).toBe(a);
+
+    const origin = scene.worldPosition('L0', [10, 10]).add(new Vector3(0, 50, 0));
+    const hit = scene.pick(new Raycaster(origin, new Vector3(0, -1, 0)));
+    expect(hit).toEqual({ kind: 'friend', friendId: 'a' });
+
+    scene.setFriends([]);
+    expect(scene.root.getObjectByName('friend:a')).toBeUndefined();
+  });
 });

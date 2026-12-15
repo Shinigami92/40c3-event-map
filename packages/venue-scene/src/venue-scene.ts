@@ -18,6 +18,7 @@ import {
   Plane,
   RingGeometry,
   CircleGeometry,
+  CylinderGeometry,
   SphereGeometry,
   Vector3,
 } from 'three';
@@ -59,6 +60,8 @@ const CONTEXT_OPACITY = 0.15;
 const PIN = { radius: 1.6, height: 4, hover: 1 } as const;
 /** Own position: a dot above the floor and the accuracy circle on it. */
 const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07 } as const;
+/** Friends: a dot on a stick, so that they never look like the own position. */
+const FRIEND = { radius: 0.9, height: 2.2, stick: 0.12, circleLayer: 0.075 } as const;
 
 export type LocationStatus = 'now' | 'soon';
 
@@ -73,7 +76,8 @@ export type Pick =
   | { kind: 'area'; area: VenueArea }
   | { kind: 'poi'; poi: VenuePoi }
   | { kind: 'marker'; marker: EventMarker }
-  | { kind: 'self' };
+  | { kind: 'self' }
+  | { kind: 'friend'; friendId: string };
 
 /** The location ID behind a pick, or null for the own-position marker. */
 export const pickLocationId = (pick: Pick): string | null =>
@@ -104,6 +108,17 @@ export interface RouteDisplay {
     point: Point2D;
     direction: 'up' | 'down';
   }[];
+}
+
+/** A friend's position as drawn on the map. */
+export interface FriendMarker {
+  id: string;
+  levelId: string;
+  point: Point2D;
+  accuracyMeters: number;
+  color: number;
+  /** Not current: drawn faded, without the accuracy area. */
+  lastKnown: boolean;
 }
 
 export interface FloorPick {
@@ -147,6 +162,13 @@ export interface VenueScene {
   pickFloor(raycaster: Raycaster): FloorPick | null;
   /** Shows or hides the user's own position. */
   setOwnPosition(marker: OwnPositionMarker | null): void;
+  /** Replaces the friend markers (cheap to call often: objects are reused by ID). */
+  setFriends(markers: readonly FriendMarker[]): void;
+  /**
+   * Enlarges person markers (own position, friends) when zoomed out, so that they stay
+   * visible. Accuracy circles keep their real size.
+   */
+  setMarkerScale(scale: number): void;
   /** Shows a route (drawn on each floor it uses), or removes it. */
   setRoute(route: RouteDisplay | null): void;
   dispose(): void;
@@ -401,6 +423,58 @@ export function buildVenueScene(model: VenueModel): VenueScene {
   self.add(selfCircle, selfRing, selfBase, selfDot);
   let selfLevelId: string | null = null;
 
+  // Friends: one group per friend, reused between updates.
+  const friendGeometries = {
+    dot: new SphereGeometry(FRIEND.radius, 18, 12),
+    stick: new CylinderGeometry(FRIEND.stick, FRIEND.stick, FRIEND.height, 8).rotateX(Math.PI / 2),
+  };
+  geometries.push(...Object.values(friendGeometries));
+  interface FriendObject {
+    group: Group;
+    dot: Mesh;
+    stick: Mesh;
+    circle: Mesh;
+    ring: Mesh;
+    materials: { dot: MeshLambertMaterial; circle: MeshBasicMaterial; ring: MeshBasicMaterial };
+    levelId: string;
+  }
+  const friendObjects = new Map<string, FriendObject>();
+
+  function createFriend(id: string): FriendObject {
+    const materials = {
+      dot: new MeshLambertMaterial({ color: 0xffffff }),
+      circle: new MeshBasicMaterial({ transparent: true, opacity: 0.12, depthWrite: false }),
+      ring: new MeshBasicMaterial({ transparent: true, depthWrite: false }),
+    };
+    const group = new Group();
+    group.name = `friend:${id}`;
+    const dot = new Mesh(friendGeometries.dot, materials.dot);
+    dot.position.z = FRIEND.height;
+    dot.userData = { pick: { kind: 'friend', friendId: id } satisfies Pick };
+    const stick = new Mesh(friendGeometries.stick, materials.dot);
+    stick.position.z = FRIEND.height / 2;
+    const circle = new Mesh(selfGeometries.circle, materials.circle);
+    const ring = new Mesh(selfGeometries.ring, materials.ring);
+    for (const mesh of [circle, ring]) mesh.position.z = FRIEND.circleLayer;
+    group.add(circle, ring, stick, dot);
+    const friend = { group, dot, stick, circle, ring, materials, levelId: '' };
+    scaleFriend(friend);
+    return friend;
+  }
+
+  let markerScale = 1;
+  function scaleFriend(friend: FriendObject) {
+    friend.dot.scale.setScalar(markerScale);
+    friend.dot.position.z = FRIEND.height * markerScale;
+    friend.stick.scale.set(markerScale, markerScale, markerScale);
+    friend.stick.position.z = (FRIEND.height * markerScale) / 2;
+  }
+
+  function disposeFriend(friend: FriendObject) {
+    friend.group.removeFromParent();
+    for (const material of Object.values(friend.materials)) material.dispose();
+  }
+
   // Route: meshes per level, shown on the active level only (like pins).
   const routeMaterial = new MeshBasicMaterial({ color: palette.route });
   const routeObjects = new Map<string, Mesh[]>();
@@ -417,6 +491,9 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       // Pins only on the active level, so that they never point at the wrong floor.
       if (p.pinMesh) p.pinMesh.visible = mode === 'active';
       if (selfLevelId === level.id) self.visible = mode === 'active';
+      for (const friend of friendObjects.values()) {
+        if (friend.levelId === level.id) friend.group.visible = mode === 'active';
+      }
       for (const mesh of routeObjects.get(level.id) ?? []) mesh.visible = mode === 'active';
       for (const m of p.materials) {
         const baseOpacity = m.userData['baseOpacity'] as number;
@@ -495,6 +572,11 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       const candidates: Object3D[] = [];
       if (self.visible && selfLevelId && displayOf.get(selfLevelId) === active) {
         candidates.push(selfDot);
+      }
+      for (const friend of friendObjects.values()) {
+        if (friend.group.visible && displayOf.get(friend.levelId) === active) {
+          candidates.push(friend.dot);
+        }
       }
       for (const level of active.members) {
         const p = parts.get(level.id)!;
@@ -627,6 +709,55 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       root.updateMatrixWorld(true);
     },
 
+    setFriends(markers) {
+      const ids = new Set(markers.map((m) => m.id));
+      for (const [id, friend] of friendObjects) {
+        if (!ids.has(id)) {
+          disposeFriend(friend);
+          friendObjects.delete(id);
+        }
+      }
+      for (const marker of markers) {
+        const p = parts.get(marker.levelId);
+        if (!p) continue;
+        let friend = friendObjects.get(marker.id);
+        if (!friend) friendObjects.set(marker.id, (friend = createFriend(marker.id)));
+        if (friend.levelId !== marker.levelId) {
+          p.plan.add(friend.group);
+          friend.levelId = marker.levelId;
+        }
+        const { dot, circle, ring } = friend.materials;
+        for (const material of [dot, circle, ring]) material.color.setHex(marker.color);
+        // Last known: faded, no accuracy area (it would suggest a current estimate).
+        if (dot.transparent !== marker.lastKnown) {
+          dot.transparent = marker.lastKnown;
+          dot.needsUpdate = true; // the shader changes with transparency
+        }
+        dot.opacity = marker.lastKnown ? 0.45 : 1;
+        ring.opacity = marker.lastKnown ? 0.35 : 0.75;
+        friend.circle.visible = !marker.lastKnown;
+        const radius = Math.max(marker.accuracyMeters, FRIEND.radius * 1.5);
+        friend.circle.scale.setScalar(radius);
+        friend.ring.scale.setScalar(marker.lastKnown ? FRIEND.radius * 1.5 : radius);
+        friend.group.position.set(marker.point[0], marker.point[1], 0);
+        friend.group.visible = displayOf.get(marker.levelId)?.id === activeId;
+        friend.group.updateMatrixWorld(true);
+      }
+    },
+
+    setMarkerScale(scale) {
+      if (scale === markerScale) return;
+      markerScale = scale;
+      selfDot.scale.setScalar(scale);
+      selfDot.position.z = SELF.height * scale;
+      selfBase.scale.setScalar(scale);
+      self.updateMatrixWorld(true);
+      for (const friend of friendObjects.values()) {
+        scaleFriend(friend);
+        friend.group.updateMatrixWorld(true);
+      }
+    },
+
     setOwnPosition(marker) {
       self.removeFromParent();
       selfLevelId = marker?.levelId ?? null;
@@ -656,6 +787,8 @@ export function buildVenueScene(model: VenueModel): VenueScene {
         p.pinMesh?.dispose();
       }
       for (const material of Object.values(selfMaterials)) material.dispose();
+      for (const friend of friendObjects.values()) disposeFriend(friend);
+      friendObjects.clear();
       routeMaterial.dispose();
       for (const meshes of routeObjects.values())
         for (const mesh of meshes) mesh.geometry.dispose();
