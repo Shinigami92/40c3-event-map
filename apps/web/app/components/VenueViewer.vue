@@ -19,8 +19,10 @@ import {
   HemisphereLight,
   MathUtils,
   PerspectiveCamera,
+  Plane,
   Raycaster,
   Scene,
+  TOUCH,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -245,13 +247,13 @@ let pinched = false;
 let dragAxis: 'x' | 'y' | null = null;
 function onPointerDown(event: PointerEvent) {
   pointerDown.set(event.clientX, event.clientY);
-  if (!props.follow) return;
   if (pointers.size === 0) {
     pinched = false;
     dragAxis = null;
   }
   pointers.set(event.pointerId, new Vector2(event.clientX, event.clientY));
   if (pointers.size > 1) pinched = true;
+  if (pointers.size === 2 && !props.follow) startMapGesture();
   try {
     canvas.value?.setPointerCapture(event.pointerId); // keep the drag when leaving the canvas
   } catch {
@@ -260,9 +262,14 @@ function onPointerDown(event: PointerEvent) {
 }
 function onPointerMove(event: PointerEvent) {
   const last = pointers.get(event.pointerId);
-  if (!props.follow || !last) return;
+  if (!last) return;
   const current = new Vector2(event.clientX, event.clientY);
-  if (pointers.size === 1 && !pinched) {
+  if (!props.follow) {
+    if (pointers.size === 2 && event.pointerType === 'touch') {
+      const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)![1];
+      moveMapGesture(last, current, other);
+    }
+  } else if (pointers.size === 1 && !pinched) {
     if (!dragAxis) {
       const dx = Math.abs(current.x - pointerDown.x);
       const dy = Math.abs(current.y - pointerDown.y);
@@ -291,6 +298,173 @@ function onPointerMove(event: PointerEvent) {
   }
   last.copy(current);
 }
+
+/*
+ * Two-finger map gestures, as in common map apps. MapControls keeps one finger (pan), the mouse
+ * and the wheel; two fingers are handled here:
+ * - pinch zooms and moving both fingers pans, keeping the map under the fingers;
+ * - twisting rotates, once the fingers have turned more than ROTATE_THRESHOLD, so that a pinch
+ *   does not turn the map by accident;
+ * - sliding both fingers up or down together tilts (and then only tilts).
+ */
+const MAP_GESTURE = {
+  rotateThreshold: 12, // degrees
+  tiltStart: 12, // pixels both fingers move vertically before a tilt is recognised
+  tiltPerPixel: 0.3, // degrees
+  minPolar: 0,
+  maxPolar: 80,
+};
+let mapGesture: {
+  mode: 'undecided' | 'transform' | 'tilt';
+  start: [Vector2, Vector2];
+  startAngle: number;
+  startDistance: number;
+  rotating: boolean;
+} | null = null;
+
+function startMapGesture() {
+  const [a, b] = [...pointers.values()];
+  if (!a || !b) return;
+  mapGesture = {
+    mode: 'undecided',
+    start: [a.clone(), b.clone()],
+    startAngle: Math.atan2(b.y - a.y, b.x - a.x),
+    startDistance: a.distanceTo(b),
+    rotating: false,
+  };
+}
+
+const groundPlane = new Plane(new Vector3(0, 1, 0), 0);
+/** The point on the active floor's plane under a screen position, if the ray meets it. */
+function groundAt(x: number, y: number): Vector3 | null {
+  if (!camera || !controls || !canvas.value) return null;
+  const rect = canvas.value.getBoundingClientRect();
+  raycaster.setFromCamera(
+    new Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1),
+    camera,
+  );
+  groundPlane.constant = -controls.target.y;
+  return raycaster.ray.intersectPlane(groundPlane, new Vector3());
+}
+
+/** Rotates `v` about the vertical axis through `pivot`, by `angle` in the x-z plane. */
+function rotateAbout(v: Vector3, pivot: Vector3, angle: number) {
+  const x = v.x - pivot.x;
+  const z = v.z - pivot.z;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  v.x = pivot.x + x * cos - z * sin;
+  v.z = pivot.z + x * sin + z * cos;
+}
+
+function moveMapGesture(previous: Vector2, current: Vector2, other: Vector2) {
+  if (!mapGesture || !camera || !controls) return;
+  const g = mapGesture;
+  if (g.mode === 'undecided') {
+    // Compare with the gesture's start: which finger moved is not known here, so use both.
+    const [s1, s2] = g.start;
+    const moved = [...pointers.values()];
+    const now1 = moved[0]!.clone();
+    const now2 = moved[1]!.clone();
+    // The pointer being moved still has its old position in `pointers`.
+    if (now1.equals(previous)) now1.copy(current);
+    else now2.copy(current);
+    const d1 = now1.clone().sub(s1);
+    const d2 = now2.clone().sub(s2);
+    const level = Math.abs(Math.atan2(s2.y - s1.y, s2.x - s1.x));
+    const horizontal = level < Math.PI / 4.5 || level > Math.PI - Math.PI / 4.5;
+    // The fingers' moves arrive one after the other, so one is often a step behind.
+    const up1 = Math.abs(d1.y);
+    const up2 = Math.abs(d2.y);
+    const together =
+      Math.sign(d1.y) === Math.sign(d2.y) &&
+      Math.max(up1, up2) > MAP_GESTURE.tiltStart &&
+      Math.min(up1, up2) >= Math.max(up1, up2) / 2 &&
+      Math.abs(d1.x) < up1 &&
+      Math.abs(d2.x) < up2 &&
+      Math.abs(now1.distanceTo(now2) - g.startDistance) < 30;
+    if (horizontal && together) g.mode = 'tilt';
+    else if (
+      Math.max(d1.length(), d2.length()) > 2 * MAP_GESTURE.tiltStart ||
+      Math.abs(now1.distanceTo(now2) - g.startDistance) > MAP_GESTURE.tiltStart
+    ) {
+      g.mode = 'transform'; // a pinch shows at once; a pan after a little more movement
+    } else return;
+  }
+
+  if (g.mode === 'tilt') {
+    // Both fingers up tilts towards the horizon, down looks straight down.
+    const midBefore = (previous.y + other.y) / 2;
+    const midAfter = (current.y + other.y) / 2;
+    const offset = camera.position.clone().sub(controls.target);
+    const radius = offset.length();
+    const polar = MathUtils.clamp(
+      Math.acos(MathUtils.clamp(offset.y / radius, -1, 1)) -
+        MathUtils.degToRad((midAfter - midBefore) * MAP_GESTURE.tiltPerPixel),
+      MathUtils.degToRad(MAP_GESTURE.minPolar) + 1e-3,
+      MathUtils.degToRad(MAP_GESTURE.maxPolar),
+    );
+    const azimuth = Math.atan2(offset.x, offset.z);
+    camera.position.set(
+      controls.target.x + radius * Math.sin(polar) * Math.sin(azimuth),
+      controls.target.y + radius * Math.cos(polar),
+      controls.target.z + radius * Math.sin(polar) * Math.cos(azimuth),
+    );
+    controls.update();
+    requestRender();
+    return;
+  }
+
+  // Transform. Zoom and rotation follow the fingers on screen (their distance and angle), so
+  // that turning the fingers does not zoom on a tilted map; panning keeps the ground point
+  // between the fingers under them.
+  const first = [...pointers.values()][0] === previous;
+  const angleOf = (a: Vector2, b: Vector2) =>
+    first ? Math.atan2(b.y - a.y, b.x - a.x) : Math.atan2(a.y - b.y, a.x - b.x);
+  const angleBefore = angleOf(previous, other);
+  const angleAfter = angleOf(current, other);
+  const turned = Math.abs(MathUtils.radToDeg(angleBetween(angleAfter, g.startAngle)));
+  if (!g.rotating && turned > MAP_GESTURE.rotateThreshold) g.rotating = true;
+  // Fingers turning clockwise on screen turn the map clockwise: the camera turns the other way.
+  const angle = g.rotating ? -angleBetween(angleAfter, angleBefore) : 0;
+
+  const midBefore = previous.clone().add(other).multiplyScalar(0.5);
+  const midAfter = current.clone().add(other).multiplyScalar(0.5);
+  const pivot = groundAt(midAfter.x, midAfter.y);
+  const goal = groundAt(midBefore.x, midBefore.y);
+  const spanBefore = previous.distanceTo(other);
+  const spanAfter = current.distanceTo(other);
+  if (!pivot || !goal || spanBefore < 1 || spanAfter < 1) return;
+
+  const distance = camera.position.distanceTo(controls.target);
+  const factor =
+    MathUtils.clamp(
+      (distance * spanBefore) / spanAfter,
+      controls.minDistance,
+      controls.maxDistance,
+    ) / distance;
+  for (const v of [camera.position, controls.target]) {
+    v.sub(pivot).multiplyScalar(factor).add(pivot);
+    rotateAbout(v, pivot, angle);
+  }
+  // The scaled and turned view keeps `pivot` under the fingers' midpoint; move it so that the
+  // ground point that was there before is there again.
+  const shift = goal.sub(pivot);
+  shift.y = 0;
+  camera.position.add(shift);
+  controls.target.add(shift);
+  controls.update();
+  requestRender();
+}
+
+/** The difference between two angles in radians, in (-π, π]. */
+function angleBetween(a: number, b: number) {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d <= -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
 function zoomFollow(factor: number) {
   followDistance = MathUtils.clamp(followDistance * factor, FOLLOW.minDistance, FOLLOW.maxDistance);
   requestRender();
@@ -303,6 +477,7 @@ function onWheel(event: WheelEvent) {
 function onPointerUp(event: PointerEvent) {
   const wasPinch = pinched;
   pointers.delete(event.pointerId);
+  if (pointers.size < 2) mapGesture = null;
   if (!camera || !venue || !canvas.value) return;
   if (wasPinch) return;
   // A finger moves a little while tapping; a mouse barely does.
@@ -340,6 +515,8 @@ onMounted(() => {
   controls.minDistance = 5;
   controls.maxDistance = 1500;
   controls.zoomToCursor = true;
+  // One finger pans; two-finger gestures are ours (see `moveMapGesture`).
+  controls.touches = { ONE: TOUCH.PAN, TWO: null };
   controls.addEventListener('change', requestRender);
 
   resizeObserver = new ResizeObserver(([entry]) => {
@@ -453,7 +630,10 @@ defineExpose({ resetView, focusOn, setHeading, cameraHeading });
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
-      @pointercancel="pointers.delete($event.pointerId)"
+      @pointercancel="
+        pointers.delete($event.pointerId);
+        mapGesture = null;
+      "
       @wheel="onWheel"
       @contextmenu.prevent
     />

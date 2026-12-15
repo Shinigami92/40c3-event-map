@@ -321,6 +321,8 @@ Users should be able to:
 
 Provide sensible camera controls for touchscreens and desktop input.
 
+Implementation status: touch gestures follow common map apps. One finger pans. Two fingers pinch to zoom and move together to pan, keeping the map under the fingers; twisting turns the map once the fingers have turned more than 12°, so a pinch does not turn it by accident; sliding both fingers up or down together tilts it (0–80° from straight down) and then only tilts. With a mouse, the left button pans, the right button turns and tilts, and the wheel zooms towards the pointer. A tap may move up to 12 px with a finger (6 px with a mouse). "Show floors below" draws the lower floors see-through under the shown one; it is off for the lowest floor, and the level bar's toggles show a short text when tapped.
+
 #### Follow view
 
 - A button in the level bar switches to a third-person view: the camera is behind and above the own position and looks the way the user looks. It shows the own position's floor and follows it when the position moves. Pinch or the mouse wheel changes the distance; dragging up or down tilts the camera between 10° above the horizon (to see far ahead) and 75° (looking down). A one-finger drag locks to its main direction after 8 px, so turning and tilting do not mix.

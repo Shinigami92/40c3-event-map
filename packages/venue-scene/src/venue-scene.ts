@@ -64,7 +64,7 @@ const POI_RADIUS = 0.6;
 const AREA_OPACITY = 0.55;
 const AREA_HIGHLIGHT_OPACITY = 0.8;
 /** Opacity factor for levels shown as context below the active level. */
-const CONTEXT_OPACITY = 0.15;
+const CONTEXT_OPACITY = 0.3;
 /** Event pins: big enough to see the whole venue at once. */
 /** Labels sit slightly above the floor (metres). */
 const LABEL_HEIGHT = 0.5;

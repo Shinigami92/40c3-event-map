@@ -628,6 +628,33 @@ function onPick(pick: Pick | null) {
   selectedLocationId.value = pick ? pickLocationId(pick) : null;
 }
 
+/** Whether the shown floor has floors below it (otherwise "show levels below" does nothing). */
+const hasLevelBelow = computed(() => {
+  const index = floors.value.findIndex((f) => f.id === levelId.value);
+  return index !== -1 && index < floors.value.length - 1;
+});
+
+/**
+ * A short text next to a map toggle after tapping it: icons alone do not say what changed,
+ * and phones have no tooltips.
+ */
+const toggleHint = ref<{ text: string; top: number } | null>(null);
+let toggleHintTimer: ReturnType<typeof setTimeout> | undefined;
+function showToggleHint(text: string, event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  toggleHint.value = { text, top: rect.top + rect.height / 2 };
+  clearTimeout(toggleHintTimer);
+  toggleHintTimer = setTimeout(() => (toggleHint.value = null), 1800);
+}
+function toggleBelow(event: MouseEvent) {
+  showBelow.value = !showBelow.value;
+  showToggleHint(showBelow.value ? 'Floors below: shown' : 'Floors below: hidden', event);
+}
+function toggleLabels(event: MouseEvent) {
+  showLabels.value = !showLabels.value;
+  showToggleHint(showLabels.value ? 'Names: shown' : 'Names: hidden', event);
+}
+
 function selectLevel(id: string) {
   if (following.value && id !== levelId.value) stopFollowing();
   levelId.value = id;
@@ -956,10 +983,15 @@ onMounted(async () => {
       </button>
       <hr />
       <button
-        :class="{ active: showBelow }"
+        :class="{ active: showBelow && hasLevelBelow }"
         :aria-pressed="showBelow"
-        title="Show levels below"
-        @click="showBelow = !showBelow"
+        :disabled="!hasLevelBelow"
+        :title="
+          hasLevelBelow
+            ? 'Show the floors below, see-through'
+            : 'Show floors below: there is no floor below this one'
+        "
+        @click="toggleBelow"
       >
         <IconLayers aria-hidden="true" />
       </button>
@@ -967,7 +999,7 @@ onMounted(async () => {
         :class="{ active: showLabels }"
         :aria-pressed="showLabels"
         title="Show names"
-        @click="showLabels = !showLabels"
+        @click="toggleLabels"
       >
         <IconLabels aria-hidden="true" />
       </button>
@@ -994,6 +1026,14 @@ onMounted(async () => {
         <IconReset aria-hidden="true" />
       </button>
     </nav>
+    <p
+      v-if="toggleHint"
+      class="panel toggle-hint"
+      role="status"
+      :style="{ top: `${toggleHint.top}px` }"
+    >
+      {{ toggleHint.text }}
+    </p>
 
     <div v-if="placing" class="panel banner" role="status">
       <span>
@@ -1462,6 +1502,16 @@ body,
   gap: 0.25rem;
   white-space: nowrap;
   cursor: pointer;
+}
+.toggle-hint {
+  right: calc(var(--gap) + 4rem);
+  transform: translateY(-50%);
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  z-index: 4;
+  pointer-events: none;
 }
 .levels button:disabled {
   opacity: 0.4;
