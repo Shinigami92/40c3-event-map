@@ -1,22 +1,16 @@
 <script setup lang="ts">
-import { zonedTime, type ScheduleDay } from '@event-map/schedule';
-
+/** The time the map shows: earlier, later, a slider over one conference day, or the real time. */
 const props = defineProps<{
   now: number;
   live: boolean;
-  days: ScheduleDay[];
-  timeZone: string;
-  format: { dayTime(at: number): string; day(at: number | string): string };
+  /** The slider's range, normally the conference day being looked at. */
+  min: number;
+  max: number;
 }>();
 const emit = defineEmits<{ simulate: [at: number]; live: [] }>();
 
 const STEP = 5 * 60_000;
-const min = computed(() => Date.parse(props.days[0]?.start ?? '') || 0);
-const max = computed(() => Date.parse(props.days.at(-1)?.end ?? '') || 0);
-const clamp = (at: number) => Math.min(max.value, Math.max(min.value, at));
-
-/** Jumps to 14:00 local time on a conference day. */
-const dayAfternoon = (day: ScheduleDay) => zonedTime(day.date, '14:00', props.timeZone);
+const clamp = (at: number) => Math.min(props.max, Math.max(props.min, at));
 </script>
 
 <template>
@@ -30,22 +24,12 @@ const dayAfternoon = (day: ScheduleDay) => zonedTime(day.date, '14:00', props.ti
         :min="min"
         :max="max"
         :step="STEP"
-        :value="now"
-        aria-label="Simulated time"
+        :value="clamp(now)"
+        aria-label="Time the map shows"
         @input="emit('simulate', Number(($event.target as HTMLInputElement).value))"
       />
       <button title="15 minutes later" @click="emit('simulate', clamp(now + 15 * 60_000))">
         +15′
-      </button>
-    </div>
-    <div class="row days">
-      <button
-        v-for="day in days"
-        :key="day.index"
-        :class="{ active: !live && now >= Date.parse(day.start) && now < Date.parse(day.end) }"
-        @click="emit('simulate', dayAfternoon(day))"
-      >
-        Day {{ day.index }}
       </button>
       <button :class="{ active: live }" title="Use the real time" @click="emit('live')">
         Live

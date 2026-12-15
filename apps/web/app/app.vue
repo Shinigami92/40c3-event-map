@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import IconCalendar from '~icons/lucide/calendar-days';
+import IconFlask from '~icons/lucide/flask-conical';
+import IconFollow from '~icons/lucide/compass';
+import IconLayers from '~icons/lucide/layers';
+import IconLabels from '~icons/lucide/case-sensitive';
+import IconPin from '~icons/lucide/map-pin';
+import IconReset from '~icons/lucide/scan';
+import IconUsers from '~icons/lucide/users';
 import {
   createFormatters,
   eventsByLocation,
@@ -62,7 +70,6 @@ const showLabels = ref(true);
 const selectedLocationId = ref<string | null>(null);
 const selectedEvent = shallowRef<ScheduleEvent | null>(null);
 const schedulePanelOpen = ref(false);
-const clockPanelOpen = ref(false);
 
 const viewer = useTemplateRef<{
   resetView(): void;
@@ -815,7 +822,7 @@ onMounted(async () => {
             :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
             @click="own.position.value ? showSelf() : startPlacing()"
           >
-            <span class="icon" aria-hidden="true">📍</span>
+            <IconPin class="icon" aria-hidden="true" />
             <template v-if="own.position.value">
               <span class="label">Level {{ levelShort(own.position.value.levelId) }}</span>
               <span class="mode long">{{
@@ -833,7 +840,7 @@ onMounted(async () => {
             :class="{ active: friendsPanelOpen }"
             @click="togglePanel('friends')"
           >
-            <span class="icon" aria-hidden="true">👥</span>
+            <IconUsers class="icon" aria-hidden="true" />
             <span class="label">Friends</span>
             <span v-if="friends.friends.value.length" class="mode"
               >{{ liveFriends }}/{{ friends.friends.value.length
@@ -846,24 +853,17 @@ onMounted(async () => {
             :class="{ active: schedulePanelOpen }"
             @click="togglePanel('schedule')"
           >
-            <span class="icon" aria-hidden="true">📅</span>
+            <IconCalendar class="icon" aria-hidden="true" />
             <span class="label"
               ><span class="long">Schedule</span><span class="short">Talks</span></span
             >
-          </button>
-          <button
-            v-if="schedule"
-            class="chip tool"
-            :class="{ active: clockPanelOpen, simulated: !clock.live.value }"
-            :title="`Change the time (${clock.live.value ? 'live' : 'simulated'})`"
-            @click="clockPanelOpen = !clockPanelOpen"
-          >
-            <span class="icon" aria-hidden="true">🕑</span>
-            <span class="label"
-              ><span class="long">{{ format.dayTime(clock.now.value) }}</span
+            <span
+              v-if="!clock.live.value"
+              class="mode time"
+              :title="`The map shows ${format.dayTime(clock.now.value)} (simulated)`"
+              ><span class="long">{{ format.dayTime(clock.now.value) }} simulated</span
               ><span class="short">{{ format.time(clock.now.value) }}</span></span
             >
-            <span class="mode long">{{ clock.live.value ? 'live' : 'simulated' }}</span>
           </button>
           <button
             v-if="simulatorAvailable && model"
@@ -872,7 +872,7 @@ onMounted(async () => {
             title="Development simulator (not in production builds)"
             @click="toggleSimulator"
           >
-            <span class="icon" aria-hidden="true">🧪</span>
+            <IconFlask class="icon" aria-hidden="true" />
             <span class="label"
               ><span class="long">Simulator</span><span class="short">Sim</span></span
             >
@@ -882,16 +882,6 @@ onMounted(async () => {
           >
         </nav>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
-        <EventClock
-          v-if="schedule && clockPanelOpen"
-          :now="clock.now.value"
-          :live="clock.live.value"
-          :days="schedule.days"
-          :time-zone="schedule.timeZone"
-          :format="format"
-          @simulate="clock.simulate"
-          @live="clock.goLive"
-        />
       </header>
       <RouteBar
         v-if="routeTarget && routeResult"
@@ -933,9 +923,12 @@ onMounted(async () => {
         class="panel side"
         :schedule="schedule"
         :now="clock.now.value"
+        :live="clock.live.value"
         :room-names="roomNames"
         :format="format"
         :offline-since="scheduleOfflineSince"
+        @simulate="clock.simulate"
+        @live="clock.goLive"
         @select="openEvent($event, true)"
         @close="schedulePanelOpen = false"
       />
@@ -968,7 +961,7 @@ onMounted(async () => {
         title="Show levels below"
         @click="showBelow = !showBelow"
       >
-        ▤
+        <IconLayers aria-hidden="true" />
       </button>
       <button
         :class="{ active: showLabels }"
@@ -976,7 +969,7 @@ onMounted(async () => {
         title="Show names"
         @click="showLabels = !showLabels"
       >
-        Aa
+        <IconLabels aria-hidden="true" />
       </button>
       <button
         :class="{ active: following }"
@@ -989,7 +982,7 @@ onMounted(async () => {
         "
         @click="following ? stopFollowing() : startFollowing()"
       >
-        🧭
+        <IconFollow aria-hidden="true" />
       </button>
       <button
         title="Reset view"
@@ -998,7 +991,7 @@ onMounted(async () => {
           viewer?.resetView();
         "
       >
-        ⌖
+        <IconReset aria-hidden="true" />
       </button>
     </nav>
 
@@ -1198,13 +1191,24 @@ body,
 .chip.tool {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.35rem;
+}
+.chip.tool .icon {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+}
+.chip.tool .mode.time {
+  color: #c4b5fd;
+  opacity: 1;
+}
+.levels button svg {
+  width: 1.3rem;
+  height: 1.3rem;
+  vertical-align: middle;
 }
 .header .short {
   display: none;
-}
-.chip.tool.simulated .label {
-  color: #c4b5fd;
 }
 /* Phones: one line of title, then a toolbar of icons over short labels. */
 @media (max-width: 700px) {
@@ -1246,8 +1250,9 @@ body,
     line-height: 1.1;
   }
   .chip.tool .icon {
-    font-size: 1.05rem;
-    line-height: 1.2;
+    width: 1.3rem;
+    height: 1.3rem;
+    margin-bottom: 0.1rem;
   }
   .chip.tool .label {
     max-width: 100%;
@@ -1272,6 +1277,10 @@ body,
     padding: 0 0.2rem;
     border-radius: 999px;
     background: #ff9f43;
+    color: #10131a;
+  }
+  .chip.tool .mode.time {
+    background: #a78bfa;
     color: #10131a;
   }
 }

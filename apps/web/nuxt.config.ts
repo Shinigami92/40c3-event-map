@@ -7,11 +7,16 @@
  * build to production.
  */
 const simulatorInBuild = process.env['EVENT_MAP_SIMULATOR'] === '1';
+/** `EVENT_MAP_SIMULATOR=0 pnpm dev:web` shows the app as production builds do, without it. */
+const simulatorInDev = process.env['EVENT_MAP_SIMULATOR'] !== '0';
 
 export default defineNuxtConfig({
-  $development: { vite: { define: { __SIMULATOR__: 'true' } } },
+  $development: { vite: { define: { __SIMULATOR__: JSON.stringify(simulatorInDev) } } },
   $production: { vite: { define: { __SIMULATOR__: JSON.stringify(simulatorInBuild) } } },
   compatibilityDate: '2026-12-15',
+  // Lucide icons (ISC licence), compiled into the bundle at build time: the app never asks the
+  // Iconify servers for them. autoInstall stays off, so a missing icon set fails the build.
+  modules: [['unplugin-icons/nuxt', { compiler: 'vue3', autoInstall: false }]],
   // Client-only PWA: Three.js, sensors and local key storage all live in the browser.
   ssr: false,
   devtools: { enabled: false },

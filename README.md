@@ -70,14 +70,14 @@ The QR scanner needs HTTPS too. Identities and friends need the server to accept
 
 ## Web app URL parameters
 
-- `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.
+- `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The schedule panel changes it ("Map shows … Change"); its day tabs list each day's talks and move a picked time along.
 - `?location=<id, slug or Hub UUID>` selects a location and switches to its floor, for example `?location=sos-e`.
 - `?event=<schedule event GUID>` opens an event and shows its location.
 - `?sim=<scenario>&seed=<n>&speed=<factor>&server=<model|real>` (development only) loads a simulator scenario, for example `?sim=connection-loss&seed=3&speed=5`.
 
 ## Simulator
 
-`pnpm dev:web` includes a development simulator (🧪 in the header). It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data. Messages pass through simulated network connections (latency, jitter, loss, duplicates, dropped connections with reconnect backoff) and a model of the server (presence, held last known positions, message checks, crashes); the panel controls both.
+`pnpm dev:web` includes a development simulator ("Simulator" in the header, "Sim" on phones). `EVENT_MAP_SIMULATOR=0 pnpm dev:web` (or `dev:web:phone`) leaves it out, to see the app as production builds show it. It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data. Messages pass through simulated network connections (latency, jitter, loss, duplicates, dropped connections with reconnect backoff) and a model of the server (presence, held last known positions, message checks, crashes); the panel controls both.
 
 With **server: real** in the panel (or `&server=real` in the URL) the simulated attendees go through the local server instead of the model: start it with `cargo run -p event-map-server --features dev-auth`; `nuxt dev` proxies it at `/api` (`EVENT_MAP_SERVER` changes the target, default `http://127.0.0.1:8080`). It runs in real time, and positions are sent **unencrypted** until the crypto design exists, so use it only with the synthetic attendees and a local server. `pnpm test:server` builds the server, starts it and runs the same path from Node.
 
@@ -121,3 +121,5 @@ It refuses while a server is running on the database, which would otherwise writ
 ## Data licensing
 
 The c3nav map data and schedule content have no stated license. Downloaded and generated data lives only in gitignored paths (`.cache/`, `apps/web/public/generated/`) and must never be committed or deployed publicly without permission. Building the web app currently copies `public/generated/` into the build output, so do not deploy a local build.
+
+The interface icons are from [Lucide](https://lucide.dev) (ISC license, © Lucide Contributors). `unplugin-icons` compiles them into the app at build time from `@iconify-json/lucide`; the app never loads icons from the Iconify servers.
