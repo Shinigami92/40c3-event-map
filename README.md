@@ -8,7 +8,7 @@ Status: early development. The venue viewer runs against a **39C3 development fi
 
 ```text
 apps/web/                Nuxt 4 PWA (client-only)
-apps/server/             Rust / Axum backend
+apps/server/             Rust / Axum backend: encrypted location relay over WebSocket
 packages/venue-model/    Generic venue model, validation, coordinate conventions, event config
 packages/c3nav-adapter/  c3nav fetcher and converter → venue model
 packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
@@ -16,6 +16,7 @@ packages/schedule/       Schedule (frab JSON) normalization, room → location m
 packages/positioning/    Position providers (manual placement for now), friend state (live / last known)
 packages/routing/        On-device routing: navigation grid from the venue model, A*, route steps
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
+packages/protocol/       WebSocket protocol types (generated from the server) and message validation
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
@@ -42,7 +43,7 @@ pnpm venue:build --event 39c3
 pnpm schedule:build --event 39c3
 
 pnpm dev:web            # web app on http://localhost:3040
-cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
+cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
 ```
 
 ## Web app URL parameters
@@ -58,11 +59,20 @@ cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
 
 Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build.
 
+## Server
+
+The server relays encrypted location envelopes between friends over `/ws` (SPEC.md §12–13). It never decrypts them, keeps them only in memory, and never logs them. It checks the authorization conditions of §11, message age, sequence numbers, sizes and a per-connection rate limit, holds the last known position per friend for the sender's retention, and announces presence with a 15 s TTL. The WebSocket handshake needs an allowed `Origin` (`ALLOWED_ORIGINS`, comma-separated, default `http://localhost:3040`) and a session cookie.
+
+Not there yet: the authentication protocol, invitations, key handling and PostgreSQL. They wait for the reviewed `docs/CRYPTOGRAPHY.md` (§9). Until then identities, friendships and sessions exist in memory only. For local development, `cargo run -p event-map-server --features dev-auth` adds `POST /dev/identities` (creates a synthetic identity and signs the browser in) and `POST /dev/friendships` (`{"a": id, "b": id}`). Anyone can use them, so never deploy a `dev-auth` build.
+
+The protocol types are defined once in `apps/server/src/protocol.rs`. `cargo test` writes the TypeScript versions to `packages/protocol/src/generated/`; commit them, CI fails when they are out of date.
+
 ## Checks
 
 ```sh
 pnpm format:check && pnpm typecheck && pnpm test
 cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --features dev-auth
 ```
 
 ## Data licensing
