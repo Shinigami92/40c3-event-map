@@ -13,8 +13,9 @@ packages/venue-model/    Generic venue model, validation, coordinate conventions
 packages/c3nav-adapter/  c3nav fetcher and converter → venue model
 packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
 packages/schedule/       Schedule (frab JSON) normalization, room → location mapping, now/next queries
-packages/positioning/    Position providers (manual placement for now)
+packages/positioning/    Position providers (manual placement for now), friend state (live / last known)
 packages/routing/        On-device routing: navigation grid from the venue model, A*, route steps
+packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
@@ -49,6 +50,13 @@ cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
 - `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.
 - `?location=<id, slug or Hub UUID>` selects a location and switches to its floor, for example `?location=sos-e`.
 - `?event=<schedule event GUID>` opens an event and shows its location.
+- `?sim=<scenario>&seed=<n>&speed=<factor>` (development only) loads a simulator scenario, for example `?sim=connection-loss&seed=3&speed=5`.
+
+## Simulator
+
+`pnpm dev:web` includes a development simulator (🧪 in the header). It runs simulated friends through the venue with seeded, repeatable movement and positioning faults, and feeds their positions into the friend list as the real encrypted feed will later. Scenarios follow SPEC.md §8.5; the panel lists the ones that still need identities, the server or elevator data.
+
+Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build.
 
 ## Checks
 

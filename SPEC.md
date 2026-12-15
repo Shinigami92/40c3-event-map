@@ -686,6 +686,12 @@ Implement:
 
 The deployed production application must be tested with synthetic identities before real attendees are invited.
 
+### 8.7a Implementation status
+
+- `packages/simulator` implements the virtual venue (8.1, on the venue model and the on-device routing graph), simulated positioning (8.2), and the deterministic scenarios 1, 2, 3, 5, 6, 8, 9 and 10 of 8.5. The development panel (8.6) is only in development builds; production builds do not contain the code.
+- Until identities, encryption and the WebSocket server exist, simulated friends feed their positions directly into the client's friend store, which models the server's presence TTL, the sender's last-known retention and stop-sharing. This does **not** yet meet the requirement of 8.3 (exercise the real path): once those parts exist, the same attendees must drive synthetic clients through them.
+- Not yet possible: 4 (directional permissions), 7 (elevators: no geometry in the public data), 11 (linked devices), 12 (invitations), and network simulation (8.4).
+
 ### 8.8 Simulation limitations
 
 Simulation can validate application behavior, networking, encryption, permissions, rendering, and positioning algorithms against synthetic inputs.
