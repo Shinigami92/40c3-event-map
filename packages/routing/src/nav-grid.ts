@@ -7,8 +7,12 @@ import type { LineString, Point2D, Polygon, VenueLevel, VenueModel } from '@even
  * Floors are connected where staircases are: c3nav models stairs between two floors as an
  * intermediate level ("Level 0 → 1") on top of the lower floor.
  *
+ * Step-free routes use a second mask that also blocks the stair lines drawn on a floor
+ * (steps within a floor), never take staircases, and change floors only by elevator, which
+ * the caller has to allow: elevators are inferred from public data and may be locked.
+ *
  * Known limits with public c3nav data: walls and doors are not public, so routes can cross
- * walls; elevators have no geometry, so there are no step-free floor changes yet.
+ * walls.
  */
 
 export interface LevelGrid {
@@ -21,24 +25,40 @@ export interface LevelGrid {
   height: number;
   /** 1 = walkable, row-major, `y * width + x`. */
   walkable: Uint8Array;
+  /** Like `walkable`, but steps on this floor (stair lines) block the way. */
+  stepFree: Uint8Array;
   /** Index of this level's first cell in the combined node space. */
   offset: number;
 }
 
-export interface Portal {
+interface PortalBase {
   /** Combined node indices on the lower and upper floor. */
   lower: number;
   upper: number;
-  /** Walking cost between them, in metre equivalents (climbing is weighted extra). */
+  /** Cost between them, in metre equivalents (climbing and waiting are weighted). */
   cost: number;
-  /** Horizontal walking distance through the staircase, in metres. */
+  /** Horizontal walking distance, in metres. */
   horizontalMeters: number;
   /** Altitude difference between the floors, in metres. */
   climbMeters: number;
-  /** Where the staircase is, for drawing and instructions. */
+  /** Where the staircase or elevator is, for drawing and instructions. */
   point: Point2D;
+}
+
+export interface StairsPortal extends PortalBase {
+  kind: 'stairs';
   viaLevelId: string;
 }
+
+export interface ElevatorPortal extends PortalBase {
+  kind: 'elevator';
+  elevatorId: string;
+  name: string;
+  /** Waiting and riding time, in seconds. */
+  seconds: number;
+}
+
+export type Portal = StairsPortal | ElevatorPortal;
 
 export interface NavGrid {
   cellSize: number;
@@ -58,6 +78,14 @@ export interface NavGridOptions {
   staircaseClusterDistance?: number;
   /** Extra cost per metre of altitude when taking stairs, in metre equivalents. */
   climbCostPerMeter?: number;
+  /** How far an elevator may be from step-free floor to connect it (metres). */
+  elevatorSnapDistance?: number;
+  /** Expected wait for an elevator, in seconds. */
+  elevatorWaitSeconds?: number;
+  /** Riding time per metre of altitude, in seconds. */
+  elevatorSecondsPerMeter?: number;
+  /** Walking speed used to weigh waiting time against distance (m/s). */
+  walkingSpeed?: number;
 }
 
 const DEFAULTS: Required<NavGridOptions> = {
@@ -65,7 +93,17 @@ const DEFAULTS: Required<NavGridOptions> = {
   portalSnapDistance: 12,
   staircaseClusterDistance: 4,
   climbCostPerMeter: 6,
+  elevatorSnapDistance: 8,
+  elevatorWaitSeconds: 45,
+  elevatorSecondsPerMeter: 1.5,
+  walkingSpeed: 1.2,
 };
+
+/**
+ * Width used to block a stair line in the step-free mask. Wide enough that the blocked
+ * cells form a closed barrier for 8-neighbour moves without corner cutting.
+ */
+const STEP_LINE_WIDTH = 0.3;
 
 /** Fills `mask` cells whose centres lie inside `polygon` (even-odd, holes respected). */
 function rasterizePolygon(grid: LevelGrid, cellSize: number, polygon: Polygon, value: 0 | 1) {
@@ -156,6 +194,7 @@ export function nearestWalkable(
   cellSize: number,
   point: Point2D,
   maxDistance: number,
+  mask: Uint8Array = grid.walkable,
 ): number | null {
   const col = Math.floor((point[0] - grid.originX) / cellSize);
   const row = Math.floor((point[1] - grid.originY) / cellSize);
@@ -171,7 +210,7 @@ export function nearestWalkable(
         const r = row + dy;
         if (c < 0 || r < 0 || c >= grid.width || r >= grid.height) continue;
         const cell = r * grid.width + c;
-        if (!grid.walkable[cell]) continue;
+        if (!mask[cell]) continue;
         const [cx, cy] = cellCenter(grid, cellSize, cell);
         const distance = Math.hypot(cx - point[0], cy - point[1]);
         if (distance <= maxDistance && (!best || distance < best.distance))
@@ -248,6 +287,7 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
       width,
       height,
       walkable: new Uint8Array(width * height),
+      stepFree: new Uint8Array(0),
       offset,
     };
     for (const polygon of floorPolygons) rasterizePolygon(grid, cs, polygon, 1);
@@ -261,6 +301,13 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
     for (const item of on(model.lineObstacles, level.id)) {
       rasterizeLine(grid, cs, item.line, item.width);
     }
+    const walkable = grid.walkable;
+    grid.walkable = new Uint8Array(walkable);
+    for (const stair of on(model.stairs, level.id)) {
+      rasterizeLine(grid, cs, stair.line, STEP_LINE_WIDTH);
+    }
+    grid.stepFree = grid.walkable;
+    grid.walkable = walkable;
     levels.push(grid);
     offset += width * height;
   }
@@ -306,6 +353,7 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
         Math.hypot(ux - point[0], uy - point[1]) +
         extent;
       portals.push({
+        kind: 'stairs',
         lower: lower.offset + lowerCell,
         upper: upper.offset + upperCell,
         cost: horizontalMeters + climb * o.climbCostPerMeter,
@@ -314,6 +362,46 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
         point,
         viaLevelId: intermediate.id,
       });
+    }
+  }
+
+  // Elevators: one connection between every two stops (a ride does not stop in between).
+  const levelAltitude = new Map(floors.map((level) => [level.id, level.baseAltitude]));
+  for (const elevator of model.elevators) {
+    const stops = elevator.stops.flatMap((stop) => {
+      const grid = gridOf.get(stop.levelId);
+      const cell =
+        grid && nearestWalkable(grid, cs, stop.point, o.elevatorSnapDistance, grid.stepFree);
+      if (!grid || cell == null) return [];
+      const [x, y] = cellCenter(grid, cs, cell);
+      return [
+        {
+          grid,
+          node: grid.offset + cell,
+          walk: Math.hypot(x - stop.point[0], y - stop.point[1]),
+          point: stop.point,
+        },
+      ];
+    });
+    for (let i = 0; i < stops.length; i++) {
+      for (let j = i + 1; j < stops.length; j++) {
+        const [a, b] = [stops[i]!, stops[j]!];
+        const climb = levelAltitude.get(b.grid.levelId)! - levelAltitude.get(a.grid.levelId)!;
+        const seconds = o.elevatorWaitSeconds + Math.abs(climb) * o.elevatorSecondsPerMeter;
+        const horizontalMeters = a.walk + b.walk;
+        portals.push({
+          kind: 'elevator',
+          lower: a.node,
+          upper: b.node,
+          cost: horizontalMeters + seconds * o.walkingSpeed,
+          horizontalMeters,
+          climbMeters: climb,
+          point: a.point,
+          elevatorId: elevator.id,
+          name: elevator.name,
+          seconds,
+        });
+      }
     }
   }
 

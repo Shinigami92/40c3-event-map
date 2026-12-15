@@ -371,7 +371,7 @@ export const scenarios: Scenario[] = [
 /** SPEC.md §8.5 entries that need parts that do not exist yet. */
 export const PENDING_SCENARIOS = [
   { specNumber: 4, reason: 'directional permissions need friendships and the server' },
-  { specNumber: 7, reason: 'elevators have no geometry in the public venue data' },
+  { specNumber: 7, reason: 'simulated attendees do not take elevators yet' },
   { specNumber: 11, reason: 'linked devices need identities' },
   { specNumber: 12, reason: 'invitations need identities and the server' },
 ] as const;

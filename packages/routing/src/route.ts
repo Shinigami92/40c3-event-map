@@ -21,16 +21,17 @@ export interface RouteLeg {
   lengthMeters: number;
 }
 
-export interface RouteTransition {
+export type RouteTransition = {
   fromLevelId: string;
   toLevelId: string;
-  /** Where the staircase is. */
+  /** Where the staircase or elevator is. */
   point: Point2D;
   direction: 'up' | 'down';
-  kind: 'stairs';
-}
+} & ({ kind: 'stairs' } | { kind: 'elevator'; elevatorId: string; name: string });
 
 export interface Route {
+  /** Avoids all steps (see `RouteOptions.stepFree`). */
+  stepFree: boolean;
   legs: RouteLeg[];
   transitions: RouteTransition[];
   lengthMeters: number;
@@ -48,6 +49,13 @@ export interface RouteOptions {
   walkingSpeed?: number;
   /** Extra seconds per metre of altitude on stairs. */
   secondsPerClimbMeter?: number;
+  /** No stairs at all: neither staircases nor steps on a floor. */
+  stepFree?: boolean;
+  /**
+   * Allow elevators. They are inferred from public data and may be locked or
+   * staff-operated, so the user opts in.
+   */
+  elevators?: boolean;
 }
 
 const SQRT2 = Math.SQRT2;
@@ -103,19 +111,30 @@ class MinHeap {
 }
 
 /** True if a straight line between two points only crosses walkable cells. */
-export function lineOfSight(grid: LevelGrid, cellSize: number, a: Point2D, b: Point2D): boolean {
+export function lineOfSight(
+  grid: LevelGrid,
+  cellSize: number,
+  a: Point2D,
+  b: Point2D,
+  mask: Uint8Array = grid.walkable,
+): boolean {
   const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const steps = Math.max(1, Math.ceil(distance / (cellSize / 3)));
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const cell = cellOf(grid, cellSize, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-    if (cell === null || !grid.walkable[cell]) return false;
+    if (cell === null || !mask[cell]) return false;
   }
   return true;
 }
 
 /** Removes grid zigzag: keeps only the points needed to stay on walkable cells. */
-export function smoothPath(grid: LevelGrid, cellSize: number, points: Point2D[]): Point2D[] {
+export function smoothPath(
+  grid: LevelGrid,
+  cellSize: number,
+  points: Point2D[],
+  mask: Uint8Array = grid.walkable,
+): Point2D[] {
   if (points.length <= 2) return points;
   const result: Point2D[] = [points[0]!];
   let anchor = 0;
@@ -123,7 +142,7 @@ export function smoothPath(grid: LevelGrid, cellSize: number, points: Point2D[])
     let next = anchor + 1;
     while (
       next + 1 < points.length &&
-      lineOfSight(grid, cellSize, points[anchor]!, points[next + 1]!)
+      lineOfSight(grid, cellSize, points[anchor]!, points[next + 1]!, mask)
     ) {
       next++;
     }
@@ -150,13 +169,22 @@ export function findRoute(
   to: RouteEndpoint,
   options: RouteOptions = {},
 ): RouteResult {
-  const { snapDistance = 15, walkingSpeed = 1.2, secondsPerClimbMeter = 4 } = options;
+  const {
+    snapDistance = 15,
+    walkingSpeed = 1.2,
+    secondsPerClimbMeter = 4,
+    stepFree = false,
+    elevators = false,
+  } = options;
   const cs = nav.cellSize;
+  const maskOf = (grid: LevelGrid) => (stepFree ? grid.stepFree : grid.walkable);
   const startGrid = nav.levels.find((l) => l.levelId === from.levelId);
   const goalGrid = nav.levels.find((l) => l.levelId === to.levelId);
-  const startCell = startGrid && nearestWalkable(startGrid, cs, from.point, snapDistance);
+  const startCell =
+    startGrid && nearestWalkable(startGrid, cs, from.point, snapDistance, maskOf(startGrid));
   if (!startGrid || startCell == null) return { ok: false, reason: 'start-off-map' };
-  const goalCell = goalGrid && nearestWalkable(goalGrid, cs, to.point, snapDistance);
+  const goalCell =
+    goalGrid && nearestWalkable(goalGrid, cs, to.point, snapDistance, maskOf(goalGrid));
   if (!goalGrid || goalCell == null) return { ok: false, reason: 'destination-off-map' };
 
   const start = startGrid.offset + startCell;
@@ -200,6 +228,7 @@ export function findRoute(
       break;
     }
     const grid = levelOfNode(nav, node);
+    const mask = maskOf(grid);
     const cell = node - grid.offset;
     const col = cell % grid.width;
     const row = (cell - col) / grid.width;
@@ -223,11 +252,10 @@ export function findRoute(
         const c = col + dx;
         const r = row + dy;
         if (c < 0 || r < 0 || c >= grid.width || r >= grid.height) continue;
-        if (!grid.walkable[r * grid.width + c]) continue;
+        if (!mask[r * grid.width + c]) continue;
         // No cutting corners past obstacles.
         if (dx !== 0 && dy !== 0) {
-          if (!grid.walkable[row * grid.width + c] || !grid.walkable[r * grid.width + col])
-            continue;
+          if (!mask[row * grid.width + c] || !mask[r * grid.width + col]) continue;
         }
         relax(
           grid.offset + r * grid.width + c,
@@ -238,6 +266,7 @@ export function findRoute(
       }
     }
     for (const edge of nav.portalsByNode.get(node) ?? []) {
+      if (edge.portal.kind === 'stairs' ? stepFree : !elevators) continue;
       const target = levelOfNode(nav, edge.to);
       const [x, y] = cellCenter(target, cs, edge.to - target.offset);
       relax(edge.to, edge.cost, x, y, edge.portal);
@@ -253,22 +282,34 @@ export function findRoute(
   const rawLegs: { grid: LevelGrid; points: Point2D[] }[] = [];
   const transitions: RouteTransition[] = [];
   let climbMeters = 0;
-  let stairMeters = 0;
+  let portalMeters = 0;
+  let elevatorSeconds = 0;
   let current: { grid: LevelGrid; points: Point2D[] } | null = null;
   for (const node of nodes) {
     const grid = levelOfNode(nav, node);
     const point = cellCenter(grid, cs, node - grid.offset);
     if (current && current.grid !== grid) {
       const portal = portalUsed.get(node)!;
-      transitions.push({
+      const common = {
         fromLevelId: current.grid.levelId,
         toLevelId: grid.levelId,
         point: portal.point,
-        direction: grid.baseAltitude > current.grid.baseAltitude ? 'up' : 'down',
-        kind: 'stairs',
-      });
-      climbMeters += portal.climbMeters;
-      stairMeters += portal.horizontalMeters;
+        direction:
+          grid.baseAltitude > current.grid.baseAltitude ? ('up' as const) : ('down' as const),
+      };
+      if (portal.kind === 'stairs') {
+        transitions.push({ ...common, kind: 'stairs' });
+        climbMeters += portal.climbMeters;
+      } else {
+        transitions.push({
+          ...common,
+          kind: 'elevator',
+          elevatorId: portal.elevatorId,
+          name: portal.name,
+        });
+        elevatorSeconds += portal.seconds;
+      }
+      portalMeters += portal.horizontalMeters;
       rawLegs.push(current);
       current = null;
     }
@@ -282,18 +323,20 @@ export function findRoute(
   rawLegs[0]!.points.unshift(from.point);
   rawLegs.at(-1)!.points.push(to.point);
   const legs: RouteLeg[] = rawLegs.map(({ grid, points }) => {
-    const smoothed = smoothPath(grid, cs, points);
+    const smoothed = smoothPath(grid, cs, points, maskOf(grid));
     return { levelId: grid.levelId, points: smoothed, lengthMeters: pathLength(smoothed) };
   });
 
-  const lengthMeters = legs.reduce((sum, leg) => sum + leg.lengthMeters, 0) + stairMeters;
+  const lengthMeters = legs.reduce((sum, leg) => sum + leg.lengthMeters, 0) + portalMeters;
   return {
     ok: true,
     route: {
+      stepFree,
       legs,
       transitions,
       lengthMeters,
-      durationSeconds: lengthMeters / walkingSpeed + climbMeters * secondsPerClimbMeter,
+      durationSeconds:
+        lengthMeters / walkingSpeed + climbMeters * secondsPerClimbMeter + elevatorSeconds,
     },
   };
 }
@@ -306,9 +349,17 @@ export type RouteStep =
       fromLevelId: string;
       toLevelId: string;
       point: Point2D;
+    }
+  | {
+      kind: 'elevator';
+      direction: 'up' | 'down';
+      fromLevelId: string;
+      toLevelId: string;
+      point: Point2D;
+      name: string;
     };
 
-/** Turns a route into steps: walk on a floor, take the stairs, walk on the next floor… */
+/** Turns a route into steps: walk on a floor, take the stairs or elevator, walk on… */
 export function routeSteps(route: Route): RouteStep[] {
   const steps: RouteStep[] = [];
   route.legs.forEach((leg, i) => {
@@ -322,13 +373,17 @@ export function routeSteps(route: Route): RouteStep[] {
     }
     const transition = route.transitions[i];
     if (transition) {
-      steps.push({
-        kind: 'stairs',
+      const step = {
         direction: transition.direction,
         fromLevelId: transition.fromLevelId,
         toLevelId: transition.toLevelId,
         point: transition.point,
-      });
+      };
+      steps.push(
+        transition.kind === 'elevator'
+          ? { ...step, kind: 'elevator', name: transition.name }
+          : { ...step, kind: 'stairs' },
+      );
     }
   });
   return steps;

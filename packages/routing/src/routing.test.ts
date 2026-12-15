@@ -26,9 +26,10 @@ const level = (id: string, baseAltitude: number, extra: object = {}) => ({
 /**
  * L0 and L1: 40 × 20 m each, with a wall on L0 at x = 19–21 leaving a gap at y > 15.
  * A staircase (intermediate level L01) connects L0 and L1 near (10, 18).
- * L2 has no staircase: unreachable.
+ * L1 has a step across x = 25 for y < 14 (a stair line on the floor itself).
+ * L2 has no staircase: unreachable, except by the optional elevator (L0, L1, L2).
  */
-const model = (): VenueModel => ({
+const model = ({ elevator = false } = {}): VenueModel => ({
   schemaVersion: 1,
   id: 'test',
   name: 'Test',
@@ -76,8 +77,30 @@ const model = (): VenueModel => ({
         [11, 19],
       ],
     },
+    {
+      id: 'step',
+      levelId: 'L1',
+      line: [
+        [25, 0],
+        [25, 14],
+      ],
+    },
   ],
   pois: [],
+  elevators: elevator
+    ? [
+        {
+          id: 'e1',
+          name: 'Lift A',
+          stops: [
+            { levelId: 'L0', point: [38, 2] },
+            { levelId: 'L1', point: [38, 2] },
+            { levelId: 'L2', point: [101, 1] },
+          ],
+          confirmed: false,
+        },
+      ]
+    : [],
   aliases: {},
 });
 
@@ -182,5 +205,67 @@ describe('routeSteps', () => {
       ['stairs', 'L1'],
       ['walk', 'L1'],
     ]);
+  });
+});
+
+describe('step-free routes', () => {
+  const nav = buildNavGrid(model({ elevator: true }));
+  const L0 = { levelId: 'L0', point: [5, 5] as [number, number] };
+  const L1 = { levelId: 'L1', point: [35, 5] as [number, number] };
+
+  it('go around steps on a floor that normal routes cross', () => {
+    const from = { levelId: 'L1', point: [5, 5] as [number, number] };
+    const normal = findRoute(nav, from, L1);
+    const stepFree = findRoute(nav, from, L1, { stepFree: true });
+    if (!normal.ok || !stepFree.ok) throw new Error('no route');
+    expect(normal.route.lengthMeters).toBeCloseTo(30, 0);
+    expect(stepFree.route.stepFree).toBe(true);
+    expect(stepFree.route.lengthMeters).toBeGreaterThan(35); // around the end of the step
+    const crossings = stepFree.route.legs[0]!.points.filter((p, i, all) => {
+      const next = all[i + 1];
+      return next && (p[0] - 25) * (next[0] - 25) < 0 && Math.min(p[1], next[1]) < 14;
+    });
+    expect(crossings).toEqual([]);
+  });
+
+  it('never take stairs, and change floors only by elevator when allowed', () => {
+    expect(findRoute(nav, L0, L1, { stepFree: true })).toEqual({
+      ok: false,
+      reason: 'unreachable',
+    });
+    const result = findRoute(nav, L0, L1, { stepFree: true, elevators: true });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.route.transitions).toEqual([
+      {
+        fromLevelId: 'L0',
+        toLevelId: 'L1',
+        point: [38, 2],
+        direction: 'up',
+        kind: 'elevator',
+        elevatorId: 'e1',
+        name: 'Lift A',
+      },
+    ]);
+    // The wait is part of the estimate.
+    expect(result.route.durationSeconds).toBeGreaterThan(45);
+    expect(routeSteps(result.route).map((s) => s.kind)).toEqual(['walk', 'elevator', 'walk']);
+  });
+
+  it('ride directly to a floor several levels away', () => {
+    const result = findRoute(nav, L0, { levelId: 'L2', point: [110, 10] }, { elevators: true });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.route.transitions.map((t) => [t.kind, t.fromLevelId, t.toLevelId])).toEqual([
+      ['elevator', 'L0', 'L2'],
+    ]);
+  });
+
+  it('do not use elevators unless allowed', () => {
+    const result = findRoute(nav, L0, L1);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.route.transitions.map((t) => t.kind)).toEqual(['stairs']);
+    expect(findRoute(nav, L0, { levelId: 'L2', point: [110, 10] })).toEqual({
+      ok: false,
+      reason: 'unreachable',
+    });
   });
 });
