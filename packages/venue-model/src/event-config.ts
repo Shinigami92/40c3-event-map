@@ -1,0 +1,32 @@
+import { z } from 'zod';
+
+/** Event-specific configuration (see SPEC.md section 18). Lives in `events/<id>/event.json`. */
+export const eventConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  venueId: z.string().min(1),
+  startsAt: z.iso.date(),
+  endsAt: z.iso.date(),
+  timeZone: z.string().min(1),
+  venueSource: z.object({
+    kind: z.literal('c3nav'),
+    baseUrl: z.url(),
+  }),
+  schedule: z
+    .object({
+      sources: z.array(z.url()).min(1),
+      roomMapping: z.string().optional(),
+      refreshIntervalSeconds: z.number().int().positive(),
+    })
+    .optional(),
+  /** Development-only events (fixtures) must never be enabled in production. */
+  developmentOnly: z.boolean(),
+  features: z.object({
+    locationSharing: z.boolean(),
+    friendConnections: z.boolean(),
+    threeDimensionalMap: z.boolean(),
+    manualPositioning: z.boolean(),
+    schedule: z.boolean(),
+  }),
+});
+export type EventConfig = z.infer<typeof eventConfigSchema>;

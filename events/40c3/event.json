@@ -1,0 +1,24 @@
+{
+  "id": "40c3",
+  "name": "40C3",
+  "venueId": "hamburg-messe-40c3",
+  "startsAt": "2026-12-27",
+  "endsAt": "2026-12-30",
+  "timeZone": "Europe/Berlin",
+  "venueSource": {
+    "kind": "c3nav",
+    "baseUrl": "https://40c3.c3nav.de"
+  },
+  "schedule": {
+    "sources": ["https://api.events.ccc.de/congress/2026/schedule.json"],
+    "refreshIntervalSeconds": 300
+  },
+  "developmentOnly": false,
+  "features": {
+    "locationSharing": true,
+    "friendConnections": true,
+    "threeDimensionalMap": true,
+    "manualPositioning": true,
+    "schedule": true
+  }
+}

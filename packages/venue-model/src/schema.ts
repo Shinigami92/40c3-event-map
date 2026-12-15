@@ -1,0 +1,132 @@
+import { z } from 'zod';
+
+/**
+ * Generic, renderer-independent venue model.
+ *
+ * Coordinate system (see docs/VENUE-DATA.md, "Internal coordinate system"):
+ * - x/y in metres on the horizontal plane, x pointing east, y pointing north,
+ *   in the source's local frame (no WGS84 georeference).
+ * - Altitudes in metres, using the source's altitude reference.
+ */
+
+export const point2DSchema = z.tuple([z.number(), z.number()]);
+export type Point2D = z.infer<typeof point2DSchema>;
+
+/** A polygon as a list of rings: the first ring is the outer boundary, the rest are holes. */
+export const polygonSchema = z.array(z.array(point2DSchema).min(3)).min(1);
+export type Polygon = z.infer<typeof polygonSchema>;
+
+export const lineStringSchema = z.array(point2DSchema).min(2);
+export type LineString = z.infer<typeof lineStringSchema>;
+
+const idSchema = z.string().min(1);
+
+export const venueLevelSchema = z.object({
+  id: idSchema,
+  shortLabel: z.string(),
+  name: z.string(),
+  /** Altitude of the level's floor. */
+  baseAltitude: z.number(),
+  /** Default room height on this level. */
+  defaultHeight: z.number().positive(),
+  /** `intermediate` levels sit between two floors (stair landings, mezzanines). */
+  kind: z.enum(['floor', 'intermediate']),
+  onTopOf: idSchema.optional(),
+  /** Sort key: lower values are lower in the building. */
+  order: z.number(),
+});
+export type VenueLevel = z.infer<typeof venueLevelSchema>;
+
+const onLevel = { id: idSchema, levelId: idSchema };
+
+export const floorSchema = z.object({
+  ...onLevel,
+  polygon: polygonSchema,
+  /** True when the outline is approximated and not taken from authoritative data. */
+  synthetic: z.boolean(),
+});
+export type VenueFloor = z.infer<typeof floorSchema>;
+
+export const spaceSchema = z.object({
+  ...onLevel,
+  name: z.string().optional(),
+  slug: z.string().optional(),
+  outside: z.boolean(),
+  /** Absent when the source does not expose the geometry. */
+  polygon: polygonSchema.optional(),
+});
+export type VenueSpace = z.infer<typeof spaceSchema>;
+
+export const areaSchema = z.object({
+  ...onLevel,
+  spaceId: idSchema.optional(),
+  name: z.string().optional(),
+  slug: z.string().optional(),
+  groups: z.array(z.string()),
+  polygon: polygonSchema,
+});
+export type VenueArea = z.infer<typeof areaSchema>;
+
+export const obstacleSchema = z.object({
+  ...onLevel,
+  polygon: polygonSchema,
+  /** Height of the obstacle's base above the level floor. */
+  altitude: z.number(),
+  height: z.number().nonnegative(),
+});
+export type VenueObstacle = z.infer<typeof obstacleSchema>;
+
+export const lineObstacleSchema = z.object({
+  ...onLevel,
+  line: lineStringSchema,
+  width: z.number().positive(),
+  altitude: z.number(),
+  height: z.number().nonnegative(),
+});
+export type VenueLineObstacle = z.infer<typeof lineObstacleSchema>;
+
+export const simplePolygonFeatureSchema = z.object({ ...onLevel, polygon: polygonSchema });
+export type VenuePolygonFeature = z.infer<typeof simplePolygonFeatureSchema>;
+
+export const stairSchema = z.object({ ...onLevel, line: lineStringSchema });
+export type VenueStair = z.infer<typeof stairSchema>;
+
+export const poiSchema = z.object({
+  ...onLevel,
+  spaceId: idSchema.optional(),
+  name: z.string().optional(),
+  slug: z.string().optional(),
+  groups: z.array(z.string()),
+  position: point2DSchema,
+});
+export type VenuePoi = z.infer<typeof poiSchema>;
+
+export const venueSourceSchema = z.object({
+  kind: z.literal('c3nav'),
+  instance: z.url(),
+  fetchedAt: z.iso.datetime(),
+  /** `null` when the data license is unknown. Unknown-license data must not be redistributed. */
+  license: z.string().nullable(),
+  notes: z.array(z.string()),
+});
+
+export const venueModelSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: idSchema,
+  name: z.string(),
+  source: venueSourceSchema,
+  levels: z.array(venueLevelSchema).min(1),
+  floors: z.array(floorSchema),
+  spaces: z.array(spaceSchema),
+  areas: z.array(areaSchema),
+  obstacles: z.array(obstacleSchema),
+  lineObstacles: z.array(lineObstacleSchema),
+  columns: z.array(simplePolygonFeatureSchema),
+  holes: z.array(simplePolygonFeatureSchema),
+  ramps: z.array(simplePolygonFeatureSchema),
+  stairs: z.array(stairSchema),
+  pois: z.array(poiSchema),
+  /** Alternative identifiers (for example Hub UUIDs) → location ID (space, area or POI). */
+  aliases: z.record(z.string(), idSchema),
+});
+export type VenueModel = z.infer<typeof venueModelSchema>;

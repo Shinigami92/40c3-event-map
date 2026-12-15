@@ -1,0 +1,24 @@
+{
+  "id": "39c3",
+  "name": "39C3 (development fixture, CCH)",
+  "venueId": "cch-39c3",
+  "startsAt": "2025-12-27",
+  "endsAt": "2025-12-30",
+  "timeZone": "Europe/Berlin",
+  "venueSource": {
+    "kind": "c3nav",
+    "baseUrl": "https://39c3.c3nav.de"
+  },
+  "schedule": {
+    "sources": ["https://api.events.ccc.de/congress/2025/schedule.json"],
+    "refreshIntervalSeconds": 300
+  },
+  "developmentOnly": true,
+  "features": {
+    "locationSharing": true,
+    "friendConnections": true,
+    "threeDimensionalMap": true,
+    "manualPositioning": true,
+    "schedule": true
+  }
+}
