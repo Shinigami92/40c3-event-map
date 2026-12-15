@@ -17,9 +17,10 @@ import type { SimWorld, Target } from './world.ts';
  * Messages take the path they will take in the real system: from an attendee's device
  * over its connection to a simulated server, which checks them, holds last known
  * positions and tracks presence, and from there over this device's connection to the app.
- * Identities, encryption and the real WebSocket server do not exist yet, so the server is
- * a model of SPEC.md §11–13. Once they exist, the same attendees drive synthetic clients
- * through the real path (§8.3); movement, positioning and network models stay the same.
+ * By default the network and the server are models of SPEC.md §8.4 and §11–13. With the
+ * `external` transport, the same attendees drive real clients instead (§8.3): devices hand
+ * their messages to `onOutgoing`, report network changes through `onDeviceNetwork`, and
+ * the clients report sessions back with `setExternalConnected`.
  */
 
 /** Internal step; simulations are deterministic for a seed regardless of frame timing. */
@@ -212,6 +213,15 @@ interface InFlight {
   event: FriendEvent;
 }
 
+/** A message from an attendee's device to the server. */
+export type OutgoingEvent = Extract<FriendEvent, { kind: 'position' | 'stopped' }>;
+
+/**
+ * - `model`: simulated connections and a model of the server (deterministic).
+ * - `external`: real clients carry the messages (`onOutgoing`, `setExternalConnected`).
+ */
+export type Transport = 'model' | 'external';
+
 export interface SimulationOptions {
   world: SimWorld;
   seed: number;
@@ -221,6 +231,7 @@ export interface SimulationOptions {
   timeline?: TimelineEntry[];
   /** Network of this device (the one running the app). Default: good. */
   viewerNetwork?: Partial<NetworkConditions>;
+  transport?: Transport;
 }
 
 const emptyStats = (): NetworkStats => ({
@@ -237,6 +248,7 @@ export class Simulation {
   readonly world: SimWorld;
   readonly seed: number;
   readonly startTime: number;
+  readonly transport: Transport;
   #elapsedMs = 0;
   #carryMs = 0;
   #random: Random;
@@ -253,17 +265,20 @@ export class Simulation {
   #rosterListeners = new Set<() => void>();
   #connectionListeners = new Set<(state: ConnectionState) => void>();
   #lastConnectionState: ConnectionState | null = null;
+  #outgoingListeners = new Set<(attendeeId: string, event: OutgoingEvent) => void>();
+  #deviceNetworkListeners = new Set<(attendeeId: string | null, online: boolean) => void>();
 
   constructor(options: SimulationOptions) {
     this.world = options.world;
     this.seed = options.seed;
     this.startTime = options.startTime;
+    this.transport = options.transport ?? 'model';
     this.#random = createRandom(options.seed);
     this.#viewer = this.#createClient(this.#random.fork('viewer'), {
       ...NETWORK_PRESETS.good,
       ...options.viewerNetwork,
     });
-    this.#viewer.nextAttemptAt = 0;
+    if (this.transport === 'model') this.#viewer.nextAttemptAt = 0;
     this.#timeline = [...(options.timeline ?? [])].sort((a, b) => a.atSeconds - b.atSeconds);
     for (const spec of options.attendees) this.add(spec);
   }
@@ -303,6 +318,36 @@ export class Simulation {
   onConnectionChange(listener: (state: ConnectionState) => void): () => void {
     this.#connectionListeners.add(listener);
     return () => this.#connectionListeners.delete(listener);
+  }
+
+  /** External transport: messages attendees' devices send while they have a session. */
+  onOutgoing(listener: (attendeeId: string, event: OutgoingEvent) => void): () => void {
+    this.#outgoingListeners.add(listener);
+    return () => this.#outgoingListeners.delete(listener);
+  }
+
+  /**
+   * External transport: a device lost or regained network (`null` is this device), so
+   * its client must disconnect or reconnect.
+   */
+  onDeviceNetwork(listener: (attendeeId: string | null, online: boolean) => void): () => void {
+    this.#deviceNetworkListeners.add(listener);
+    return () => this.#deviceNetworkListeners.delete(listener);
+  }
+
+  /** External transport: a client gained or lost its session (`null` is this device). */
+  setExternalConnected(attendeeId: string | null, connected: boolean): void {
+    if (this.transport !== 'external') return;
+    if (attendeeId === null) {
+      this.#viewer.connected = connected;
+      this.#emitConnection();
+      return;
+    }
+    const a = this.#attendees.get(attendeeId);
+    if (!a || a.client.connected === connected) return;
+    a.client.connected = connected;
+    // A stop that could not be sent while offline is sent now.
+    if (connected && !a.sharing) this.#sendUp(a, { kind: 'stopped', friendId: a.spec.id });
   }
 
   get connectionState(): ConnectionState {
@@ -374,7 +419,8 @@ export class Simulation {
     });
     client.online = spec.online ?? true;
     // Devices connect shortly after the start, not all at the same instant.
-    client.nextAttemptAt = client.online ? this.#elapsedMs + random.range(0, 500) : null;
+    client.nextAttemptAt =
+      client.online && this.transport === 'model' ? this.#elapsedMs + random.range(0, 500) : null;
     const attendee: Attendee = {
       spec,
       random,
@@ -428,9 +474,12 @@ export class Simulation {
     link.conditions = { ...link.conditions, ...conditions };
   }
 
-  /** Takes the server down (a crash: all memory state is lost) or brings it back. */
+  /**
+   * Takes the server down (a crash: all memory state is lost) or brings it back. Only for
+   * the model; stop the real server process to test that.
+   */
   setServerAvailable(available: boolean): void {
-    if (available === this.#serverAvailable) return;
+    if (this.transport !== 'model' || available === this.#serverAvailable) return;
     this.#serverAvailable = available;
     if (available) return; // Clients find out on their next connection attempt.
     this.#stats.lost += this.#inFlight.filter((m) => m.hop !== 'send').length;
@@ -513,8 +562,10 @@ export class Simulation {
       this.#timelineIndex++;
       this.#apply(entry);
     }
-    this.#attemptConnections(t);
-    this.#expirePresence(t);
+    if (this.transport === 'model') {
+      this.#attemptConnections(t);
+      this.#expirePresence(t);
+    }
     for (const a of this.#attendees.values()) {
       this.#move(a, t);
       this.#measure(a, t);
@@ -578,6 +629,15 @@ export class Simulation {
   #setClientOnline(client: Client, online: boolean, dropSession: () => void) {
     if (client.online === online) return;
     client.online = online;
+    if (this.transport === 'external') {
+      if (!online) client.connected = false;
+      const attendee = [...this.#attendees.values()].find((a) => a.client === client);
+      for (const listener of this.#deviceNetworkListeners) {
+        listener(attendee ? attendee.spec.id : null, online);
+      }
+      this.#emitConnection();
+      return;
+    }
     if (online) {
       client.attempt = 0;
       client.nextAttemptAt = this.#elapsedMs + backoffMs(0, client.random);
@@ -695,9 +755,13 @@ export class Simulation {
   }
 
   /** From an attendee's device to the server, if it has a session. */
-  #sendUp(a: Attendee, event: FriendEvent) {
+  #sendUp(a: Attendee, event: OutgoingEvent) {
     if (!a.client.connected) return;
     this.#stats.sent++;
+    if (this.transport === 'external') {
+      for (const listener of this.#outgoingListeners) listener(a.spec.id, event);
+      return;
+    }
     const arrivals = a.client.uplink.schedule(this.#elapsedMs);
     this.#stats.duplicated += arrivals.length - 1;
     for (const at of arrivals) {
@@ -742,7 +806,7 @@ export class Simulation {
       const message = this.#inFlight.shift()!;
       const a = this.#attendees.get(message.attendeeId);
       if (message.hop === 'send') {
-        if (a?.sharing) this.#sendUp(a, message.event);
+        if (a?.sharing && message.event.kind !== 'presence') this.#sendUp(a, message.event);
       } else if (message.hop === 'to-server') {
         this.#serverReceive(message);
       } else {

@@ -285,6 +285,9 @@ importers:
       '@event-map/positioning':
         specifier: workspace:*
         version: link:../positioning
+      '@event-map/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@event-map/routing':
         specifier: workspace:*
         version: link:../routing

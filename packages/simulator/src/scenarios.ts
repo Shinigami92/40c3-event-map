@@ -1,7 +1,13 @@
 import { findRoute } from '@event-map/routing';
 import type { Random } from './random.ts';
 import { createRandom } from './random.ts';
-import { Simulation, type AttendeeSpec, type Behavior, type TimelineEntry } from './simulation.ts';
+import {
+  Simulation,
+  type AttendeeSpec,
+  type Behavior,
+  type TimelineEntry,
+  type Transport,
+} from './simulation.ts';
 import type { NetworkConditions } from './network.ts';
 import { NETWORK_PRESETS } from './network.ts';
 import type { SimWorld, Target } from './world.ts';
@@ -390,6 +396,7 @@ export function createScenario(options: {
   scenarioId: string;
   seed: number;
   startTime: number;
+  transport?: Transport;
 }): Simulation {
   const scenario = scenarios.find((s) => s.id === options.scenarioId);
   if (!scenario) throw new Error(`unknown scenario ${options.scenarioId}`);
@@ -405,5 +412,6 @@ export function createScenario(options: {
     attendees: setup.attendees,
     timeline: setup.timeline,
     ...(setup.viewerNetwork && { viewerNetwork: setup.viewerNetwork }),
+    ...(options.transport && { transport: options.transport }),
   });
 }
