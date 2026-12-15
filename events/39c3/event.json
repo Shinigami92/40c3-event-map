@@ -11,6 +11,7 @@
   },
   "schedule": {
     "sources": ["https://api.events.ccc.de/congress/2025/schedule.json"],
+    "roomMapping": "schedule-mapping.json",
     "refreshIntervalSeconds": 300
   },
   "developmentOnly": true,

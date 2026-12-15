@@ -1,0 +1,34 @@
+{
+  "rooms": {
+    "ba692ba3-421b-5371-8309-60acc34a3c05": {
+      "room": "One",
+      "location": "hall-1-stage",
+      "note": "Lecture hall in CCH central (Hall 1). Official stages are not imported from the Hub by c3nav."
+    },
+    "85a6ba5d-11d9-4efe-8d28-c5f7165a19ce": {
+      "room": "Fuse",
+      "location": "hall-f",
+      "note": "Lecture hall F in CCH West, Level +2 (c3nav space \"Hall Fuse\")."
+    },
+    "d477e5d4-4700-4317-896c-ca39c0720eed": {
+      "room": "SoS Stage H",
+      "location": "stage-h",
+      "note": "c3nav area \"SoS Stage H\", Hall H ground floor."
+    },
+    "ecd57af5-f5fe-4b00-bd18-005375deb4ac": {
+      "room": "SoS Lecture E",
+      "location": "sos-e",
+      "note": "c3nav area \"SoS Lecture E\", CCH West Level +2."
+    },
+    "4d734db6-fb54-460c-98fc-5f8c55025ef7": {
+      "room": "SoS Workshop D",
+      "location": "sos-d",
+      "note": "c3nav area \"SoS Workshop D\", CCH West Level +2 (Saal D)."
+    },
+    "6114efbe-f549-579a-8aa4-cd143f5a96cf": {
+      "room": "Am Spätverkauf",
+      "location": "spaeti",
+      "note": "Spätverkauf community schedule; c3nav area \"Späti\". Needs confirmation."
+    }
+  }
+}

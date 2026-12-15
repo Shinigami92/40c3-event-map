@@ -9,6 +9,7 @@
   "scripts": {
     "venue:fetch": "pnpm --filter @event-map/c3nav-adapter run fetch",
     "venue:build": "pnpm --filter @event-map/c3nav-adapter run build-venue",
+    "schedule:build": "pnpm --filter @event-map/schedule run build-schedule",
     "dev:web": "pnpm --filter @event-map/web run dev",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",

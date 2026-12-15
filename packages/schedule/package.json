@@ -1,0 +1,17 @@
+{
+  "name": "@event-map/schedule",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build-schedule": "node src/cli/build-schedule.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@event-map/venue-model": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
