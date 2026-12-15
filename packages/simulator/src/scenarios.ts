@@ -2,6 +2,8 @@ import { findRoute } from '@event-map/routing';
 import type { Random } from './random.ts';
 import { createRandom } from './random.ts';
 import { Simulation, type AttendeeSpec, type Behavior, type TimelineEntry } from './simulation.ts';
+import type { NetworkConditions } from './network.ts';
+import { NETWORK_PRESETS } from './network.ts';
 import type { SimWorld, Target } from './world.ts';
 
 /** Synthetic names only (SPEC.md §8.3); none of them belongs to a real attendee. */
@@ -53,6 +55,8 @@ export function syntheticAttendee(
 export interface ScenarioSetup {
   attendees: AttendeeSpec[];
   timeline: TimelineEntry[];
+  /** Network of this device (the one running the app). */
+  viewerNetwork?: NetworkConditions;
 }
 
 export interface Scenario {
@@ -221,8 +225,8 @@ export const scenarios: Scenario[] = [
           }),
         ],
         timeline: ['sim-0', 'sim-1'].flatMap((attendeeId) => [
-          { atSeconds: 20, attendeeId, action: { kind: 'disconnect' } } as const,
-          { atSeconds: 80, attendeeId, action: { kind: 'connect' } } as const,
+          { atSeconds: 20, attendeeId, action: { kind: 'offline' } } as const,
+          { atSeconds: 80, attendeeId, action: { kind: 'online' } } as const,
         ]),
       };
     },
@@ -331,6 +335,31 @@ export const scenarios: Scenario[] = [
       };
     },
   },
+  {
+    id: 'network-trouble',
+    title: 'Network trouble (§8.4)',
+    description:
+      'This device is on busy congress Wi-Fi, Lambda on a weak mobile connection. Otter goes offline at 0:30. This device is offline 0:25–0:55 and then receives the held last known positions. The server crashes at 1:30 and is back at 1:50: held positions are gone and everyone reconnects with backoff.',
+    build(world, random) {
+      const levelId = largestFloor(world);
+      return {
+        attendees: Array.from({ length: 4 }, (_, i) =>
+          syntheticAttendee(i, world.randomPlace(random, levelId), wander([5, 30]), {
+            ...(i === 3 && { network: NETWORK_PRESETS['mobile-weak'] }),
+          }),
+        ),
+        viewerNetwork: NETWORK_PRESETS['congress-wifi'],
+        timeline: [
+          { atSeconds: 25, action: { kind: 'viewer-offline' } },
+          { atSeconds: 30, attendeeId: 'sim-0', action: { kind: 'offline' } },
+          { atSeconds: 55, action: { kind: 'viewer-online' } },
+          { atSeconds: 90, action: { kind: 'server-down' } },
+          { atSeconds: 110, action: { kind: 'server-up' } },
+          { atSeconds: 140, attendeeId: 'sim-0', action: { kind: 'online' } },
+        ],
+      };
+    },
+  },
 ];
 
 /** SPEC.md §8.5 entries that need parts that do not exist yet. */
@@ -375,5 +404,6 @@ export function createScenario(options: {
     startTime: options.startTime,
     attendees: setup.attendees,
     timeline: setup.timeline,
+    ...(setup.viewerNetwork && { viewerNetwork: setup.viewerNetwork }),
   });
 }

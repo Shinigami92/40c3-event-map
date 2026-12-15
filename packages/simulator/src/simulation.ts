@@ -1,5 +1,12 @@
-import type { FriendEvent, FriendProfile, Position } from '@event-map/positioning';
+import {
+  MAX_MESSAGE_AGE_MS,
+  type FeedConnectionState,
+  type FriendEvent,
+  type FriendProfile,
+  type Position,
+} from '@event-map/positioning';
 import { findRoute } from '@event-map/routing';
+import { backoffMs, Link, NETWORK_PRESETS, type NetworkConditions } from './network.ts';
 import { createRandom, type Random } from './random.ts';
 import { RouteWalker } from './walker.ts';
 import type { SimWorld, Target } from './world.ts';
@@ -7,10 +14,12 @@ import type { SimWorld, Target } from './world.ts';
 /*
  * Simulated attendees for development (SPEC.md §8).
  *
- * Today this runs in the browser and feeds friend events straight into the app's friend
- * store, because identities, encryption and the WebSocket server do not exist yet. Once
- * they do, the same attendees drive synthetic clients through the real path (§8.3); the
- * movement and positioning models here stay the same.
+ * Messages take the path they will take in the real system: from an attendee's device
+ * over its connection to a simulated server, which checks them, holds last known
+ * positions and tracks presence, and from there over this device's connection to the app.
+ * Identities, encryption and the real WebSocket server do not exist yet, so the server is
+ * a model of SPEC.md §11–13. Once they exist, the same attendees drive synthetic clients
+ * through the real path (§8.3); movement, positioning and network models stay the same.
  */
 
 /** Internal step; simulations are deterministic for a seed regardless of frame timing. */
@@ -30,7 +39,7 @@ export interface PositioningSettings {
   driftMetersPerMinute: number;
   /** Probability that a reading is missing. */
   missingProbability: number;
-  /** Delay between measuring and delivery to friends (network and processing). */
+  /** Delay between measuring and sending (sensor processing). */
   delayMs: number;
 }
 
@@ -40,7 +49,7 @@ export const DEFAULT_POSITIONING: PositioningSettings = {
   accuracyMeters: 3,
   driftMetersPerMinute: 0,
   missingProbability: 0,
-  delayMs: 150,
+  delayMs: 100,
 };
 
 export type Behavior =
@@ -58,27 +67,40 @@ export interface AttendeeSpec {
   behavior: Behavior;
   startDelaySeconds?: number;
   positioning?: Partial<PositioningSettings>;
-  connected?: boolean;
+  /** Whether the device has network. Default true. */
+  online?: boolean;
+  network?: Partial<NetworkConditions>;
   sharing?: boolean;
   /** How long friends keep the last known position; null = off. Default 1 hour. */
   retentionMs?: number | null;
 }
 
 export type TimelineAction =
-  | { kind: 'connect' }
-  | { kind: 'disconnect' }
+  /** The attendee's device loses or regains network. */
+  | { kind: 'offline' }
+  | { kind: 'online' }
   | { kind: 'start-sharing' }
   | { kind: 'stop-sharing' }
   | { kind: 'sensor-loss'; seconds: number }
   | { kind: 'positioning'; settings: Partial<PositioningSettings> }
   /** A sudden correction: the accumulated drift disappears at once. */
-  | { kind: 'reset-drift' };
+  | { kind: 'reset-drift' }
+  | { kind: 'network'; conditions: Partial<NetworkConditions> };
 
-export interface TimelineEntry {
-  atSeconds: number;
-  attendeeId: string;
-  action: TimelineAction;
-}
+export type GlobalAction =
+  | { kind: 'server-down' }
+  | { kind: 'server-up' }
+  /** This device (the one running the app) loses or regains network. */
+  | { kind: 'viewer-offline' }
+  | { kind: 'viewer-online' }
+  | { kind: 'viewer-network'; conditions: Partial<NetworkConditions> };
+
+export type TimelineEntry =
+  | { atSeconds: number; attendeeId: string; action: TimelineAction }
+  | { atSeconds: number; attendeeId?: undefined; action: GlobalAction };
+
+/** This device's connection to the server, as the app sees it. */
+export type ConnectionState = FeedConnectionState;
 
 export interface AttendeeSnapshot {
   id: string;
@@ -94,16 +116,62 @@ export interface AttendeeSnapshot {
   /** Distance between the last reported and the true position, in metres. */
   errorMeters: number | null;
   driftMeters: number;
+  /** The device has network. */
+  online: boolean;
+  /** The device has a session with the server. */
   connected: boolean;
+  network: NetworkConditions;
   sharing: boolean;
   retentionMs: number | null;
   sensorLost: boolean;
   positioning: PositioningSettings;
 }
 
+export interface NetworkStats {
+  /** Messages sent by attendees' devices. */
+  sent: number;
+  /** Messages that reached this device. */
+  delivered: number;
+  /** In flight when a connection dropped or the server went down. */
+  lost: number;
+  /** Rejected by the server: older than the maximum message age. */
+  rejectedStale: number;
+  /** Rejected by the server: not newer than the last one (duplicates, late arrivals). */
+  rejectedOutdated: number;
+  /** Extra copies created by resends. */
+  duplicated: number;
+  /** Longest time from measuring to arrival at this device for live positions, in ms. */
+  maxDelayMs: number;
+}
+
+export interface NetworkSnapshot {
+  serverAvailable: boolean;
+  viewer: {
+    online: boolean;
+    state: ConnectionState;
+    attempt: number;
+    nextAttemptInMs: number | null;
+    conditions: NetworkConditions;
+  };
+  stats: NetworkStats;
+}
+
+/** A device's connection to the server. */
+interface Client {
+  online: boolean;
+  connected: boolean;
+  attempt: number;
+  /** Elapsed ms of the next connection attempt, or null if none is planned. */
+  nextAttemptAt: number | null;
+  uplink: Link;
+  downlink: Link;
+  random: Random;
+}
+
 interface Attendee {
   spec: AttendeeSpec;
   random: Random;
+  client: Client;
   truth: Target;
   behavior: Behavior;
   speed: number;
@@ -117,14 +185,29 @@ interface Attendee {
   nextReadingAt: number;
   sensorLostUntil: number;
   reported: Position | null;
-  connected: boolean;
   sharing: boolean;
   retentionMs: number | null;
 }
 
-interface Pending {
+/** What the server knows about a sender. Memory only: lost when the server restarts. */
+interface ServerSender {
+  connected: boolean;
+  /** Presence as announced to friends. */
+  present: boolean;
+  /** When a lost connection is declared gone (elapsed ms). */
+  goneAt: number | null;
+  /** Timestamp of the newest accepted message (sequence check). */
+  lastTimestamp: number;
+  /** The held last known position (SPEC.md §11). */
+  held: Extract<FriendEvent, { kind: 'position' }> | null;
+}
+
+type Hop = 'send' | 'to-server' | 'to-viewer';
+
+interface InFlight {
   at: number;
   order: number;
+  hop: Hop;
   attendeeId: string;
   event: FriendEvent;
 }
@@ -136,7 +219,19 @@ export interface SimulationOptions {
   startTime: number;
   attendees: AttendeeSpec[];
   timeline?: TimelineEntry[];
+  /** Network of this device (the one running the app). Default: good. */
+  viewerNetwork?: Partial<NetworkConditions>;
 }
+
+const emptyStats = (): NetworkStats => ({
+  sent: 0,
+  delivered: 0,
+  lost: 0,
+  rejectedStale: 0,
+  rejectedOutdated: 0,
+  duplicated: 0,
+  maxDelayMs: 0,
+});
 
 export class Simulation {
   readonly world: SimWorld;
@@ -146,18 +241,29 @@ export class Simulation {
   #carryMs = 0;
   #random: Random;
   #attendees = new Map<string, Attendee>();
+  #viewer: Client;
+  #serverAvailable = true;
+  #server = new Map<string, ServerSender>();
   #timeline: TimelineEntry[];
   #timelineIndex = 0;
-  #pending: Pending[] = [];
+  #inFlight: InFlight[] = [];
   #order = 0;
+  #stats = emptyStats();
   #listeners = new Set<(event: FriendEvent) => void>();
   #rosterListeners = new Set<() => void>();
+  #connectionListeners = new Set<(state: ConnectionState) => void>();
+  #lastConnectionState: ConnectionState | null = null;
 
   constructor(options: SimulationOptions) {
     this.world = options.world;
     this.seed = options.seed;
     this.startTime = options.startTime;
     this.#random = createRandom(options.seed);
+    this.#viewer = this.#createClient(this.#random.fork('viewer'), {
+      ...NETWORK_PRESETS.good,
+      ...options.viewerNetwork,
+    });
+    this.#viewer.nextAttemptAt = 0;
     this.#timeline = [...(options.timeline ?? [])].sort((a, b) => a.atSeconds - b.atSeconds);
     for (const spec of options.attendees) this.add(spec);
   }
@@ -181,6 +287,7 @@ export class Simulation {
     }));
   }
 
+  /** Friend events as they arrive at this device. */
   onEvent(listener: (event: FriendEvent) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -190,6 +297,17 @@ export class Simulation {
   onRosterChange(listener: () => void): () => void {
     this.#rosterListeners.add(listener);
     return () => this.#rosterListeners.delete(listener);
+  }
+
+  /** Called when this device's connection state changes. */
+  onConnectionChange(listener: (state: ConnectionState) => void): () => void {
+    this.#connectionListeners.add(listener);
+    return () => this.#connectionListeners.delete(listener);
+  }
+
+  get connectionState(): ConnectionState {
+    const v = this.#viewer;
+    return v.connected ? 'connected' : v.online ? 'connecting' : 'offline';
   }
 
   /** Advances simulated time in fixed ticks; leftovers carry over to the next call. */
@@ -220,7 +338,9 @@ export class Simulation {
             )
           : null,
       driftMeters: Math.hypot(a.drift[0], a.drift[1]),
-      connected: a.connected,
+      online: a.client.online,
+      connected: a.client.connected,
+      network: { ...a.client.uplink.conditions },
       sharing: a.sharing,
       retentionMs: a.retentionMs,
       sensorLost: a.sensorLostUntil > this.#elapsedMs,
@@ -228,14 +348,37 @@ export class Simulation {
     }));
   }
 
+  network(): NetworkSnapshot {
+    const v = this.#viewer;
+    return {
+      serverAvailable: this.#serverAvailable,
+      viewer: {
+        online: v.online,
+        state: this.connectionState,
+        attempt: v.attempt,
+        nextAttemptInMs: v.nextAttemptAt === null ? null : v.nextAttemptAt - this.#elapsedMs,
+        conditions: { ...v.downlink.conditions },
+      },
+      stats: { ...this.#stats },
+    };
+  }
+
   // ---------------------------------------------------------------- controls (dev panel)
 
   add(spec: AttendeeSpec): void {
     if (this.#attendees.has(spec.id)) throw new Error(`duplicate attendee ${spec.id}`);
     const random = this.#random.fork(spec.id);
+    const client = this.#createClient(random.fork('network'), {
+      ...NETWORK_PRESETS.good,
+      ...spec.network,
+    });
+    client.online = spec.online ?? true;
+    // Devices connect shortly after the start, not all at the same instant.
+    client.nextAttemptAt = client.online ? this.#elapsedMs + random.range(0, 500) : null;
     const attendee: Attendee = {
       spec,
       random,
+      client,
       truth: this.world.snap(spec.start) ?? spec.start,
       behavior: spec.behavior,
       speed: spec.speed,
@@ -249,36 +392,59 @@ export class Simulation {
       nextReadingAt: this.#elapsedMs + random.range(0, 1000),
       sensorLostUntil: 0,
       reported: null,
-      connected: spec.connected ?? true,
       sharing: spec.sharing ?? true,
       retentionMs: spec.retentionMs === undefined ? DEFAULT_RETENTION_MS : spec.retentionMs,
     };
     this.#attendees.set(spec.id, attendee);
-    if (attendee.connected)
-      this.#queue(attendee, 0, { kind: 'presence', friendId: spec.id, connected: true });
     this.#emitRoster();
   }
 
   remove(id: string): void {
     if (!this.#attendees.delete(id)) return;
-    this.#pending = this.#pending.filter((p) => p.attendeeId !== id);
+    this.#inFlight = this.#inFlight.filter((m) => m.attendeeId !== id);
+    this.#server.delete(id);
     // Removing a friend forgets them (SPEC.md §10), which the roster change does.
     this.#emitRoster();
   }
 
-  setConnected(id: string, connected: boolean): void {
+  /** The attendee's device loses or regains network. */
+  setOnline(id: string, online: boolean): void {
     const a = this.#attendees.get(id);
-    if (!a || a.connected === connected) return;
-    a.connected = connected;
-    // A reconnect within the presence TTL cancels the pending "gone".
-    this.#dropPending(id, 'presence');
-    if (connected) {
-      this.#queue(a, 0, { kind: 'presence', friendId: id, connected: true });
-    } else {
-      // Positions in flight are lost; the server notices after the presence TTL.
-      this.#dropPending(id, 'position');
-      this.#queue(a, PRESENCE_TTL_MS, { kind: 'presence', friendId: id, connected: false });
+    if (a) this.#setClientOnline(a.client, online, () => this.#dropAttendeeSession(a));
+  }
+
+  setNetwork(id: string, conditions: Partial<NetworkConditions>): void {
+    const a = this.#attendees.get(id);
+    if (a) a.client.uplink.conditions = { ...a.client.uplink.conditions, ...conditions };
+  }
+
+  /** This device loses or regains network. */
+  setViewerOnline(online: boolean): void {
+    this.#setClientOnline(this.#viewer, online, () => this.#dropViewerSession());
+  }
+
+  setViewerNetwork(conditions: Partial<NetworkConditions>): void {
+    const link = this.#viewer.downlink;
+    link.conditions = { ...link.conditions, ...conditions };
+  }
+
+  /** Takes the server down (a crash: all memory state is lost) or brings it back. */
+  setServerAvailable(available: boolean): void {
+    if (available === this.#serverAvailable) return;
+    this.#serverAvailable = available;
+    if (available) return; // Clients find out on their next connection attempt.
+    this.#stats.lost += this.#inFlight.filter((m) => m.hop !== 'send').length;
+    this.#inFlight = this.#inFlight.filter((m) => m.hop === 'send');
+    // SPEC.md §13: a restart never restores presence or held positions.
+    this.#server.clear();
+    const clients = [this.#viewer, ...[...this.#attendees.values()].map((a) => a.client)];
+    for (const client of clients) {
+      if (!client.connected) continue;
+      client.connected = false;
+      client.attempt = 0;
+      client.nextAttemptAt = this.#elapsedMs + backoffMs(0, client.random);
     }
+    this.#emitConnection();
   }
 
   setSharing(id: string, sharing: boolean): void {
@@ -286,9 +452,9 @@ export class Simulation {
     if (!a || a.sharing === sharing) return;
     a.sharing = sharing;
     if (!sharing) {
-      this.#dropPending(id, 'position');
-      // SPEC.md §11: stopping deletes the held last known position at once.
-      this.#queue(a, 0, { kind: 'stopped', friendId: id });
+      // Unsent positions are discarded; SPEC.md §11: stopping deletes the held position.
+      this.#inFlight = this.#inFlight.filter((m) => !(m.hop === 'send' && m.attendeeId === id));
+      this.#sendUp(a, { kind: 'stopped', friendId: id });
     }
   }
 
@@ -337,7 +503,7 @@ export class Simulation {
     a.pausedUntil = this.#elapsedMs;
   }
 
-  // ---------------------------------------------------------------- internals
+  // ---------------------------------------------------------------- tick
 
   #tick() {
     const t = this.#elapsedMs;
@@ -347,6 +513,8 @@ export class Simulation {
       this.#timelineIndex++;
       this.#apply(entry);
     }
+    this.#attemptConnections(t);
+    this.#expirePresence(t);
     for (const a of this.#attendees.values()) {
       this.#move(a, t);
       this.#measure(a, t);
@@ -354,12 +522,29 @@ export class Simulation {
     this.#deliver(t);
   }
 
-  #apply({ attendeeId: id, action }: TimelineEntry) {
+  #apply(entry: TimelineEntry) {
+    if (entry.attendeeId === undefined) {
+      const action = entry.action;
+      switch (action.kind) {
+        case 'server-down':
+          return this.setServerAvailable(false);
+        case 'server-up':
+          return this.setServerAvailable(true);
+        case 'viewer-offline':
+          return this.setViewerOnline(false);
+        case 'viewer-online':
+          return this.setViewerOnline(true);
+        case 'viewer-network':
+          return this.setViewerNetwork(action.conditions);
+      }
+    }
+    const id = entry.attendeeId;
+    const action = entry.action;
     switch (action.kind) {
-      case 'connect':
-        return this.setConnected(id, true);
-      case 'disconnect':
-        return this.setConnected(id, false);
+      case 'offline':
+        return this.setOnline(id, false);
+      case 'online':
+        return this.setOnline(id, true);
       case 'start-sharing':
         return this.setSharing(id, true);
       case 'stop-sharing':
@@ -370,8 +555,209 @@ export class Simulation {
         return this.setPositioning(id, action.settings);
       case 'reset-drift':
         return this.resetDrift(id);
+      case 'network':
+        return this.setNetwork(id, action.conditions);
     }
   }
+
+  // ---------------------------------------------------------------- connections
+
+  #createClient(random: Random, conditions: NetworkConditions): Client {
+    return {
+      online: true,
+      connected: false,
+      attempt: 0,
+      nextAttemptAt: null,
+      // Both directions share the conditions of the device's network.
+      uplink: new Link(random.fork('up'), conditions),
+      downlink: new Link(random.fork('down'), conditions),
+      random,
+    };
+  }
+
+  #setClientOnline(client: Client, online: boolean, dropSession: () => void) {
+    if (client.online === online) return;
+    client.online = online;
+    if (online) {
+      client.attempt = 0;
+      client.nextAttemptAt = this.#elapsedMs + backoffMs(0, client.random);
+    } else {
+      client.nextAttemptAt = null;
+      if (client.connected) dropSession();
+    }
+    this.#emitConnection();
+  }
+
+  #attemptConnections(t: number) {
+    const tryConnect = (client: Client, onConnected: () => void) => {
+      if (client.nextAttemptAt === null || t < client.nextAttemptAt) return;
+      if (client.online && this.#serverAvailable) {
+        client.connected = true;
+        client.attempt = 0;
+        client.nextAttemptAt = null;
+        client.uplink.reset();
+        client.downlink.reset();
+        onConnected();
+      } else if (client.online) {
+        client.attempt++;
+        client.nextAttemptAt = t + backoffMs(client.attempt, client.random);
+      } else {
+        client.nextAttemptAt = null;
+      }
+    };
+    tryConnect(this.#viewer, () => {
+      this.#viewerConnected();
+      this.#emitConnection();
+    });
+    for (const a of this.#attendees.values()) {
+      tryConnect(a.client, () => this.#attendeeConnected(a));
+    }
+  }
+
+  #attendeeConnected(a: Attendee) {
+    const id = a.spec.id;
+    const sender = this.#senderState(id);
+    sender.connected = true;
+    sender.goneAt = null;
+    if (!sender.present) {
+      sender.present = true;
+      this.#forward({ kind: 'presence', friendId: id, connected: true });
+    }
+    // A stop that could not be sent while offline is sent now.
+    if (!a.sharing) this.#sendUp(a, { kind: 'stopped', friendId: id });
+  }
+
+  #dropAttendeeSession(a: Attendee) {
+    const id = a.spec.id;
+    a.client.connected = false;
+    const before = this.#inFlight.length;
+    this.#inFlight = this.#inFlight.filter((m) => !(m.hop === 'to-server' && m.attendeeId === id));
+    this.#stats.lost += before - this.#inFlight.length;
+    const sender = this.#server.get(id);
+    if (sender?.connected) {
+      sender.connected = false;
+      // The server notices missing heartbeats after the presence TTL.
+      sender.goneAt = this.#elapsedMs + PRESENCE_TTL_MS;
+    }
+  }
+
+  /** SPEC.md §13: on connect, synchronize friend presence and held last known positions. */
+  #viewerConnected() {
+    for (const id of this.#attendees.keys()) {
+      const sender = this.#server.get(id);
+      this.#forward({ kind: 'presence', friendId: id, connected: sender?.present ?? false });
+      const held = sender?.held;
+      if (held && held.retainUntil !== null && this.now <= held.retainUntil) {
+        this.#forward({ ...held, held: true });
+      }
+    }
+  }
+
+  #dropViewerSession() {
+    this.#viewer.connected = false;
+    const before = this.#inFlight.length;
+    this.#inFlight = this.#inFlight.filter((m) => m.hop !== 'to-viewer');
+    this.#stats.lost += before - this.#inFlight.length;
+  }
+
+  #expirePresence(t: number) {
+    for (const [id, sender] of this.#server) {
+      if (sender.goneAt === null || t < sender.goneAt) continue;
+      sender.goneAt = null;
+      sender.present = false;
+      this.#forward({ kind: 'presence', friendId: id, connected: false });
+    }
+  }
+
+  #senderState(id: string): ServerSender {
+    let sender = this.#server.get(id);
+    if (!sender) {
+      sender = {
+        connected: false,
+        present: false,
+        goneAt: null,
+        lastTimestamp: -Infinity,
+        held: null,
+      };
+      this.#server.set(id, sender);
+    }
+    return sender;
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  #enqueue(entry: Omit<InFlight, 'order'>) {
+    const message: InFlight = { ...entry, order: this.#order++ };
+    // Keep sorted by arrival time, then by order of creation.
+    let i = this.#inFlight.length;
+    while (i > 0 && this.#inFlight[i - 1]!.at > message.at) i--;
+    this.#inFlight.splice(i, 0, message);
+  }
+
+  /** From an attendee's device to the server, if it has a session. */
+  #sendUp(a: Attendee, event: FriendEvent) {
+    if (!a.client.connected) return;
+    this.#stats.sent++;
+    const arrivals = a.client.uplink.schedule(this.#elapsedMs);
+    this.#stats.duplicated += arrivals.length - 1;
+    for (const at of arrivals) {
+      this.#enqueue({ at, hop: 'to-server', attendeeId: a.spec.id, event });
+    }
+  }
+
+  /** From the server to this device, if it has a session (authorization condition 6). */
+  #forward(event: FriendEvent) {
+    if (!this.#viewer.connected) return;
+    const arrivals = this.#viewer.downlink.schedule(this.#elapsedMs);
+    this.#stats.duplicated += arrivals.length - 1;
+    for (const at of arrivals) {
+      this.#enqueue({ at, hop: 'to-viewer', attendeeId: event.friendId, event });
+    }
+  }
+
+  /** SPEC.md §11–13, the parts the server enforces. */
+  #serverReceive(message: InFlight) {
+    const event = message.event;
+    const sender = this.#senderState(message.attendeeId);
+    if (event.kind === 'position') {
+      const timestamp = event.position.timestamp;
+      if (this.now - timestamp > MAX_MESSAGE_AGE_MS) {
+        this.#stats.rejectedStale++;
+        return;
+      }
+      if (timestamp <= sender.lastTimestamp) {
+        this.#stats.rejectedOutdated++;
+        return;
+      }
+      sender.lastTimestamp = timestamp;
+      sender.held = event.retainUntil === null ? null : event;
+    } else if (event.kind === 'stopped') {
+      sender.held = null;
+    }
+    this.#forward(event);
+  }
+
+  #deliver(t: number) {
+    while (this.#inFlight.length && this.#inFlight[0]!.at <= t) {
+      const message = this.#inFlight.shift()!;
+      const a = this.#attendees.get(message.attendeeId);
+      if (message.hop === 'send') {
+        if (a?.sharing) this.#sendUp(a, message.event);
+      } else if (message.hop === 'to-server') {
+        this.#serverReceive(message);
+      } else {
+        this.#stats.delivered++;
+        // Held positions are old on purpose; only live ones measure the network.
+        if (message.event.kind === 'position' && !message.event.held) {
+          const age = this.now - message.event.position.timestamp;
+          this.#stats.maxDelayMs = Math.max(this.#stats.maxDelayMs, age);
+        }
+        for (const listener of this.#listeners) listener(message.event);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- movement and sensors
 
   #move(a: Attendee, t: number) {
     if (a.walker) {
@@ -446,41 +832,28 @@ export class Simulation {
       source: 'simulated',
     };
     a.reported = position;
-    if (!a.connected || !a.sharing) return;
-    this.#queue(a, p.delayMs * a.random.range(0.5, 1.5), {
-      kind: 'position',
-      friendId: a.spec.id,
-      position,
-      retainUntil: a.retentionMs === null ? null : position.timestamp + a.retentionMs,
-    });
-  }
-
-  #queue(a: Attendee, delayMs: number, event: FriendEvent) {
-    const entry: Pending = {
-      at: this.#elapsedMs + delayMs,
-      order: this.#order++,
+    if (!a.sharing) return;
+    this.#enqueue({
+      at: t + p.delayMs,
+      hop: 'send',
       attendeeId: a.spec.id,
-      event,
-    };
-    // Keep sorted by delivery time, then by order of creation.
-    let i = this.#pending.length;
-    while (i > 0 && this.#pending[i - 1]!.at > entry.at) i--;
-    this.#pending.splice(i, 0, entry);
-  }
-
-  #dropPending(id: string, kind: FriendEvent['kind']) {
-    this.#pending = this.#pending.filter((p) => p.attendeeId !== id || p.event.kind !== kind);
-  }
-
-  #deliver(t: number) {
-    let count = 0;
-    while (count < this.#pending.length && this.#pending[count]!.at <= t) count++;
-    if (count === 0) return;
-    const due = this.#pending.splice(0, count);
-    for (const { event } of due) for (const listener of this.#listeners) listener(event);
+      event: {
+        kind: 'position',
+        friendId: a.spec.id,
+        position,
+        retainUntil: a.retentionMs === null ? null : position.timestamp + a.retentionMs,
+      },
+    });
   }
 
   #emitRoster() {
     for (const listener of this.#rosterListeners) listener();
+  }
+
+  #emitConnection() {
+    const state = this.connectionState;
+    if (state === this.#lastConnectionState) return;
+    this.#lastConnectionState = state;
+    for (const listener of this.#connectionListeners) listener(state);
   }
 }

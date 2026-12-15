@@ -2,6 +2,7 @@ import { FriendStore, type FriendEvent } from '@event-map/positioning';
 import { buildNavGrid, findRoute } from '@event-map/routing';
 import type { Polygon, VenueModel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
+import { Link, NETWORK_PRESETS } from './network.ts';
 import { createRandom } from './random.ts';
 import { createScenario, scenarios } from './scenarios.ts';
 import { PRESENCE_TTL_MS, Simulation, type AttendeeSpec } from './simulation.ts';
@@ -104,6 +105,25 @@ describe('createRandom', () => {
   });
 });
 
+describe('Link', () => {
+  it('keeps messages in order and turns loss into delay', () => {
+    const link = new Link(createRandom(1), {
+      latencyMs: 50,
+      jitterMs: 400,
+      lossProbability: 0.3,
+      duplicateProbability: 0,
+    });
+    const arrivals = Array.from({ length: 200 }, (_, i) => link.schedule(i * 10)[0]!);
+    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
+    expect(Math.max(...arrivals.map((at, i) => at - i * 10))).toBeGreaterThan(450);
+    const duplicating = new Link(createRandom(1), {
+      ...NETWORK_PRESETS.good,
+      duplicateProbability: 1,
+    });
+    expect(duplicating.schedule(0)).toHaveLength(2);
+  });
+});
+
 describe('createWorld', () => {
   it('finds named places on walkable floor', () => {
     expect(world.places.map((p) => [p.name, p.levelId])).toEqual([
@@ -189,18 +209,29 @@ describe('Simulation', () => {
     const events: FriendEvent[] = [];
     sim.onEvent((event) => events.push(event));
     sim.advance(5_000);
-    expect(events[0]).toEqual({ kind: 'presence', friendId: 'a', connected: true });
+    expect(events.filter((e) => e.kind === 'presence').at(-1)).toEqual({
+      kind: 'presence',
+      friendId: 'a',
+      connected: true,
+    });
     expect(events.find((e) => e.kind === 'position')).toMatchObject({ retainUntil: null });
 
     events.length = 0;
-    sim.setConnected('a', false);
+    sim.setOnline('a', false);
     sim.advance(PRESENCE_TTL_MS - 200);
     expect(events.filter((e) => e.kind === 'presence')).toEqual([]);
     sim.advance(300);
-    expect(events).toEqual([{ kind: 'presence', friendId: 'a', connected: false }]);
+    // A position already on its way may still arrive; nothing measured after going offline.
+    const offlineAt = sim.now - PRESENCE_TTL_MS - 100;
+    expect(events.filter((e) => e.kind === 'presence')).toEqual([
+      { kind: 'presence', friendId: 'a', connected: false },
+    ]);
+    expect(events.filter((e) => e.kind === 'position' && e.position.timestamp > offlineAt)).toEqual(
+      [],
+    );
 
     events.length = 0;
-    sim.setConnected('a', true);
+    sim.setOnline('a', true);
     sim.setSharing('a', false);
     sim.advance(5_000);
     expect(events).toEqual([
@@ -213,7 +244,7 @@ describe('Simulation', () => {
     const sim = createScenario({ world, scenarioId: 'connection-loss', seed: 3, startTime: START });
     const store = new FriendStore();
     store.setFriends(sim.profiles());
-    sim.onEvent((event) => store.apply(event));
+    sim.onEvent((event) => store.apply(event, sim.now));
     const statuses = () => store.view(sim.now).map((f) => [f.profile.name, f.status]);
 
     sim.advance(15_000);
@@ -231,6 +262,81 @@ describe('Simulation', () => {
       ['Otter', 'live'],
       ['Pixel', 'live'],
     ]);
+  });
+
+  it('resyncs presence and held positions when this device reconnects', () => {
+    const sim = new Simulation({
+      world,
+      seed: 2,
+      startTime: START,
+      attendees: [walker([10, 30], { kind: 'stationary' })],
+    });
+    const store = new FriendStore();
+    store.setFriends(sim.profiles());
+    const events: FriendEvent[] = [];
+    sim.onEvent((event) => {
+      events.push(event);
+      store.apply(event, sim.now);
+    });
+    const states: string[] = [];
+    sim.onConnectionChange((state) => states.push(state));
+
+    sim.advance(10_000);
+    sim.setViewerOnline(false);
+    sim.setOnline('a', false);
+    sim.advance(30_000); // the server declared 'a' gone meanwhile; we did not hear it
+    expect(store.view(sim.now)[0]!.status).toBe('last-known'); // from the local cache
+    events.length = 0;
+    sim.setViewerOnline(true);
+    sim.advance(3_000);
+    expect(
+      events.map((e) => [e.kind, 'held' in e ? e.held : 'connected' in e ? e.connected : null]),
+    ).toEqual([
+      ['presence', false],
+      ['position', true],
+    ]);
+    expect(states).toEqual(['connected', 'offline', 'connecting', 'connected']);
+  });
+
+  it('loses held positions when the server crashes, and clients reconnect with backoff', () => {
+    const sim = new Simulation({
+      world,
+      seed: 2,
+      startTime: START,
+      attendees: [walker([10, 30], { kind: 'stationary' })],
+    });
+    const events: FriendEvent[] = [];
+    sim.onEvent((event) => events.push(event));
+    sim.advance(10_000);
+    sim.setOnline('a', false); // the server holds 'a''s last position
+    sim.setServerAvailable(false);
+    expect(sim.connectionState).toBe('connecting');
+    sim.advance(20_000);
+    sim.setServerAvailable(true);
+    events.length = 0;
+    sim.advance(40_000);
+    expect(sim.connectionState).toBe('connected');
+    expect(events).toEqual([{ kind: 'presence', friendId: 'a', connected: false }]);
+  });
+
+  it('delivers in order per connection, rejects duplicates and stale messages', () => {
+    const sim = createScenario({ world, scenarioId: 'roaming', seed: 5, startTime: START });
+    sim.setViewerNetwork(NETWORK_PRESETS['mobile-weak']);
+    for (const { id } of sim.snapshot()) sim.setNetwork(id, NETWORK_PRESETS['congress-wifi']);
+    const store = new FriendStore();
+    store.setFriends(sim.profiles());
+    sim.onEvent((event) => store.apply(event, sim.now));
+    sim.advance(120_000);
+    const { stats } = sim.network();
+    expect(stats.duplicated).toBeGreaterThan(0);
+    expect(stats.rejectedOutdated + store.stats.outdated).toBeGreaterThanOrEqual(stats.duplicated);
+    expect(stats.maxDelayMs).toBeGreaterThan(1_000);
+
+    // A 20 s uplink is too slow: the server rejects everything as stale.
+    const slow = createScenario({ world, scenarioId: 'roaming', seed: 5, startTime: START });
+    for (const { id } of slow.snapshot()) slow.setNetwork(id, { latencyMs: 20_000 });
+    slow.advance(60_000);
+    expect(slow.network().stats.rejectedStale).toBeGreaterThan(0);
   });
 
   it('runs every scenario', () => {
