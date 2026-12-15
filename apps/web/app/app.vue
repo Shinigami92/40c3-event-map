@@ -309,6 +309,7 @@ const routeUnavailable = computed(() => {
     : null;
 });
 
+const routePreferences = useRoutePreferences();
 const routeResult = computed<RouteResult | null>(() => {
   const target = routeTarget.value;
   const position = own.position.value;
@@ -321,6 +322,7 @@ const routeResult = computed<RouteResult | null>(() => {
     navigationGrid(venue),
     { levelId: floorIdOf(position.levelId), point: position.point },
     { levelId: floorIdOf(destination.levelId), point: destination.point },
+    { ...routePreferences.value },
   );
 });
 const routeDisplay = computed<RouteDisplay | null>(() =>
@@ -686,6 +688,8 @@ onMounted(async () => {
         :level-name="levelName"
         :approximate="!!model?.floors.some((f) => f.synthetic)"
         :unavailable="routeUnavailable"
+        :elevators-known="(model?.elevators.length ?? 0) > 0"
+        v-model:preferences="routePreferences"
         @close="routeTarget = null"
         @step="goToStep"
       />

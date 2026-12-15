@@ -14,7 +14,7 @@ packages/c3nav-adapter/  c3nav fetcher and converter → venue model
 packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
 packages/schedule/       Schedule (frab JSON) normalization, room → location mapping, now/next queries
 packages/positioning/    Position providers (manual placement for now), friend state (live / last known)
-packages/routing/        On-device routing: navigation grid from the venue model, A*, route steps
+packages/routing/        On-device routing: navigation grid, A*, step-free routes, elevators (opt-in)
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
 packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)

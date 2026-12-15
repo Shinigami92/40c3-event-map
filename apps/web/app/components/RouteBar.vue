@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { routeSteps, type RouteResult, type RouteStep } from '@event-map/routing';
+import type { RoutePreferences } from '../composables/useRoutePreferences';
 
 const props = defineProps<{
   targetName: string;
@@ -9,8 +10,15 @@ const props = defineProps<{
   approximate: boolean;
   /** Shown instead of the route, for example when a friend's position is gone. */
   unavailable?: string | null;
+  /** Whether the map knows any elevators (otherwise the elevator option is hidden). */
+  elevatorsKnown: boolean;
 }>();
 defineEmits<{ close: []; step: [step: RouteStep] }>();
+const preferences = defineModel<RoutePreferences>('preferences', { required: true });
+
+const set = (key: keyof RoutePreferences, event: Event) => {
+  preferences.value = { ...preferences.value, [key]: (event.target as HTMLInputElement).checked };
+};
 
 const steps = computed(() => (props.result.ok ? routeSteps(props.result.route) : []));
 const minutes = computed(() =>
@@ -24,9 +32,40 @@ const ERRORS: Record<Exclude<RouteResult, { ok: true }>['reason'], string> = {
   unreachable: 'No route found. The map data has no connection between these places.',
 };
 
+const errorText = computed(() => {
+  if (props.result.ok) return '';
+  if (props.result.reason !== 'unreachable' || !preferences.value.stepFree) {
+    return ERRORS[props.result.reason];
+  }
+  if (props.elevatorsKnown && !preferences.value.elevators) {
+    return 'No step-free route found without elevators. Allowing elevators may help, but they can be locked.';
+  }
+  return 'No step-free route found in the map data. Ask a helper on site.';
+});
+
+const counts = computed(() => {
+  if (!props.result.ok) return '';
+  const transitions = props.result.route.transitions;
+  const stairs = transitions.filter((t) => t.kind === 'stairs').length;
+  const elevators = transitions.length - stairs;
+  return [
+    stairs ? `${stairs}× stairs` : '',
+    elevators ? `${elevators}× elevator` : '',
+    props.result.route.stepFree ? 'step-free' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+});
+const usesElevator = computed(
+  () => props.result.ok && props.result.route.transitions.some((t) => t.kind === 'elevator'),
+);
+
 function describe(step: RouteStep, isLast: boolean): string {
   if (step.kind === 'stairs') {
     return `Take the stairs ${step.direction} to ${props.levelName(step.toLevelId)}`;
+  }
+  if (step.kind === 'elevator') {
+    return `Take ${step.name} ${step.direction} to ${props.levelName(step.toLevelId)}`;
   }
   const where = props.levelName(step.levelId);
   return isLast
@@ -43,15 +82,27 @@ function describe(step: RouteStep, isLast: boolean): string {
         <strong>{{ targetName }}</strong>
         <span v-if="result.ok && !unavailable" class="numbers">
           {{ meters(result.route.lengthMeters) }} · about {{ minutes }} min
-          <template v-if="result.route.transitions.length">
-            · {{ result.route.transitions.length }}× stairs
-          </template>
+          <template v-if="counts"> · {{ counts }}</template>
         </span>
       </div>
       <button class="close" aria-label="End route" @click="$emit('close')">×</button>
     </div>
+    <div class="options">
+      <label
+        ><input type="checkbox" :checked="preferences.stepFree" @change="set('stepFree', $event)" />
+        Step-free</label
+      >
+      <label v-if="elevatorsKnown" title="Elevators come from public map data and may be locked"
+        ><input
+          type="checkbox"
+          :checked="preferences.elevators"
+          @change="set('elevators', $event)"
+        />
+        Use elevators</label
+      >
+    </div>
     <p v-if="unavailable" class="error">{{ unavailable }}</p>
-    <p v-else-if="!result.ok" class="error">{{ ERRORS[result.reason] }}</p>
+    <p v-else-if="!result.ok" class="error">{{ errorText }}</p>
     <template v-else>
       <details :open="steps.length > 1">
         <summary>Steps</summary>
@@ -63,6 +114,14 @@ function describe(step: RouteStep, isLast: boolean): string {
           </li>
         </ol>
       </details>
+      <p v-if="usesElevator" class="note">
+        Elevators are taken from public map data and are not confirmed: they may be locked or
+        staff-operated. Ask a helper if one is closed.
+      </p>
+      <p v-if="result.route.stepFree" class="note">
+        Step-free as far as the map data knows: it marks stairs, but small steps and thresholds may
+        be missing.
+      </p>
       <p v-if="approximate" class="note">
         Approximate: this map has no walls or doors, so the route may cross them. Follow the signs
         on site.
@@ -107,6 +166,19 @@ function describe(step: RouteStep, isLast: boolean): string {
   background: transparent;
   color: inherit;
   font-size: 1.3rem;
+  cursor: pointer;
+}
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
   cursor: pointer;
 }
 details {

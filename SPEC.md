@@ -415,21 +415,30 @@ Added after the first spec: when a location is selected, the app can show a walk
 - c3nav's own routing graph (`GraphNode`/`GraphEdge`) is not public. Ask the c3nav team for it together with the other data (see docs/VENUE-DATA.md).
 - Until then the app builds a navigation grid from the venue model: walkable = floor area minus obstacles, columns, holes and line obstacles, in 0.5 m cells per floor.
 - Floors are connected where staircases are: stair lines on an intermediate level are clustered into staircases, and each connects the floor it sits on with the next floor up.
+- Elevators connect every two of their stops (one ride, no change in between). Riding costs the expected wait (45 s) plus 1.5 s per metre of altitude, weighed at walking speed.
 - A* (8 neighbours, no corner cutting) with line-of-sight smoothing. Start and destination snap to the nearest walkable cell within 15 m.
 - Climbing costs extra (6 m equivalent per metre of altitude), so routes prefer staying on one floor.
 - The time estimate assumes 1.2 m/s plus 4 s per metre climbed.
 
+#### Step-free routes and elevators
+
+- **Step-free** (option): no staircases, and the stair lines drawn on a floor block the way like walls, so the route goes around steps (for example to a ramp). Floors change only by elevator.
+- **Use elevators** (option, off by default): elevators are only used when the user allows them, with or without step-free, because they are unconfirmed and may be locked. Without it, a step-free route to another floor fails with a hint that elevators may help.
+- Both options are an accessibility preference stored on the device (`localStorage`), never sent anywhere.
+- A route that uses an elevator says so and warns that it may be locked or staff-operated; a step-free route warns that small steps may be missing from the data.
+
 #### Known limits with public data
 
 - No walls or doors: routes can cross walls. The UI labels such routes as approximate whenever the floors are synthetic.
-- No elevators or escalators in the graph (they have no usable geometry in the public data), so there is no step-free route option yet. Step-free routing is required before release if the data allows it.
+- Elevators are inferred from the public location list (elevator spaces at the same place on several floors) and are unconfirmed: the stop point is the middle of the car, not the door, and elevators may be locked or staff-operated (several were at 39C3). Escalators are not in the graph.
+- Steps within a floor are known only where the data draws stair lines; small steps and thresholds may be missing.
 - Areas that are closed at certain times (backstage, sleeping areas) are not known to the router.
 
 #### UI
 
 - "Route here" on a location card and "route here" on an event. Without an own position, the app starts placement first and continues with the route afterwards.
 - The route is drawn on each floor it uses; the level buttons mark those floors. At a staircase an arrow points up or down, and a ring marks the arrival on the next floor.
-- A route panel shows the distance, the time estimate, the number of staircases and the steps ("Walk 65 m on Level 0", "Take the stairs up to Level 1", …). Tapping a step shows that part of the map.
+- A route panel shows the distance, the time estimate, the number of staircases and elevators, the step-free and elevator options, and the steps ("Walk 65 m on Level 0", "Take the stairs up to Level 1", "Take Main Elevator 3 up to Level 3", …). Tapping a step shows that part of the map.
 - The route updates when the own position changes and ends with ×.
 
 ---
@@ -692,7 +701,7 @@ The deployed production application must be tested with synthetic identities bef
 - Network simulation (8.4): each device has a connection with latency, jitter, packet loss and duplicates. Connections are modelled as WebSockets over TCP: in order, with packet loss turning into retransmission delay; messages are lost only when a connection drops. Devices (attendees and this one) go offline and reconnect with exponential backoff; the server can crash (losing presence and held positions) and come back.
 - Messages pass either through a **model** of the server (authorization conditions 4–6, presence TTL, maximum message age and sequence check, held last known positions with the sender's retention, presence and held-position sync on connect; deterministic, any speed) or, in the real-server mode, through `apps/server` itself (§8.3): every attendee and this device get a synthetic identity (`dev-auth`) and their own WebSocket client, in real time. In that mode positions travel **unencrypted** in the envelope's ciphertext field (synthetic data only, development builds only) until the crypto design is reviewed, network conditions are those of the local connection, and server crashes are tested by restarting the process. `pnpm test:server` runs this path automatically.
 - `apps/server` implements the relay side of §11–13 without cryptography: authorization conditions 1–6, envelope checks (version, sender and session binding, age and clock skew, retention bound, size, base64url), per-session sequence numbers, a rate limit, presence with TTL, held last known positions in memory, global stop and immediate revocation. Signatures are not verified and there is no authentication protocol, invitation flow or database yet; those wait for the reviewed crypto design. Identities exist in memory only (and through the development-only `dev-auth` feature).
-- Not yet possible: 4 (directional permissions), 7 (elevators: no geometry in the public data), 11 (linked devices), 12 (invitations).
+- Not yet possible: 4 (directional permissions), 7 (elevators: routing has them now, the simulator does not use them yet), 11 (linked devices), 12 (invitations).
 
 ### 8.8 Simulation limitations
 
