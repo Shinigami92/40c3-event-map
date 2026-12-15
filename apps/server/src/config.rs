@@ -1,0 +1,66 @@
+use std::time::Duration;
+
+/// Server settings. Defaults follow SPEC.md §13 ("suggested initial parameters").
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Origins allowed to open a WebSocket (protection against cross-site WebSocket use).
+    pub allowed_origins: Vec<String>,
+    pub heartbeat_interval: Duration,
+    /// A session without any message for this long is closed; an identity without sessions
+    /// for this long is announced offline.
+    pub presence_ttl: Duration,
+    /// Location messages older than this on arrival are rejected.
+    pub max_message_age: Duration,
+    /// Allowed clock difference for timestamps in the future.
+    pub max_clock_skew: Duration,
+    /// Upper bound for `retainUntil - timestamp` ("until the event ends").
+    pub max_retention: Duration,
+    /// How often presence, held positions and sessions are cleaned up.
+    pub sweep_interval: Duration,
+    /// Lifetime of an authentication session.
+    pub session_lifetime: Duration,
+    pub max_message_bytes: usize,
+    pub max_envelopes_per_message: usize,
+    pub max_ciphertext_bytes: usize,
+    /// Messages per second per connection, with bursts up to `rate_burst`.
+    pub rate_per_second: f64,
+    pub rate_burst: f64,
+    /// Queued messages per connection before a slow client is disconnected.
+    pub outbox_capacity: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            allowed_origins: vec!["http://localhost:3040".to_owned()],
+            heartbeat_interval: Duration::from_secs(5),
+            presence_ttl: Duration::from_secs(15),
+            max_message_age: Duration::from_secs(15),
+            max_clock_skew: Duration::from_secs(5),
+            max_retention: Duration::from_secs(7 * 24 * 60 * 60),
+            sweep_interval: Duration::from_secs(1),
+            session_lifetime: Duration::from_secs(12 * 60 * 60),
+            max_message_bytes: 64 * 1024,
+            max_envelopes_per_message: 64,
+            max_ciphertext_bytes: 4 * 1024,
+            rate_per_second: 10.0,
+            rate_burst: 20.0,
+            outbox_capacity: 256,
+        }
+    }
+}
+
+impl Config {
+    /// Reads `ALLOWED_ORIGINS` (comma-separated); everything else uses the defaults.
+    pub fn from_env() -> Self {
+        let mut config = Self::default();
+        if let Ok(origins) = std::env::var("ALLOWED_ORIGINS") {
+            config.allowed_origins = origins
+                .split(',')
+                .map(|origin| origin.trim().to_owned())
+                .filter(|origin| !origin.is_empty())
+                .collect();
+        }
+        config
+    }
+}

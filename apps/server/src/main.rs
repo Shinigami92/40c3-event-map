@@ -1,5 +1,7 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
+use event_map_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -11,12 +13,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()?;
+    let config = Config::from_env();
+    tracing::info!(origins = ?config.allowed_origins, "allowed WebSocket origins");
+    #[cfg(feature = "dev-auth")]
+    tracing::warn!("dev-auth is enabled: anyone can create identities. Never deploy this build.");
+
+    let hub = Arc::new(Hub::new(config));
+    let sweeper = tokio::spawn(event_map_server::sweep_loop(Arc::clone(&hub)));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "listening");
 
-    axum::serve(listener, event_map_server::router())
+    axum::serve(listener, event_map_server::router(hub))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+    sweeper.abort();
     Ok(())
 }
 

@@ -8,14 +8,27 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["ws"] }
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+base64 = "0.23.1"
+futures-util = "0.3.34"
+rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings", "uuid-impl"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 serde_json = "1.0.157"
-tokio = { version = "1.54.2", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }
+
+[features]
+# Development-only identities and friendships over HTTP, until the authentication protocol
+# (SPEC.md §9) exists. Never enable this in a deployed build.
+dev-auth = []

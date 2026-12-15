@@ -1,9 +1,23 @@
 //! Event map backend: identity metadata, friendships, permissions and encrypted relay.
 //!
-//! Only the health endpoint exists so far.
+//! The relay (`/ws`) works on ciphertext only. Authentication, invitations and key
+//! handling wait for the reviewed crypto design (SPEC.md §9); until then identities and
+//! friendships exist only in memory and, for local development, through the `dev-auth`
+//! feature.
+
+pub mod config;
+pub mod hub;
+pub mod protocol;
+mod ws;
+
+use std::sync::Arc;
 
 use axum::{Json, Router, routing::get};
 use serde::Serialize;
+
+pub use config::Config;
+pub use hub::Hub;
+pub use ws::SESSION_COOKIE;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Health {
@@ -15,8 +29,85 @@ async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
-pub fn router() -> Router {
-    Router::new().route("/health", get(health))
+pub fn router(hub: Arc<Hub>) -> Router {
+    let router = Router::new()
+        .route("/health", get(health))
+        .route("/ws", get(ws::upgrade));
+    #[cfg(feature = "dev-auth")]
+    let router = router.merge(dev::routes());
+    router.with_state(hub)
+}
+
+/// Runs the periodic cleanup (presence TTL, held-position expiry) until the task is dropped.
+pub async fn sweep_loop(hub: Arc<Hub>) {
+    let mut interval = tokio::time::interval(hub.config().sweep_interval);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        hub.sweep();
+    }
+}
+
+/// Development-only identities and friendships, so the client can be built against the
+/// relay before the authentication protocol exists. Not compiled without `dev-auth`.
+#[cfg(feature = "dev-auth")]
+mod dev {
+    use std::sync::Arc;
+
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use axum_extra::extract::CookieJar;
+    use axum_extra::extract::cookie::{Cookie, SameSite};
+    use serde::{Deserialize, Serialize};
+    use uuid::Uuid;
+
+    use crate::hub::Hub;
+    use crate::ws::SESSION_COOKIE;
+
+    pub fn routes() -> Router<Arc<Hub>> {
+        Router::new()
+            .route("/dev/identities", post(create_identity))
+            .route("/dev/friendships", post(befriend))
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Created {
+        identity_id: Uuid,
+    }
+
+    /// Creates a synthetic identity and signs this browser in as it.
+    async fn create_identity(
+        State(hub): State<Arc<Hub>>,
+        jar: CookieJar,
+    ) -> (CookieJar, Json<Created>) {
+        let identity_id = hub.create_identity();
+        let token = hub.issue_session(identity_id).unwrap_or_default();
+        let cookie = Cookie::build((SESSION_COOKIE, token))
+            .path("/")
+            .http_only(true)
+            .secure(true)
+            .same_site(SameSite::Strict)
+            .build();
+        (jar.add(cookie), Json(Created { identity_id }))
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Friendship {
+        a: Uuid,
+        b: Uuid,
+    }
+
+    async fn befriend(State(hub): State<Arc<Hub>>, Json(body): Json<Friendship>) -> StatusCode {
+        if hub.befriend(body.a, body.b, false) {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::NOT_FOUND
+        }
+    }
 }
 
 #[cfg(test)]
@@ -27,9 +118,13 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    fn app() -> Router {
+        router(Arc::new(Hub::new(Config::default())))
+    }
+
     #[tokio::test]
     async fn health_returns_ok() {
-        let response = router()
+        let response = app()
             .oneshot(
                 Request::builder()
                     .uri("/health")
@@ -46,8 +141,58 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_routes_return_404() {
-        let response = router()
+        let response = app()
             .oneshot(Request::builder().uri("/nope").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(feature = "dev-auth")]
+    #[tokio::test]
+    async fn dev_identity_sets_a_strict_session_cookie() {
+        let hub = Arc::new(Hub::new(Config::default()));
+        let response = router(Arc::clone(&hub))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/dev/identities")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        for attribute in ["HttpOnly", "Secure", "SameSite=Strict"] {
+            assert!(cookie.contains(attribute), "{cookie}");
+        }
+        let token = cookie
+            .strip_prefix(&format!("{SESSION_COOKIE}="))
+            .and_then(|rest| rest.split(';').next())
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            hub.authenticate(token).map(|id| id.to_string()),
+            json["identityId"].as_str().map(str::to_owned)
+        );
+    }
+
+    #[cfg(not(feature = "dev-auth"))]
+    #[tokio::test]
+    async fn dev_routes_are_absent_by_default() {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/dev/identities")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

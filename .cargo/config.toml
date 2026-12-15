@@ -1,0 +1,6 @@
+[env]
+# ts-rs writes the TypeScript protocol types here when `cargo test` runs (SPEC.md §4,
+# shared contracts). CI checks that the committed files are up to date.
+TS_RS_EXPORT_DIR = { value = "packages/protocol/src/generated", relative = true }
+# Node runs .ts directly, so imports need the real extension.
+TS_RS_IMPORT_EXTENSION = "ts"
