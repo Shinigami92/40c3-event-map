@@ -1,6 +1,6 @@
 # Privacy
 
-What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. The app shows a shorter version under Friends → "What the server and friends can see". This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the cryptography is a draft (`docs/CRYPTOGRAPHY.md`) that has not been reviewed yet, so nothing here should be read as a promise that the app is secure or audited.
+What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. The app shows a shorter version under Friends → "What the server and friends can see". This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the cryptography is a draft (`docs/CRYPTOGRAPHY.md`), revised after an automated review but not yet reviewed by an independent person, so nothing here should be read as a promise that the app is secure or audited.
 
 ## In short
 
@@ -9,6 +9,7 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 - Your position is never sent anywhere today. Sharing positions with friends needs the end-to-end encryption, which waits for its review. When it comes, the server will relay positions it cannot decrypt, and keep at most the last one, encrypted, in memory.
 - The map, routes and schedule work on your device. No analytics, no trackers, no third-party fonts or scripts, and nothing is sent to c3nav.
 - There is no recovery: if your device loses the keys, the identity is gone.
+- Encryption cannot protect against everything: whoever controls the app's code could read your keys, and whoever has your unlocked phone has your identity and your friend list. See "What encryption cannot protect".
 - You can delete your identity at any time; after the event, all identities and friendships are deleted.
 
 ## Status
@@ -17,7 +18,7 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 | ---------------------------------------------------------- | -------------------------------------------------------- |
 | Map, routing, your own position, schedule                  | Built; all on your device                                |
 | Identity, sign-in, friends by QR code, link or code        | Built                                                    |
-| Sharing settings per friend, global stop                   | Built; enforced by the server                            |
+| Sharing settings per friend, global stop                   | Built; enforced by the server (see below)                |
 | Positions between friends (end-to-end encrypted)           | Not yet: waits for the review of the cryptography        |
 | Display name and avatar for friends (end-to-end encrypted) | Not yet                                                  |
 | Linked devices                                             | Not yet                                                  |
@@ -36,7 +37,7 @@ Sections below say "planned" for what describes the design rather than the runni
 | Route preference (step-free), compass correction, last-known retention choice          | `localStorage`                                  | Until you clear the site's data                |
 | The app and the map data, for offline use                                              | Service worker cache                            | Until a newer version replaces it              |
 
-Private keys never leave the device. The names you give friends never leave the device. There is no location history: only the current position is kept.
+Private keys never leave the device. The names you give friends never leave the device. There is no location history: only the current position is kept. All of this is stored unencrypted in the browser's storage; see "If your phone is stolen or seized".
 
 On iPhone, Safari may delete a website's data after some weeks without use, which deletes the identity. Adding the app to the Home Screen avoids that; the app explains this before you create an identity.
 
@@ -49,6 +50,8 @@ With a database (PostgreSQL), the server keeps two kinds of record:
 
 So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names, contact data, IP addresses, positions or location history.
 
+Today the app also reads your sharing settings back from the server, so a dishonest server could change what the app shows. That does not leak anything yet, because no positions are sent. Before positions are shared, the settings will be decided on your device: the server keeps a copy to enforce them, but a value from the server can never make you share more, or more precisely, than you chose.
+
 These records stay until you delete your identity, until the friendship ends (either side removes it), or until all data is deleted after the event. Removing a friendship deletes its record with both sides' settings. An identity that has not signed in for 60 days is deleted as if you had deleted it, with its friendships; the app signs in whenever it is opened. If you open it again later, it registers the same identity again, but you have to connect with your friends again.
 
 The server also holds, in **memory only** (gone when it restarts, never written to the database or logs):
@@ -58,16 +61,18 @@ The server also holds, in **memory only** (gone when it restarts, never written 
 | Sign-in sessions (as a hash of the cookie)            | 24 hours, or 2 hours without use; or until you sign out or delete the identity |
 | Sign-in challenges                                    | 60 seconds, used once                                                          |
 | Invitations (a hash of the token, and the short code) | 5 minutes, used once; then up to 10 minutes for both sides to confirm          |
-| Presence: whether one of your devices is connected    | While connected; friends see you as gone 15 seconds after the connection ends  |
-| Last known positions, encrypted (planned)             | Until the time you chose (see below), at most 7 days                           |
-| Rate limit counters per identity                      | While the server runs                                                          |
+
+Today the server creates the invitation token and stores only its hash, so a later dump of its memory does not reveal it, but the running server knows it. Planned: your device creates the token and sends only the hash.
+| Presence: whether one of your devices is connected | While connected; friends see you as gone 15 seconds after the connection ends |
+| Last known positions, encrypted (planned) | Until the time you chose (see below), at most 7 days |
+| Rate limit counters per identity | While the server runs |
 
 ## What is transmitted
 
 - To sign in: your ID and public keys (once, when the identity is created) and a signature over a one-time challenge. The private key stays on the device.
 - For friends: invitations, confirmations, the friend list and the sharing settings, over HTTPS.
 - Map and schedule data are downloaded from the app's own server, like the app itself.
-- Planned: positions, each encrypted on your device for one friend at a time, over a WebSocket. With "approximate" chosen for a friend, the position is reduced on your device first (to the room or area, or a 25 m square on the right floor), so the precise one is never sent to that friend.
+- Planned: positions, each encrypted on your device for one friend at a time, over a WebSocket. With "approximate" chosen for a friend, the position is reduced on your device first (to the room or area, or a 25 m square on the right floor), so the precise one is never sent to that friend. Positions are encrypted to short-lived keys that each friend's device replaces every 12 hours, so a key stolen later cannot decrypt what was sent before. Every encrypted position has the same size, and while you share, updates go out at a steady rate whether or not you move, so the server cannot tell your floor or when you walk.
 
 Invitation QR codes and links contain a single-use token and a check value for your public keys that is different in every invitation, never your private key or your fingerprint; a short code only names the invitation. Someone who sees two of your links cannot tell they come from the same person. Whoever already knows your public keys (your friends, the server) could check whether a link they see is yours. A link sent through a messenger can be seen by that messenger; it expires after 5 minutes or its first use, and you compare a safety number afterwards to make sure the right person joined. The part after `#` in a link is never sent to the server by the browser.
 
@@ -82,7 +87,9 @@ Sharing is set separately in each direction. A friend sees your position only wh
 
 Friends see your position, its accuracy, the floor and how old it is, or only the room or area when you chose "approximate" for them. They never see your history. When you stop sharing, revoke a friend, or remove them, the server stops relaying at once, deletes what it held, and tells their app to forget your position.
 
-You see the same about friends who share with you. Your friends see the ID and keys of your identity, never a name, unless you tell them one (planned: a display name you choose, sent to friends end-to-end encrypted).
+You see the same about friends who share with you. Your friends see the ID and keys of your identity, never a name, unless you tell them one (planned: a display name you choose, sent end-to-end encrypted, and only to friends whose keys you checked in person).
+
+A friend's position is what their phone reports. Someone could send a false position about themselves, for example to get you to a certain place. The app checks that it is a valid place on the map, but cannot check that it is true.
 
 ## When your location is shared
 
@@ -109,6 +116,24 @@ End-to-end encryption protects what a position says, not the fact that you commu
 - The server sees which ID sends to which ID, when, and how often, and your IP address while you are connected. It does not write IP addresses to its logs or database.
 - The hosting provider, the reverse proxy and the networks in between (including the event Wi-Fi) can see IP addresses and connection timing. The deployment must disable or anonymise the proxy's access logs; this document will state what the actual host does once there is one.
 - Anyone who learns your random ID cannot sign in as you, but a server operator can link that ID to your friendships and activity times.
+- With "last known position" on, the server can see how long you chose to keep it.
+
+## What encryption cannot protect
+
+### The app's code
+
+Event Map is a website. Whoever controls the code that your browser loads from it (the operator, the hosting provider, or someone who broke into either, or into a library the app uses) could ship a version that reads your keys and your friend list. End-to-end encryption protects your positions against a breached database, a recorded connection and a curious operator; it cannot protect against the code itself. This is true of every encrypted web app.
+
+What limits it (planned, before the app is used for real): the app is served from its own address and separately from the server that relays positions; each release publishes checksums of its files, built reproducibly from the public source, and the app shows the checksum of the version you run; strict browser security settings (Content Security Policy) block injected scripts; and short-lived encryption keys limit what stolen keys reveal.
+
+### If your phone is stolen or seized
+
+Whoever has your unlocked phone, or a copy of its storage, gets your identity keys, your friend list with the names you gave your friends, and your current position. With the identity they can see the positions your friends share with you, and appear to your friends as you, until your friends remove you.
+
+Today there is no remedy other than asking your friends to remove you. Planned:
+
+- **Revocation:** when you create an identity, the app offers a revocation code to keep somewhere else (a screenshot on another device, or printed). Using it deletes the identity on the server and tells your friends' apps that it was revoked.
+- **App lock:** an optional passphrase that encrypts your keys and your friend list on the phone while the app is locked.
 
 ## What friends can do
 
@@ -116,9 +141,9 @@ A friend who received your position can remember it, take a screenshot or record
 
 ## No recovery
 
-There is no email, phone number, password, administrator or server backup to recover an identity. If the browser data is deleted or the device is lost, the identity is gone: create a new one and connect with your friends again. Nobody else can restore it, and nobody else can take it over either.
+There is no email, phone number, password, administrator or server backup to recover an identity. If the browser data is deleted or the device is lost, the identity is gone: create a new one and connect with your friends again. Nobody can restore it for you. Someone who has the phone itself can still use it; see "If your phone is stolen or seized".
 
-Planned: linking a second device gives you a second copy of the same keys. A lost or stolen linked device cannot be locked out on its own, because it holds the same keys; the only remedy is a new identity and asking friends to remove the old one.
+Planned: linking a second device, such as a laptop. How it works is not decided yet: either the second device gets a copy of the same keys, or its own keys that your identity vouches for. Linking gives the other device full control of your identity, so you type a code shown on it into your phone, and every device lists all linked devices. Only link a device you are holding: someone who asks you to "scan this" may be trying to link their own.
 
 ## Deleting your identity
 

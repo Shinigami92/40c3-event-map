@@ -39,8 +39,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
       <p class="status">
         <strong>In this version:</strong> your position is never sent anywhere. Sharing it with
-        friends needs end-to-end encryption, which comes after an independent review. Points marked
-        <em>planned</em> describe how it will work.
+        friends needs end-to-end encryption, which comes after an independent review of its design.
+        Points marked <em>planned</em> describe how it will work.
       </p>
 
       <ul class="short">
@@ -51,6 +51,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         </li>
         <li>Map, routes and schedule work on your device. No analytics, no trackers.</li>
         <li>There is no recovery, and you can delete your identity at any time.</li>
+        <li>
+          Encryption cannot protect against the app's own code, or against someone holding your
+          unlocked phone. See below.
+        </li>
       </ul>
 
       <details>
@@ -62,6 +66,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <li>Step counting and compass readings: in memory only, never stored or sent.</li>
           <li>Settings such as step-free routes.</li>
         </ul>
+        <p>All of this is stored unencrypted in the browser.</p>
         <p>
           On iPhone, Safari may delete a website's data after weeks without use, and with it the
           identity. Adding the app to the Home Screen avoids that.
@@ -87,6 +92,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           </li>
           <li>Never: names, contact data, IP addresses, positions or location history.</li>
         </ul>
+        <p>
+          Today the app reads your sharing settings back from the server. Before positions are
+          shared, they will be decided on this phone, so the server can never make you share more
+          than you chose.
+        </p>
       </details>
 
       <details>
@@ -102,8 +112,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             differs every time, so two of your invitations cannot be linked.
           </li>
           <li>
-            <em>Planned:</em> positions, encrypted on this phone for each friend. The server passes
-            them on but cannot read them.
+            <em>Planned:</em> positions, encrypted on this phone for each friend, with keys that
+            change every 12 hours. All the same size, sent at a steady rate while you share. The
+            server passes them on but cannot read them.
           </li>
         </ul>
       </details>
@@ -120,6 +131,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           They see where you are, how exact, and how old it is; with <em>approximate</em> only the
           room or area, reduced on your phone before it leaves. Never a history. Stopping or
           removing a friend takes effect at once.
+        </p>
+        <p>
+          A friend's position is what their phone reports; someone could send a false one about
+          themselves.
         </p>
       </details>
 
@@ -157,6 +172,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             people you trust; <em>approximate</em> helps when in doubt.
           </li>
         </ul>
+      </details>
+
+      <details>
+        <summary>What encryption cannot protect</summary>
+        <p>
+          <strong>The app's code.</strong> This is a website: whoever controls the code your browser
+          loads (the operator, the host, or someone who broke into them) could ship a version that
+          reads your keys. <em>Planned:</em> separate hosting, published checksums of each release,
+          strict browser security settings, and keys that change every 12 hours.
+        </p>
+        <p>
+          <strong>A stolen or seized phone.</strong> Whoever has it unlocked gets your keys, your
+          friend list with the names you gave, and your position, and can see what friends share
+          with you until they remove you. <em>Planned:</em> a revocation code you keep elsewhere,
+          and an optional app lock.
+        </p>
       </details>
 
       <details>
