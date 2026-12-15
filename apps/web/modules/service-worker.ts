@@ -20,7 +20,8 @@ async function listFiles(directory: string): Promise<string[]> {
 export default defineNuxtModule({
   meta: { name: 'event-map-service-worker' },
   setup(_options, nuxt) {
-    if (nuxt.options.dev) return;
+    // `nuxt prepare` (postinstall) also closes Nitro, but builds nothing.
+    if (nuxt.options.dev || nuxt.options._prepare) return;
     nuxt.hook('nitro:init', (nitro) => {
       nitro.hooks.hook('close', async () => {
         const publicDir = nitro.options.output.publicDir;
