@@ -1,0 +1,206 @@
+<script setup lang="ts">
+import type { VenueModel } from '@event-map/venue-model';
+import { buildVenueScene, palette, type Pick, type VenueScene } from '@event-map/venue-scene';
+import {
+  DirectionalLight,
+  HemisphereLight,
+  MathUtils,
+  PerspectiveCamera,
+  Raycaster,
+  Scene,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+  type Box3,
+} from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+
+const props = defineProps<{
+  model: VenueModel;
+  /** ID of the floor level to show (see `groupDisplayLevels`). */
+  levelId: string;
+  /** Draw lower levels translucent below the active one. */
+  showBelow: boolean;
+  selectedId: string | null;
+}>();
+
+const emit = defineEmits<{ pick: [pick: Pick | null] }>();
+
+const container = useTemplateRef<HTMLDivElement>('container');
+const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
+
+// Three.js objects are deliberately kept out of Vue's reactivity system.
+let renderer: WebGLRenderer | null = null;
+let camera: PerspectiveCamera | null = null;
+let controls: MapControls | null = null;
+let venue: VenueScene | null = null;
+let resizeObserver: ResizeObserver | null = null;
+const scene = new Scene();
+let frame = 0;
+
+/** Renders on demand only (camera moved, data changed), to save battery. */
+function requestRender() {
+  if (frame || !renderer || !camera) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    renderer!.render(scene, camera!);
+  });
+}
+
+function activeBounds(): Box3 | undefined {
+  return venue?.displayLevels.find((d) => d.id === props.levelId)?.bounds;
+}
+
+/** Looks at the whole active level from the south, at an angle. */
+function resetView() {
+  const bounds = activeBounds();
+  if (!bounds || !camera || !controls) return;
+  const center = bounds.getCenter(new Vector3());
+  center.y = bounds.min.y + 0.2;
+  const size = bounds.getSize(new Vector3());
+  const radius = Math.max(size.x, size.z / Math.min(camera.aspect, 1)) / 2;
+  const distance = (radius / Math.tan(MathUtils.degToRad(camera.fov / 2))) * 0.75;
+  camera.position.set(center.x, center.y + distance * 0.8, center.z + distance * 0.6);
+  controls.target.copy(center);
+  controls.update();
+  requestRender();
+}
+
+/** Keeps the camera's view direction when switching levels; only moves it vertically. */
+function followLevelHeight() {
+  const bounds = activeBounds();
+  if (!bounds || !camera || !controls) return;
+  const delta = bounds.min.y + 0.2 - controls.target.y;
+  camera.position.y += delta;
+  controls.target.y += delta;
+  controls.update();
+}
+
+function applyLevel() {
+  venue?.showLevel(props.levelId, { showBelow: props.showBelow });
+  requestRender();
+}
+
+function buildScene(model: VenueModel) {
+  if (venue) {
+    scene.remove(venue.root);
+    venue.dispose();
+  }
+  venue = buildVenueScene(model);
+  scene.add(venue.root);
+  applyLevel();
+  venue.select(props.selectedId);
+  resetView();
+}
+
+// Picking: a click is a pointer press and release without dragging.
+const pointerDown = new Vector2();
+const raycaster = new Raycaster();
+function onPointerDown(event: PointerEvent) {
+  pointerDown.set(event.clientX, event.clientY);
+}
+function onPointerUp(event: PointerEvent) {
+  if (!camera || !venue || !canvas.value) return;
+  if (pointerDown.distanceTo(new Vector2(event.clientX, event.clientY)) > 6) return;
+  const rect = canvas.value.getBoundingClientRect();
+  const ndc = new Vector2(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  raycaster.setFromCamera(ndc, camera);
+  emit('pick', venue.pick(raycaster));
+}
+
+onMounted(() => {
+  renderer = new WebGLRenderer({ canvas: canvas.value!, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  scene.background = null;
+  renderer.setClearColor(palette.background);
+
+  camera = new PerspectiveCamera(50, 1, 0.5, 5000);
+
+  scene.add(new HemisphereLight(0xffffff, 0x404050, 2.2));
+  const sun = new DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-1, 3, 2);
+  scene.add(sun);
+
+  controls = new MapControls(camera, canvas.value!);
+  controls.maxPolarAngle = MathUtils.degToRad(80);
+  controls.minDistance = 5;
+  controls.maxDistance = 1500;
+  controls.zoomToCursor = true;
+  controls.addEventListener('change', requestRender);
+
+  resizeObserver = new ResizeObserver(([entry]) => {
+    if (!entry || !renderer || !camera) return;
+    const { width, height } = entry.contentRect;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / Math.max(height, 1);
+    camera.updateProjectionMatrix();
+    requestRender();
+  });
+  resizeObserver.observe(container.value!);
+  const { width, height } = container.value!.getBoundingClientRect();
+  renderer.setSize(width, height, false);
+  camera.aspect = width / Math.max(height, 1);
+  camera.updateProjectionMatrix();
+
+  buildScene(props.model);
+});
+
+watch(
+  () => props.model,
+  (model) => buildScene(model),
+);
+watch(
+  () => props.levelId,
+  () => {
+    applyLevel();
+    followLevelHeight();
+  },
+);
+watch(() => props.showBelow, applyLevel);
+watch(
+  () => props.selectedId,
+  (id) => {
+    venue?.select(id);
+    requestRender();
+  },
+);
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame);
+  resizeObserver?.disconnect();
+  controls?.dispose();
+  venue?.dispose();
+  renderer?.dispose();
+});
+
+defineExpose({ resetView });
+</script>
+
+<template>
+  <div ref="container" class="viewer">
+    <canvas
+      ref="canvas"
+      class="canvas"
+      @pointerdown="onPointerDown"
+      @pointerup="onPointerUp"
+      @contextmenu.prevent
+    />
+  </div>
+</template>
+
+<style scoped>
+.viewer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+</style>
