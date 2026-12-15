@@ -9,3 +9,11 @@ export type { EncryptedLocationEnvelope } from './generated/EncryptedLocationEnv
 export type { RejectCode } from './generated/RejectCode.ts';
 export type { ServerMessage } from './generated/ServerMessage.ts';
 export { PROTOCOL_VERSION, parseServerMessage } from './parse.ts';
+export {
+  RelayClient,
+  reconnectDelayMs,
+  type RelayClientOptions,
+  type RelaySession,
+  type RelayState,
+  type WebSocketLike,
+} from './client.ts';
