@@ -311,12 +311,22 @@ Users should be able to:
 - Select rooms and POIs (raycasting).
 - See rooms and important areas.
 - Read the names of rooms, stages, assemblies and other places on the map (labels can be switched off).
+- Follow their own position in an over-the-shoulder view that turns with the phone (see "Follow view").
 - See their own position.
 - See the positions of friends.
 - Identify the floor on which a friend is located.
 - See approximate positioning accuracy.
 
 Provide sensible camera controls for touchscreens and desktop input.
+
+#### Follow view
+
+- A button in the level bar switches to a third-person view: the camera is behind and above the own position and looks the way the user looks. It shows the own position's floor and follows it when the position moves. Pinch or the mouse wheel changes the distance; dragging up or down tilts the camera between 10° above the horizon (to see far ahead) and 75° (looking down). A one-finger drag locks to its main direction after 8 px, so turning and tilting do not mix.
+- **Heading** comes from the device orientation sensors: the direction the phone points, which is its top edge when it lies flat and its back camera when it is held upright, blended in between, so lifting the phone does not turn the view. Android delivers absolute orientation (`deviceorientationabsolute`). On iOS `alpha` has an arbitrary zero and `webkitCompassHeading` only follows the top edge, so the app calibrates the `alpha` frame against the compass while the phone is roughly flat. The heading is smoothed (time constant 0.15 s) and drawn as a beam in front of the own marker.
+- iOS asks for permission (from the tap that starts the view). The sensors need HTTPS. Without a compass, or when access is denied, dragging sideways turns the view.
+- **Correction:** the compass is often wrong indoors (steel structures) and the venue map need not be drawn north-up, so dragging sideways while the compass is active adds a per-venue correction. It is stored on the device (`localStorage`) and can be reset.
+- **Privacy:** the heading is only kept in memory while the view is on. It is never stored, shared with friends or sent anywhere; the stored correction says nothing about where the user is.
+- The own position is still set manually, so the view turns with the user but does not move with them; walking needs real positioning (see "Real-world positioning").
 
 ### Visual requirements
 

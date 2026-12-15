@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { angleDifference, lerpAngle } from '@event-map/positioning';
 import type { Point2D, VenueModel } from '@event-map/venue-model';
 import {
   buildVenueScene,
@@ -43,9 +44,19 @@ const props = defineProps<{
   placing: boolean;
   /** Show location names on the map. */
   labels: boolean;
+  /**
+   * Follow view: the camera stays behind the own position and looks the way the user looks
+   * (see `setHeading`). Dragging sideways emits `turn`; pinching or the wheel zooms.
+   */
+  follow: boolean;
 }>();
 
-const emit = defineEmits<{ pick: [pick: Pick | null]; place: [hit: FloorPick] }>();
+const emit = defineEmits<{
+  pick: [pick: Pick | null];
+  place: [hit: FloorPick];
+  /** Degrees to add to the heading (follow view: the user dragged sideways). */
+  turn: [degrees: number];
+}>();
 
 const container = useTemplateRef<HTMLDivElement>('container');
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
@@ -61,17 +72,100 @@ const scene = new Scene();
 const placedLabels = shallowRef<PlacedLabel[]>([]);
 let frame = 0;
 
+const FOLLOW = {
+  /** Camera angle above the horizon: low to see far ahead, high to look down. */
+  pitch: 32,
+  minPitch: 10,
+  maxPitch: 75,
+  /** The camera looks at a point this far ahead of the user (metres). */
+  lookAhead: 6,
+  /** Eye height above the floor (metres). */
+  eyeHeight: 1.6,
+  minDistance: 5,
+  maxDistance: 80,
+  /** Degrees per dragged pixel. */
+  turnPerPixel: 0.3,
+  pitchPerPixel: 0.25,
+  /** A drag decides between turning and tilting after moving this far (pixels). */
+  axisThreshold: 8,
+  /** Time constant of the heading smoothing (seconds): sensors are noisy. */
+  smoothing: 0.15,
+};
+let followDistance = 16;
+let followPitch = FOLLOW.pitch;
+/** Heading as last given (degrees clockwise from map north), and as currently shown. */
+let targetHeading: number | null = null;
+let shownHeading: number | null = null;
+let lastFrame = 0;
+
 /** Renders on demand only (camera moved, data changed), to save battery. */
 function requestRender() {
   if (frame || !renderer || !camera) return;
-  frame = requestAnimationFrame(() => {
+  frame = requestAnimationFrame((now) => {
     frame = 0;
-    // Person markers grow when zoomed out (1× up close, at most 6×).
+    const animating = advanceHeading(now);
+    if (props.follow) placeFollowCamera();
+    // Person markers grow when zoomed out (1× up close, at most 6×). In the follow view the
+    // own marker is right in front of the camera: smaller, so that it does not block the view.
     const distance = controls ? camera!.position.distanceTo(controls.target) : 0;
-    venue?.setMarkerScale(Math.min(6, Math.max(1, distance / 50)));
+    venue?.setMarkerScale(
+      props.follow
+        ? MathUtils.clamp(followDistance / 40, 0.4, 2)
+        : Math.min(6, Math.max(1, distance / 50)),
+    );
     renderer!.render(scene, camera!);
     updateLabels();
+    if (animating) requestRender();
   });
+}
+
+/** Eases the shown heading towards the target; true while it still moves. */
+function advanceHeading(now: number): boolean {
+  const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
+  lastFrame = now;
+  if (targetHeading === null) {
+    shownHeading = null;
+  } else if (shownHeading === null) {
+    shownHeading = targetHeading;
+  } else {
+    shownHeading = lerpAngle(shownHeading, targetHeading, 1 - Math.exp(-dt / FOLLOW.smoothing));
+    if (Math.abs(angleDifference(shownHeading, targetHeading)) < 0.05) shownHeading = targetHeading;
+  }
+  venue?.setOwnHeading(shownHeading);
+  const moving = shownHeading !== targetHeading;
+  if (!moving) lastFrame = 0;
+  return moving;
+}
+
+/** Behind and above the own position, looking ahead along the heading. */
+function placeFollowCamera() {
+  const own = props.ownPosition;
+  if (!own || !venue || !camera || !controls) return;
+  const heading = MathUtils.degToRad(shownHeading ?? cameraHeading());
+  const forward = new Vector3(Math.sin(heading), 0, -Math.cos(heading)); // north = -z
+  const eye = venue.worldPosition(own.levelId, own.point);
+  eye.y += FOLLOW.eyeHeight;
+  const look = eye.clone().addScaledVector(forward, FOLLOW.lookAhead);
+  camera.position
+    .copy(eye)
+    .addScaledVector(forward, -followDistance * Math.cos(MathUtils.degToRad(followPitch)))
+    .setY(eye.y + followDistance * Math.sin(MathUtils.degToRad(followPitch)));
+  camera.lookAt(look);
+  controls.target.copy(look);
+}
+
+/** The direction the camera looks in, as a heading (degrees clockwise from map north). */
+function cameraHeading(): number {
+  if (!camera || !controls) return 0;
+  const dx = controls.target.x - camera.position.x;
+  const dz = controls.target.z - camera.position.z;
+  return (MathUtils.radToDeg(Math.atan2(dx, -dz)) + 360) % 360;
+}
+
+/** Sets which way the user looks (null: unknown). Shown on the own marker and in follow. */
+function setHeading(degrees: number | null) {
+  targetHeading = degrees;
+  requestRender();
 }
 
 function updateLabels() {
@@ -135,17 +229,82 @@ function buildScene(model: VenueModel) {
   venue.setRoute(props.route);
   venue.setFriends(props.friends);
   venue.select(props.selectedId);
+  shownHeading = null;
   resetView();
 }
 
 // Picking: a click is a pointer press and release without dragging.
 const pointerDown = new Vector2();
 const raycaster = new Raycaster();
+/**
+ * Follow view gestures: pointers currently down, whether this gesture was a pinch, and the
+ * axis a one-finger drag locked to (sideways turns, up and down tilts).
+ */
+const pointers = new Map<number, Vector2>();
+let pinched = false;
+let dragAxis: 'x' | 'y' | null = null;
 function onPointerDown(event: PointerEvent) {
   pointerDown.set(event.clientX, event.clientY);
+  if (!props.follow) return;
+  if (pointers.size === 0) {
+    pinched = false;
+    dragAxis = null;
+  }
+  pointers.set(event.pointerId, new Vector2(event.clientX, event.clientY));
+  if (pointers.size > 1) pinched = true;
+  try {
+    canvas.value?.setPointerCapture(event.pointerId); // keep the drag when leaving the canvas
+  } catch {
+    // The pointer is already gone (for example a very short tap).
+  }
+}
+function onPointerMove(event: PointerEvent) {
+  const last = pointers.get(event.pointerId);
+  if (!props.follow || !last) return;
+  const current = new Vector2(event.clientX, event.clientY);
+  if (pointers.size === 1 && !pinched) {
+    if (!dragAxis) {
+      const dx = Math.abs(current.x - pointerDown.x);
+      const dy = Math.abs(current.y - pointerDown.y);
+      if (Math.max(dx, dy) < FOLLOW.axisThreshold) return; // keep `last` at the start
+      dragAxis = dx >= dy ? 'x' : 'y';
+    }
+    if (dragAxis === 'x') {
+      // Dragging the world sideways: to the right turns the view to the left.
+      const dx = current.x - last.x;
+      if (dx) emit('turn', -dx * FOLLOW.turnPerPixel);
+    } else {
+      // Dragging up lowers the camera towards the horizon, to see further ahead.
+      const dy = current.y - last.y;
+      followPitch = MathUtils.clamp(
+        followPitch + dy * FOLLOW.pitchPerPixel,
+        FOLLOW.minPitch,
+        FOLLOW.maxPitch,
+      );
+      requestRender();
+    }
+  } else if (pointers.size === 2) {
+    const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)![1];
+    const before = last.distanceTo(other);
+    const after = current.distanceTo(other);
+    if (before > 0 && after > 0) zoomFollow(before / after);
+  }
+  last.copy(current);
+}
+function zoomFollow(factor: number) {
+  followDistance = MathUtils.clamp(followDistance * factor, FOLLOW.minDistance, FOLLOW.maxDistance);
+  requestRender();
+}
+function onWheel(event: WheelEvent) {
+  if (!props.follow) return;
+  event.preventDefault();
+  zoomFollow(Math.exp(event.deltaY * 0.0015));
 }
 function onPointerUp(event: PointerEvent) {
+  const wasPinch = pinched;
+  pointers.delete(event.pointerId);
   if (!camera || !venue || !canvas.value) return;
+  if (wasPinch) return;
   if (pointerDown.distanceTo(new Vector2(event.clientX, event.clientY)) > 6) return;
   const rect = canvas.value.getBoundingClientRect();
   const ndc = new Vector2(
@@ -212,6 +371,17 @@ watch(
 watch(() => props.showBelow, applyLevel);
 watch(() => props.labels, requestRender);
 watch(
+  () => props.follow,
+  (follow) => {
+    if (!controls) return;
+    pointers.clear();
+    // In follow view the camera is placed every frame; map gestures would fight it.
+    controls.enabled = !follow;
+    if (!follow) controls.update();
+    requestRender();
+  },
+);
+watch(
   () => props.selectedId,
   (id) => {
     venue?.select(id);
@@ -269,7 +439,7 @@ function focusOn(levelId: string, point: Point2D) {
   requestRender();
 }
 
-defineExpose({ resetView, focusOn });
+defineExpose({ resetView, focusOn, setHeading, cameraHeading });
 </script>
 
 <template>
@@ -279,7 +449,10 @@ defineExpose({ resetView, focusOn });
       class="canvas"
       :class="{ placing }"
       @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
       @pointerup="onPointerUp"
+      @pointercancel="pointers.delete($event.pointerId)"
+      @wheel="onWheel"
       @contextmenu.prevent
     />
     <div class="labels" aria-hidden="true">

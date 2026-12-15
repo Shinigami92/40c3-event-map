@@ -15,7 +15,7 @@ import {
   type Point2D,
   type VenueModel,
 } from '@event-map/venue-model';
-import { isPossiblyOutdated } from '@event-map/positioning';
+import { angleDifference, isPossiblyOutdated, normalizeDegrees } from '@event-map/positioning';
 import {
   buildLandmarks,
   buildNavGrid,
@@ -58,12 +58,73 @@ const clockPanelOpen = ref(false);
 const viewer = useTemplateRef<{
   resetView(): void;
   focusOn(levelId: string, point: [number, number]): void;
+  setHeading(degrees: number | null): void;
+  cameraHeading(): number;
 }>('viewer');
 const clock = useEventClock();
 
 // ---------------------------------------------------------------------------- own position
 
 const own = useManualPosition();
+
+// ---------------------------------------------------------------------------- follow view
+
+/*
+ * Over-the-shoulder view from the own position, turning with the phone's compass. Without a
+ * compass (desktop, denied, no HTTPS) dragging sideways turns the view instead; with one,
+ * dragging corrects the compass (indoors it is often off), and the correction is kept.
+ */
+const following = ref(false);
+const deviceHeading = useDeviceHeading();
+const compassCorrection = useCompassCorrection(() => model.value?.id);
+/** Heading set by dragging, when there is no compass. */
+const manualHeading = ref(0);
+const viewHeading = computed<number | null>(() => {
+  const compass = deviceHeading.heading.value;
+  if (compass !== null) return normalizeDegrees(compass + compassCorrection.value);
+  return following.value ? manualHeading.value : null;
+});
+watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
+
+function startFollowing() {
+  const position = own.position.value;
+  if (!position) return;
+  deviceHeading.start(); // first: iOS only asks for permission within the tap
+  manualHeading.value = viewer.value?.cameraHeading() ?? 0;
+  levelId.value = floorIdOf(position.levelId);
+  following.value = true;
+}
+function stopFollowing() {
+  following.value = false;
+  deviceHeading.stop();
+}
+function onTurn(degrees: number) {
+  if (deviceHeading.heading.value !== null) {
+    compassCorrection.value = angleDifference(0, compassCorrection.value + degrees);
+  } else {
+    manualHeading.value = normalizeDegrees(manualHeading.value + degrees);
+  }
+}
+watch(
+  () => own.position.value,
+  (position) => {
+    if (!following.value) return;
+    if (!position) stopFollowing();
+    else levelId.value = floorIdOf(position.levelId);
+  },
+);
+const followHint = computed(() => {
+  switch (deviceHeading.status.value) {
+    case 'starting':
+      return 'Starting the compass…';
+    case 'active':
+      return 'Turn around to look around. Drag up or down to tilt, sideways if the direction is off (the compass is often off indoors).';
+    case 'denied':
+      return 'Compass access was denied. Drag sideways to turn, up or down to tilt.';
+    default:
+      return 'No compass here (it needs a phone and HTTPS). Drag sideways to turn, up or down to tilt.';
+  }
+});
 const realNow = useRealTime();
 /** Placement mode: the next tap on the floor sets the user's position. */
 const placing = ref(false);
@@ -464,6 +525,7 @@ function onPick(pick: Pick | null) {
 }
 
 function selectLevel(id: string) {
+  if (following.value && id !== levelId.value) stopFollowing();
   levelId.value = id;
   selectedLocationId.value = null;
   selectedEvent.value = null;
@@ -591,7 +653,9 @@ onMounted(async () => {
       :route="routeDisplay"
       :friends="friendMarkers"
       :placing="placing"
+      :follow="following"
       @pick="onPick"
+      @turn="onTurn"
       @place="onPlace"
     />
 
@@ -769,7 +833,28 @@ onMounted(async () => {
       >
         Aa
       </button>
-      <button title="Reset view" @click="viewer?.resetView()">⌖</button>
+      <button
+        :class="{ active: following }"
+        :aria-pressed="following"
+        :disabled="!own.position.value"
+        :title="
+          own.position.value
+            ? 'Follow: look around from your position'
+            : 'Follow: set your position first'
+        "
+        @click="following ? stopFollowing() : startFollowing()"
+      >
+        🧭
+      </button>
+      <button
+        title="Reset view"
+        @click="
+          stopFollowing();
+          viewer?.resetView();
+        "
+      >
+        ⌖
+      </button>
     </nav>
 
     <div v-if="placing" class="panel banner" role="status">
@@ -832,6 +917,18 @@ onMounted(async () => {
         @accuracy="own.setAccuracy"
       />
     </section>
+
+    <div v-else-if="following" class="panel banner follow" role="status">
+      <span>{{ followHint }}</span>
+      <button
+        v-if="deviceHeading.status.value === 'active' && compassCorrection !== 0"
+        title="Forget the dragged correction"
+        @click="compassCorrection = 0"
+      >
+        Reset
+      </button>
+      <button @click="stopFollowing">Exit</button>
+    </div>
   </main>
 </template>
 
@@ -1041,6 +1138,13 @@ body,
   justify-content: space-between;
   border-color: rgb(43 140 255 / 0.7);
   z-index: 3;
+}
+.banner.follow {
+  font-size: 0.85rem;
+}
+.levels button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .banner button {
   border: 1px solid rgb(255 255 255 / 0.2);

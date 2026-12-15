@@ -70,7 +70,9 @@ const CONTEXT_OPACITY = 0.15;
 const LABEL_HEIGHT = 0.5;
 const PIN = { radius: 1.6, height: 4, hover: 1 } as const;
 /** Own position: a dot above the floor and the accuracy circle on it. */
-const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07 } as const;
+const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07, beam: 4 } as const;
+/** Opening angle of the heading beam. */
+const BEAM_WIDTH = (70 * Math.PI) / 180;
 /** Friends: a dot on a stick, so that they never look like the own position. */
 const FRIEND = { radius: 0.9, height: 2.2, stick: 0.12, circleLayer: 0.075 } as const;
 
@@ -173,6 +175,11 @@ export interface VenueScene {
   pickFloor(raycaster: Raycaster): FloorPick | null;
   /** Shows or hides the user's own position. */
   setOwnPosition(marker: OwnPositionMarker | null): void;
+  /**
+   * Shows which way the user is looking (degrees clockwise from map north) as a beam on the
+   * floor in front of the own marker, or hides it.
+   */
+  setOwnHeading(degrees: number | null): void;
   /** Replaces the friend markers (cheap to call often: objects are reused by ID). */
   setFriends(markers: readonly FriendMarker[]): void;
   /**
@@ -442,7 +449,19 @@ export function buildVenueScene(model: VenueModel): VenueScene {
   const selfCircle = new Mesh(selfGeometries.circle, selfMaterials.circle);
   const selfRing = new Mesh(selfGeometries.ring, selfMaterials.ring);
   for (const mesh of [selfCircle, selfRing]) mesh.position.z = SELF.circleLayer;
-  self.add(selfCircle, selfRing, selfBase, selfDot);
+  // Heading beam: a translucent sector pointing along +y (north) before rotation.
+  const beamGeometry = new CircleGeometry(SELF.beam, 24, Math.PI / 2 - BEAM_WIDTH / 2, BEAM_WIDTH);
+  geometries.push(beamGeometry);
+  const beamMaterial = new MeshBasicMaterial({
+    color: palette.self,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
+  const selfBeam = new Mesh(beamGeometry, beamMaterial);
+  selfBeam.position.z = SELF.circleLayer + 0.005;
+  selfBeam.visible = false;
+  self.add(selfCircle, selfRing, selfBeam, selfBase, selfDot);
   let selfLevelId: string | null = null;
 
   // Friends: one group per friend, reused between updates.
@@ -822,7 +841,12 @@ export function buildVenueScene(model: VenueModel): VenueScene {
         mesh.scale.setScalar(Math.max(marker.accuracyMeters, SELF.radius * 1.5));
       }
       const color = marker.outdated ? palette.selfOutdated : palette.self;
-      for (const material of [selfMaterials.dot, selfMaterials.circle, selfMaterials.ring]) {
+      for (const material of [
+        selfMaterials.dot,
+        selfMaterials.circle,
+        selfMaterials.ring,
+        beamMaterial,
+      ]) {
         material.color.setHex(color);
       }
       p.plan.add(self);
@@ -830,7 +854,15 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       self.updateMatrixWorld(true);
     },
 
+    setOwnHeading(degrees) {
+      selfBeam.visible = degrees !== null;
+      // Clockwise from north in a plan with y = north: a negative rotation around z.
+      if (degrees !== null) selfBeam.rotation.z = -degrees * (Math.PI / 180);
+      selfBeam.updateMatrixWorld();
+    },
+
     dispose() {
+      beamMaterial.dispose();
       for (const geometry of geometries) geometry.dispose();
       for (const p of parts.values()) {
         for (const m of p.materials) m.dispose();

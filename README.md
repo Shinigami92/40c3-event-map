@@ -46,6 +46,10 @@ pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
 ```
 
+### On a phone
+
+The compass (follow view, 🧭 in the level bar) needs HTTPS. `pnpm dev:web:phone` serves the app to your local network over HTTPS with a self-signed certificate; open the printed network URL (`https://<your computer's IP>:3040`) on the phone, which must be on the same Wi-Fi. The browser warns about the certificate once; on iOS tap "Show Details" and "visit this website". iOS asks for motion and orientation access when you turn the follow view on. The dev server is then reachable by everyone on that network, so stop it when you are done.
+
 ## Web app URL parameters
 
 - `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The clock button in the header changes it.
