@@ -61,6 +61,8 @@ pub enum Record {
     Friendship(FriendshipRecord),
     /// The friendship ended: delete it.
     NoFriendship(Uuid, Uuid),
+    /// The identity was deleted; its friendships go with it.
+    NoIdentity(Uuid),
 }
 
 /// Durable state loaded at startup.
@@ -320,7 +322,9 @@ impl Inner {
         let registered = |id: &Uuid| self.identities.get(id).and_then(|s| s.keys).is_some();
         match key {
             DirtyKey::Identity(id) => {
-                let state = self.identities.get(&id)?;
+                let Some(state) = self.identities.get(&id) else {
+                    return Some(Record::NoIdentity(id));
+                };
                 Some(Record::Identity(IdentityRecord {
                     id,
                     keys: state.keys?,
@@ -350,6 +354,22 @@ impl Inner {
                 }))
             }
         }
+    }
+
+    /// Removes a friendship with its verifications and permissions, and tells both sides
+    /// what they can no longer see.
+    fn end_friendship(&mut self, a: Uuid, b: Uuid) -> bool {
+        let before = self.visibility(a, b);
+        if self.friendships.remove(&pair(a, b)).is_none() {
+            return false;
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            self.permissions.remove(&(x, y));
+            self.verifications.remove(&(x, y));
+        }
+        self.mark_friendship(a, b);
+        self.announce_changes(a, b, before);
+        true
     }
 
     /// Authorization conditions 1–3 of SPEC.md §11 (4–6 are checked by the caller).
@@ -932,17 +952,31 @@ impl Hub {
     /// Ends a friendship. Delivery stops at once and held positions are deleted (SPEC.md
     /// §10, "Friendship management").
     pub fn unfriend(&self, identity: Uuid, friend: Uuid) -> bool {
+        self.lock().end_friendship(identity, friend)
+    }
+
+    /// Deletes an identity for good, at its owner's request: its friendships end (friends
+    /// are told at once, as when unfriended), held positions in both directions, open
+    /// invitations, sign-in sessions and connections go, and so does its database row.
+    pub fn delete_identity(&self, id: Uuid) -> bool {
         let mut inner = self.lock();
-        let before = inner.visibility(identity, friend);
-        if inner.friendships.remove(&pair(identity, friend)).is_none() {
+        if !inner.identities.contains_key(&id) {
             return false;
         }
-        for (a, b) in [(identity, friend), (friend, identity)] {
-            inner.permissions.remove(&(a, b));
-            inner.verifications.remove(&(a, b));
+        for friend in inner.friends_of(id) {
+            inner.end_friendship(id, friend);
         }
-        inner.mark_friendship(identity, friend);
-        inner.announce_changes(identity, friend, before);
+        inner
+            .held
+            .retain(|&(sender, recipient), _| sender != id && recipient != id);
+        inner
+            .invitations
+            .retain(|_, invitation| invitation.inviter != id && invitation.redeemer != Some(id));
+        inner.auth.retain(|_, session| session.identity_id != id);
+        inner.redeem_buckets.remove(&id);
+        // Dropping the state drops its connections' outboxes, which closes the sockets.
+        inner.identities.remove(&id);
+        inner.mark(DirtyKey::Identity(id));
         true
     }
 
@@ -1630,6 +1664,33 @@ mod tests {
         send(&hub, &alice, vec![envelope(&alice, bob.id, 2)]);
         assert!(bob.locations().is_empty());
         assert!(!hub.unfriend(bob.id, alice.id));
+    }
+
+    #[tokio::test]
+    async fn deleting_an_identity_ends_everything_it_had() {
+        let (hub, alice, mut bob, _) = setup();
+        let token = hub.issue_session(alice.id).unwrap();
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
+        send(&hub, &bob, vec![envelope(&bob, alice.id, 1)]);
+        bob.drain();
+        assert_eq!(hub.held_count(), 2);
+
+        assert!(hub.delete_identity(alice.id));
+        assert_eq!(hub.held_count(), 0);
+        assert_eq!(
+            bob.drain(),
+            vec![S::SharingStopped {
+                identity_id: alice.id
+            }]
+        );
+        assert!(hub.friends(bob.id).is_empty());
+        assert_eq!(hub.authenticate(&token), None);
+        assert_eq!(hub.identity_keys(alice.id), None);
+        // Its connection's outbox is gone, which closes the socket.
+        let mut alice = alice;
+        alice.drain();
+        assert!(alice.rx.recv().await.is_none());
+        assert!(!hub.delete_identity(alice.id));
     }
 
     #[tokio::test]

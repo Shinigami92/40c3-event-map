@@ -172,3 +172,53 @@ async fn identities_without_keys_are_not_stored() {
     store.migrate().await.unwrap();
     db.drop_schema().await;
 }
+
+#[tokio::test]
+async fn deleting_an_identity_deletes_its_row_and_friendships() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let (alice, bob, carol) = (register(&hub, 1), register(&hub, 2), register(&hub, 3));
+    hub.befriend(alice, bob, true);
+    hub.befriend(bob, carol, true);
+    store::flush(&hub, &store).await.unwrap();
+    assert!(hub.delete_identity(bob));
+    store::flush(&hub, &store).await.unwrap();
+    let snapshot = store.load().await.unwrap();
+    let ids: Vec<Uuid> = snapshot.identities.iter().map(|i| i.id).collect();
+    assert_eq!(ids.len(), 2);
+    assert!(!ids.contains(&bob));
+    assert!(snapshot.friendships.is_empty());
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+async fn one_owner_at_a_time_and_delete_all() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let owner = store.claim().await.unwrap();
+    // A second server (or the delete command) on the same tables is refused.
+    let other = db.store().await;
+    assert!(matches!(other.claim().await, Err(store::ClaimError::InUse)));
+    register(&hub, 1);
+    let (alice, bob) = (register(&hub, 2), register(&hub, 3));
+    hub.befriend(alice, bob, true);
+    store::flush(&hub, &store).await.unwrap();
+    drop(owner);
+    // Released when the owner goes away (its connection closes).
+    let mut claimed = None;
+    for _ in 0..50 {
+        if let Ok(ownership) = other.claim().await {
+            claimed = Some(ownership);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(claimed.is_some());
+    assert_eq!(other.delete_all().await.unwrap(), (3, 1));
+    assert_eq!(other.load().await.unwrap(), Default::default());
+    db.drop_schema().await;
+}

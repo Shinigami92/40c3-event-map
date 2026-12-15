@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -36,6 +36,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
+        .route("/auth/identity", delete(delete_identity))
         .route("/auth/session", get(session))
 }
 
@@ -221,6 +222,26 @@ async fn logout(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar)
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
         hub.revoke_session(cookie.value());
     }
+    let removal = Cookie::build((SESSION_COOKIE, "")).path("/").build();
+    (jar.remove(removal), StatusCode::NO_CONTENT).into_response()
+}
+
+/// Deletes the signed-in identity on the server for good (`Hub::delete_identity`). The app
+/// deletes the keys on the device afterwards.
+async fn delete_identity(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> Response {
+    if let Err(status) = check_request(&hub, &headers) {
+        return status.into_response();
+    }
+    let identity_id = match session_identity(&hub, &jar) {
+        Ok(identity_id) => identity_id,
+        Err(status) => return status.into_response(),
+    };
+    hub.delete_identity(identity_id);
+    tracing::info!("identity deleted by its owner");
     let removal = Cookie::build((SESSION_COOKIE, "")).path("/").build();
     (jar.remove(removal), StatusCode::NO_CONTENT).into_response()
 }

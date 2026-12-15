@@ -676,3 +676,58 @@ async fn permissions_and_the_global_switch() {
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     assert_eq!(hub.sharing(alice.id), Some(false));
 }
+
+#[tokio::test]
+async fn deleting_an_identity() {
+    let (hub, app) = app();
+    let (alice, bob) = (Identity::new(50), Identity::new(51));
+    let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+    assert!(hub.befriend(alice.id, bob.id, true));
+    let invitation = as_user(&app, &a, "POST", "/invitations", None).await;
+    let code = invitation.body["code"].as_str().unwrap().to_owned();
+
+    // Needs the CSRF header and a session.
+    let forged = call_with(
+        &app,
+        "DELETE",
+        "/auth/identity",
+        None,
+        false,
+        ORIGIN,
+        Some(&a),
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let anonymous = call(&app, "DELETE", "/auth/identity", None, true).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    assert!(hub.identity_keys(alice.id).is_some());
+
+    let deleted = as_user(&app, &a, "DELETE", "/auth/identity", None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert!(
+        deleted
+            .cookie
+            .unwrap()
+            .starts_with(&format!("{SESSION_COOKIE}=;"))
+    );
+    assert_eq!(hub.identity_keys(alice.id), None);
+    assert_eq!(
+        as_user(&app, &a, "GET", "/auth/session", None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        as_user(&app, &b, "GET", "/friends", None).await.body,
+        json!([])
+    );
+    // Its open invitation went with it.
+    let redeem = json!({ "code": code });
+    let redeemed = as_user(&app, &b, "POST", "/invitations/redeem", Some(redeem)).await;
+    assert_eq!(redeemed.status, StatusCode::NOT_FOUND);
+
+    // Signing in with the old key no longer works.
+    let (challenge_id, nonce) = challenge(&app).await;
+    let signature = alice.key.sign(&login_message(ORIGIN, &nonce, alice.id));
+    let body = json!({ "identityId": alice.id, "challengeId": challenge_id, "signature": b64(&signature.to_bytes()) });
+    let login = call(&app, "POST", "/auth/login", Some(body), true).await;
+    assert_eq!(login.status, StatusCode::UNAUTHORIZED);
+}

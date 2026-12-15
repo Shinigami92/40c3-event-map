@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{Postgres, Row, Transaction};
 use tokio::sync::{Mutex, Notify};
@@ -20,6 +21,44 @@ use crate::hub::{
 use crate::protocol::LocationPrecision;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Session-level advisory lock held by whoever owns the data: the running server, or the
+/// command deleting it. Memory is authoritative, so two servers on the same tables would
+/// overwrite each other's changes. Keyed by this constant and the schema, as the tables
+/// are.
+const OWNER_LOCK: i32 = 0x6576_6d61; // "evma"
+
+/// Holds the owner lock until dropped (the connection closes, PostgreSQL releases it).
+pub struct Ownership {
+    _connection: PoolConnection<Postgres>,
+}
+
+pub enum ClaimError {
+    /// Another server or command holds the lock.
+    InUse,
+    Database(sqlx::Error),
+}
+
+impl std::fmt::Display for ClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InUse => write!(
+                f,
+                "another event-map-server (or delete-all-data) is using this database"
+            ),
+            Self::Database(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+// `main` prints errors with Debug: show the sentence, not the variant.
+impl std::fmt::Debug for ClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for ClaimError {}
 
 #[derive(Clone)]
 pub struct Store {
@@ -81,6 +120,42 @@ impl Store {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// Takes the owner lock, or fails at once if someone else holds it.
+    pub async fn claim(&self) -> Result<Ownership, ClaimError> {
+        let mut connection = self.pool.acquire().await.map_err(ClaimError::Database)?;
+        let acquired: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_lock($1, hashtext(current_schema()))")
+                .bind(OWNER_LOCK)
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(ClaimError::Database)?;
+        if acquired {
+            // Never back into the pool: closing the connection is what releases the lock.
+            connection.close_on_drop();
+            Ok(Ownership {
+                _connection: connection,
+            })
+        } else {
+            Err(ClaimError::InUse)
+        }
+    }
+
+    /// Deletes every identity and friendship (SPEC.md §15, "Event shutdown"). Returns the
+    /// numbers of identities and friendships deleted. The caller must hold the owner lock.
+    pub async fn delete_all(&self) -> Result<(u64, u64), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let friendships = sqlx::query("DELETE FROM friendships")
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        let identities = sqlx::query("DELETE FROM identities")
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok((identities, friendships))
     }
 
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
@@ -185,6 +260,13 @@ async fn write_record(
             .bind(precision_text(pb.location_precision))
             .execute(&mut **tx)
             .await?;
+        }
+        Record::NoIdentity(id) => {
+            // Its friendships are deleted with it (ON DELETE CASCADE).
+            sqlx::query("DELETE FROM identities WHERE id = $1")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
         }
         Record::NoFriendship(a, b) => {
             sqlx::query("DELETE FROM friendships WHERE identity_a = $1 AND identity_b = $2")

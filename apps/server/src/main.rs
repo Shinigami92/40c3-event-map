@@ -14,6 +14,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
+    if std::env::args().nth(1).as_deref() == Some("delete-all-data") {
+        return delete_all_data().await;
+    }
+
     let addr: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()?;
@@ -26,6 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (hub, store) = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.is_empty() => {
             let store = Store::connect(&url).await?;
+            let ownership = store.claim().await?;
             if std::env::var("RUN_MIGRATIONS").as_deref() != Ok("false") {
                 store.migrate().await?;
             }
@@ -38,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (hub, notify) = Hub::with_snapshot(config, snapshot);
             let hub = Arc::new(hub);
             let writer = tokio::spawn(store::persist_loop(Arc::clone(&hub), store.clone(), notify));
-            (hub, Some((store, writer)))
+            (hub, Some((store, writer, ownership)))
         }
         _ => {
             tracing::warn!("no DATABASE_URL: identities and friendships are lost on restart");
@@ -53,9 +58,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     sweeper.abort();
-    if let Some((store, writer)) = store {
+    if let Some((store, writer, ownership)) = store {
         store::flush_before_exit(&hub, &store, writer, Duration::from_secs(10)).await;
+        drop(ownership);
     }
+    Ok(())
+}
+
+/// `event-map-server delete-all-data --yes`: deletes every identity and friendship, for
+/// the end of the event (SPEC.md §15, "Event shutdown"). Refuses while a server runs on
+/// the database, which would otherwise write its memory back.
+async fn delete_all_data() -> Result<(), Box<dyn std::error::Error>> {
+    let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
+    if std::env::args().nth(2).as_deref() != Some("--yes") {
+        eprintln!(
+            "This deletes every identity and friendship in the database for good.\n\
+             Stop the server first, then run: event-map-server delete-all-data --yes"
+        );
+        std::process::exit(2);
+    }
+    let store = Store::connect(&url).await?;
+    let _ownership = store.claim().await?;
+    let (identities, friendships) = store.delete_all().await?;
+    println!("Deleted {identities} identities and {friendships} friendships.");
     Ok(())
 }
 
