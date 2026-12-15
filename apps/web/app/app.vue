@@ -10,10 +10,13 @@ import {
   type ScheduleEvent,
 } from '@event-map/schedule';
 import { buildLocationIndex, validateVenueModel, type VenueModel } from '@event-map/venue-model';
+import { isPossiblyOutdated } from '@event-map/positioning';
 import {
   groupDisplayLevels,
   pickLocationId,
   type EventMarker,
+  type FloorPick,
+  type OwnPositionMarker,
   type Pick,
 } from '@event-map/venue-scene';
 
@@ -40,6 +43,15 @@ const viewer = useTemplateRef<{
   focusOn(levelId: string, point: [number, number]): void;
 }>('viewer');
 const clock = useEventClock();
+
+// ---------------------------------------------------------------------------- own position
+
+const own = useManualPosition();
+const realNow = useRealTime();
+/** Placement mode: the next tap on the floor sets the user's position. */
+const placing = ref(false);
+const selfSelected = ref(false);
+const placedOffFloor = ref(false);
 
 // ---------------------------------------------------------------------------- venue
 
@@ -101,8 +113,76 @@ const selectedLocation = computed(() => {
   };
 });
 
+const levelName = (id: string) => model.value?.levels.find((l) => l.id === id)?.name ?? id;
+const levelShort = (id: string) => model.value?.levels.find((l) => l.id === id)?.shortLabel ?? '?';
+
+const ownMarker = computed<OwnPositionMarker | null>(() => {
+  const p = own.position.value;
+  return p
+    ? {
+        levelId: p.levelId,
+        point: p.point,
+        accuracyMeters: p.accuracyMeters,
+        outdated: isPossiblyOutdated(p, realNow.value),
+      }
+    : null;
+});
+const ownOutdated = computed(() => ownMarker.value?.outdated ?? false);
+const ownNear = computed(() => {
+  const p = own.position.value;
+  const index = locations.value;
+  const areaId =
+    p && index ? index.areaAt(p.levelId, p.point, { maxDistance: 10, namedOnly: true }) : undefined;
+  return areaId && index ? index.displayName(areaId) : null;
+});
+
+function startPlacing() {
+  placing.value = true;
+  selectedEvent.value = null;
+  selectedLocationId.value = null;
+  selfSelected.value = false;
+}
+
+function onPlace(hit: FloorPick) {
+  own.set(hit.levelId, hit.point);
+  placedOffFloor.value = !hit.onFloor;
+  placing.value = false;
+  selfSelected.value = true;
+}
+
+/** Shows the own position (switching floors), or starts placing it if there is none. */
+async function showSelf() {
+  const p = own.position.value;
+  if (!p) return startPlacing();
+  selectedEvent.value = null;
+  selectedLocationId.value = null;
+  selfSelected.value = true;
+  levelId.value = floorOf.value.get(p.levelId) ?? levelId.value;
+  await nextTick();
+  viewer.value?.focusOn(p.levelId, p.point);
+}
+
+function removeOwnPosition() {
+  own.clear();
+  selfSelected.value = false;
+  placedOffFloor.value = false;
+}
+
+function closeCard() {
+  selectedEvent.value = null;
+  selectedLocationId.value = null;
+  selfSelected.value = false;
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') placing.value = false;
+}
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+
 function onPick(pick: Pick | null) {
   selectedEvent.value = null;
+  selfSelected.value = pick?.kind === 'self';
   selectedLocationId.value = pick ? pickLocationId(pick) : null;
 }
 
@@ -115,6 +195,7 @@ function selectLevel(id: string) {
 /** Selects a location, switches to its floor and centres it. */
 async function focusLocation(locationId: string) {
   const anchor = locations.value?.anchor(locationId);
+  selfSelected.value = false;
   selectedLocationId.value = locationId;
   if (!anchor) return;
   levelId.value = floorOf.value.get(anchor.levelId) ?? levelId.value;
@@ -215,7 +296,10 @@ onMounted(async () => {
       :show-below="showBelow"
       :selected-id="selectedLocationId"
       :markers="markers"
+      :own-position="ownMarker"
+      :placing="placing"
       @pick="onPick"
+      @place="onPlace"
     />
 
     <div class="column">
@@ -232,6 +316,19 @@ onMounted(async () => {
           <span v-if="problems.length" class="badge error"
             >{{ problems.length }} data problems</span
           >
+          <button
+            v-if="model"
+            class="chip own"
+            :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
+            :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
+            @click="own.position.value ? showSelf() : startPlacing()"
+          >
+            <template v-if="own.position.value">
+              📍 Level {{ levelShort(own.position.value.levelId) }}
+              <span class="mode">{{ ownOutdated ? 'manual · old' : 'manual' }}</span>
+            </template>
+            <template v-else>📍 Set my position</template>
+          </button>
         </div>
         <div v-if="schedule" class="title-row">
           <button
@@ -302,14 +399,19 @@ onMounted(async () => {
       <button title="Reset view" @click="viewer?.resetView()">⌖</button>
     </nav>
 
-    <section v-if="selectedEvent || selectedLocation" class="panel card">
-      <button
-        class="close"
-        aria-label="Close"
-        @click="((selectedEvent = null), (selectedLocationId = null))"
-      >
-        ×
-      </button>
+    <div v-if="placing" class="panel banner" role="status">
+      <span>
+        Tap where you are on <strong>{{ levelId ? levelName(levelId) : 'the map' }}</strong>. Change
+        the floor with the level buttons.
+      </span>
+      <button @click="placing = false">Cancel</button>
+    </div>
+
+    <section
+      v-else-if="selectedEvent || selectedLocation || (selfSelected && own.position.value)"
+      class="panel card"
+    >
+      <button class="close" aria-label="Close" @click="closeCard">×</button>
       <EventDetail
         v-if="selectedEvent"
         :event="selectedEvent"
@@ -327,6 +429,18 @@ onMounted(async () => {
         :format="format"
         :room-name="(event: ScheduleEvent) => roomNames.get(event.roomGuid) ?? ''"
         @select-event="openEvent($event)"
+      />
+      <OwnPositionCard
+        v-else-if="selfSelected && own.position.value"
+        :position="own.position.value"
+        :now="realNow"
+        :level-name="levelName(own.position.value.levelId)"
+        :near-name="ownNear"
+        :off-floor="placedOffFloor"
+        @move="startPlacing"
+        @confirm="own.confirm"
+        @clear="removeOwnPosition"
+        @accuracy="own.setAccuracy"
       />
     </section>
   </main>
@@ -482,6 +596,33 @@ body,
   flex: 1;
   min-height: 0;
   width: min(26rem, 100%);
+}
+.chip.own.set {
+  border-color: rgb(43 140 255 / 0.7);
+}
+.chip.own.outdated {
+  border-color: rgb(244 200 74 / 0.7);
+}
+.banner {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+  width: min(30rem, calc(100% - 2 * var(--gap)));
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  border-color: rgb(43 140 255 / 0.7);
+  z-index: 3;
+}
+.banner button {
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
 }
 .card {
   left: var(--gap);

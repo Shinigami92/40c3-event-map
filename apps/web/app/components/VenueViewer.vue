@@ -4,6 +4,8 @@ import {
   buildVenueScene,
   palette,
   type EventMarker,
+  type FloorPick,
+  type OwnPositionMarker,
   type Pick,
   type VenueScene,
 } from '@event-map/venue-scene';
@@ -30,9 +32,12 @@ const props = defineProps<{
   selectedId: string | null;
   /** Pins and tints for locations with running or upcoming events. */
   markers: EventMarker[];
+  ownPosition: OwnPositionMarker | null;
+  /** Placement mode: taps set a position on the floor instead of selecting things. */
+  placing: boolean;
 }>();
 
-const emit = defineEmits<{ pick: [pick: Pick | null] }>();
+const emit = defineEmits<{ pick: [pick: Pick | null]; place: [hit: FloorPick] }>();
 
 const container = useTemplateRef<HTMLDivElement>('container');
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
@@ -98,6 +103,7 @@ function buildScene(model: VenueModel) {
   scene.add(venue.root);
   applyLevel();
   venue.setEventMarkers(props.markers);
+  venue.setOwnPosition(props.ownPosition);
   venue.select(props.selectedId);
   resetView();
 }
@@ -117,6 +123,11 @@ function onPointerUp(event: PointerEvent) {
     -((event.clientY - rect.top) / rect.height) * 2 + 1,
   );
   raycaster.setFromCamera(ndc, camera);
+  if (props.placing) {
+    const hit = venue.pickFloor(raycaster);
+    if (hit) emit('place', hit);
+    return;
+  }
   emit('pick', venue.pick(raycaster));
 }
 
@@ -192,6 +203,13 @@ watch(
     requestRender();
   },
 );
+watch(
+  () => props.ownPosition,
+  (marker) => {
+    venue?.setOwnPosition(marker);
+    requestRender();
+  },
+);
 
 /** Centres a venue point, keeping the viewing angle and zooming in if far away. */
 function focusOn(levelId: string, point: Point2D) {
@@ -214,6 +232,7 @@ defineExpose({ resetView, focusOn });
     <canvas
       ref="canvas"
       class="canvas"
+      :class="{ placing }"
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
       @contextmenu.prevent
@@ -226,6 +245,9 @@ defineExpose({ resetView, focusOn });
   position: absolute;
   inset: 0;
   overflow: hidden;
+}
+.canvas.placing {
+  cursor: crosshair;
 }
 .canvas {
   display: block;

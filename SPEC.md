@@ -498,6 +498,13 @@ Users must be able to:
 
 If automatic positioning fails at the event, the social experience must remain usable.
 
+Implementation decisions (manual positioning):
+
+- The user enters placement mode ("Set my position" / "Move"), picks the floor with the level buttons and taps the map. Taps outside the known floor outline are accepted near the level but flagged, because floor outlines may be approximate.
+- Accuracy is chosen by the user in steps between 2 m and 50 m (default 5 m) and drawn as a circle.
+- A manual position is labelled "set manually" everywhere it is shown, with its age. After 30 minutes without confirmation it is shown greyed out as "possibly outdated" and the user is asked to confirm or move it. Friends must see the same age and status once sharing exists.
+- The current manual position is kept in memory and in `sessionStorage` (current value only, no history), so a reload of the same tab keeps it and closing the tab forgets it. Stored positions older than two hours are discarded.
+
 ---
 
 ## 8. Virtual Development and Venue Simulation
