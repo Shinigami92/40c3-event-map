@@ -33,7 +33,7 @@ pnpm venue:fetch --event 39c3
 # per-level SVG previews, and apps/web/public/generated/venue-39c3.json
 pnpm venue:build --event 39c3
 
-pnpm dev:web            # web app
+pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health)
 ```
 

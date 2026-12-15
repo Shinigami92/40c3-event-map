@@ -4,6 +4,8 @@ export default defineNuxtConfig({
   // Client-only PWA: Three.js, sensors and local key storage all live in the browser.
   ssr: false,
   devtools: { enabled: false },
+  // Not 3000: that port is commonly taken by other local tools (Grafana, other dev servers).
+  devServer: { port: 3040 },
   typescript: { strict: true },
   app: {
     head: {
