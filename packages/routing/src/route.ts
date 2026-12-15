@@ -1,5 +1,11 @@
 import type { Point2D } from '@event-map/venue-model';
 import {
+  landmarkNear,
+  landmarksVia,
+  type LandmarkIndex,
+  type LandmarkOptions,
+} from './landmarks.ts';
+import {
   cellCenter,
   cellOf,
   levelOfNode,
@@ -342,13 +348,22 @@ export function findRoute(
 }
 
 export type RouteStep =
-  | { kind: 'walk'; levelId: string; meters: number; start: Point2D }
+  | {
+      kind: 'walk';
+      levelId: string;
+      meters: number;
+      start: Point2D;
+      /** Prominent places passed on the way (with landmarks only). */
+      via?: string[];
+    }
   | {
       kind: 'stairs';
       direction: 'up' | 'down';
       fromLevelId: string;
       toLevelId: string;
       point: Point2D;
+      /** The place where the staircase starts (with landmarks only). */
+      near?: string;
     }
   | {
       kind: 'elevator';
@@ -359,16 +374,27 @@ export type RouteStep =
       name: string;
     };
 
-/** Turns a route into steps: walk on a floor, take the stairs or elevator, walk on… */
-export function routeSteps(route: Route): RouteStep[] {
+/**
+ * Turns a route into steps: walk on a floor, take the stairs or elevator, walk on… With
+ * `landmarks`, walks name the places they pass and staircases the place they start at.
+ */
+export function routeSteps(
+  route: Route,
+  landmarks?: LandmarkIndex,
+  options?: LandmarkOptions,
+): RouteStep[] {
   const steps: RouteStep[] = [];
   route.legs.forEach((leg, i) => {
     if (leg.lengthMeters >= 1) {
+      const via = landmarks
+        ? landmarksVia(landmarks, leg.levelId, leg.points, options).map((l) => l.name)
+        : [];
       steps.push({
         kind: 'walk',
         levelId: leg.levelId,
         meters: leg.lengthMeters,
         start: leg.points[0]!,
+        ...(via.length ? { via } : {}),
       });
     }
     const transition = route.transitions[i];
@@ -379,11 +405,13 @@ export function routeSteps(route: Route): RouteStep[] {
         toLevelId: transition.toLevelId,
         point: transition.point,
       };
-      steps.push(
-        transition.kind === 'elevator'
-          ? { ...step, kind: 'elevator', name: transition.name }
-          : { ...step, kind: 'stairs' },
-      );
+      if (transition.kind === 'elevator') {
+        steps.push({ ...step, kind: 'elevator', name: transition.name });
+      } else {
+        const near =
+          landmarks && landmarkNear(landmarks, transition.fromLevelId, transition.point, options);
+        steps.push({ ...step, kind: 'stairs', ...(near ? { near: near.name } : {}) });
+      }
     }
   });
   return steps;

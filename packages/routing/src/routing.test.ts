@@ -1,6 +1,7 @@
 import type { Polygon, VenueModel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
 import { buildNavGrid } from './nav-grid.ts';
+import { buildLandmarks } from './landmarks.ts';
 import { findRoute, routeSteps } from './route.ts';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
@@ -206,6 +207,58 @@ describe('routeSteps', () => {
       ['stairs', 'L1'],
       ['walk', 'L1'],
     ]);
+  });
+});
+
+describe('routeSteps with landmarks', () => {
+  it('names the places a walk passes and where the stairs start', () => {
+    const base = model();
+    const venue: VenueModel = {
+      ...base,
+      areas: [
+        { id: 'lobby', levelId: 'L0', name: 'Lobby', groups: [], polygon: rect(6, 11, 9, 13) },
+        { id: 'well', levelId: 'L0', name: 'Stairwell', groups: [], polygon: rect(8, 16, 12, 20) },
+      ],
+      labels: [
+        {
+          locationId: 'lobby',
+          levelId: 'L0',
+          point: [7, 12],
+          text: 'Lobby',
+          minZoom: 1,
+          maxZoom: 10,
+          fontSize: 16,
+        },
+        {
+          locationId: 'well',
+          levelId: 'L0',
+          point: [10, 18],
+          text: 'Stairs',
+          minZoom: 1,
+          maxZoom: 10,
+          fontSize: 16,
+        },
+        {
+          locationId: 'far',
+          levelId: 'L0',
+          point: [30, 5],
+          text: 'Far',
+          minZoom: 0,
+          maxZoom: 10,
+          fontSize: 16,
+        },
+      ],
+    };
+    const result = findRoute(
+      buildNavGrid(venue),
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L1', point: [35, 5] },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    const [walk, stairs] = routeSteps(result.route, buildLandmarks(venue));
+    expect(walk).toMatchObject({ kind: 'walk', via: ['Lobby'] });
+    expect(stairs).toMatchObject({ kind: 'stairs', near: 'Stairs' });
+    expect(routeSteps(result.route)[0]).not.toHaveProperty('via');
   });
 });
 
