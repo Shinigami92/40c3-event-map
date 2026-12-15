@@ -4,13 +4,16 @@ import { base64url, fromBase64url } from '@event-map/crypto';
  * What QR codes and links carry (docs/CRYPTOGRAPHY.md, "Friend connections"). Everything is
  * in the URL fragment, which browsers never send to a server:
  *
- *   invitation  #i=<token>.<fingerprint>[.<code>]   (the code only in shared links)
- *   response    #r=<invitationId>.<fingerprint>
+ *   invitation  #i=<token>.<commitment>[.<code>]   (the code only in shared links)
+ *   response    #r=<invitationId>.<commitment>
+ *
+ * The commitment binds the sender's identity bundle to this one invitation
+ * (`invitationCommitment`, `responseCommitment` in @event-map/crypto).
  */
 
 export type ScannedLink =
-  | { kind: 'invite'; token: string; fingerprint: Uint8Array; code: string | null }
-  | { kind: 'response'; invitationId: string; fingerprint: Uint8Array };
+  | { kind: 'invite'; token: string; commitment: Uint8Array; code: string | null }
+  | { kind: 'response'; invitationId: string; commitment: Uint8Array };
 
 /** Crockford's base32: no I, L, O or U. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -41,15 +44,15 @@ function bytes(text: string, length: number): Uint8Array | null {
 export function invitationLink(
   origin: string,
   token: string,
-  fingerprint: Uint8Array,
+  commitment: Uint8Array,
   code?: string,
 ): string {
-  const parts = [token, base64url(fingerprint), ...(code ? [code] : [])];
+  const parts = [token, base64url(commitment), ...(code ? [code] : [])];
   return `${origin}/#i=${parts.join('.')}`;
 }
 
-export function responseLink(origin: string, invitationId: string, fingerprint: Uint8Array) {
-  return `${origin}/#r=${invitationId}.${base64url(fingerprint)}`;
+export function responseLink(origin: string, invitationId: string, commitment: Uint8Array) {
+  return `${origin}/#r=${invitationId}.${base64url(commitment)}`;
 }
 
 /**
@@ -62,17 +65,17 @@ export function parseLink(text: string): ScannedLink | null {
   const [key, value] = [hash.slice(0, 2), hash.slice(2)];
   const parts = value.split('.');
   if (key === 'i=' && (parts.length === 2 || parts.length === 3)) {
-    const [token, fp, code] = parts as [string, string, string | undefined];
-    const fingerprint = bytes(fp, 32);
-    if (!bytes(token, 32) || !fingerprint) return null;
+    const [token, value, code] = parts as [string, string, string | undefined];
+    const commitment = bytes(value, 32);
+    if (!bytes(token, 32) || !commitment) return null;
     if (code !== undefined && !isValidCode(code)) return null;
-    return { kind: 'invite', token, fingerprint, code: code ?? null };
+    return { kind: 'invite', token, commitment, code: code ?? null };
   }
   if (key === 'r=' && parts.length === 2) {
-    const [invitationId, fp] = parts as [string, string];
-    const fingerprint = bytes(fp, 32);
-    if (!UUID.test(invitationId) || !fingerprint) return null;
-    return { kind: 'response', invitationId, fingerprint };
+    const [invitationId, value] = parts as [string, string];
+    const commitment = bytes(value, 32);
+    if (!UUID.test(invitationId) || !commitment) return null;
+    return { kind: 'response', invitationId, commitment };
   }
   return null;
 }

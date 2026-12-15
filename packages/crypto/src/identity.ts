@@ -75,6 +75,30 @@ export function identityBundle(identity: PublicIdentity): Uint8Array {
 
 export const fingerprint = (identity: PublicIdentity) => sha256(identityBundle(identity));
 
+/*
+ * What invitation QR codes and links carry instead of the fingerprint (docs/CRYPTOGRAPHY.md,
+ * "Friend connections"). The other side checks the identity bundle the server returns
+ * against it, as it would against the fingerprint, but the value differs for every
+ * invitation, so two invitations of one identity cannot be linked.
+ */
+
+/** `SHA-256("event-map/invitation/v1" 0x00 || token (32) || identityBundle)` */
+export async function invitationCommitment(token: Uint8Array, identity: PublicIdentity) {
+  if (token.length !== 32) throw new Error('invitation tokens are 32 bytes');
+  return sha256(concat(context('event-map/invitation/v1'), token, identityBundle(identity)));
+}
+
+/** `SHA-256("event-map/invitation-response/v1" 0x00 || invitationId (16) || identityBundle)` */
+export async function responseCommitment(invitationId: string, identity: PublicIdentity) {
+  return sha256(
+    concat(
+      context('event-map/invitation-response/v1'),
+      uuidBytes(invitationId),
+      identityBundle(identity),
+    ),
+  );
+}
+
 /** A fingerprint for people to read: 13 groups of 4 base32 characters (260 bits shown). */
 export function formatFingerprint(fp: Uint8Array): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

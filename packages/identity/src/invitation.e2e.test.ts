@@ -1,4 +1,4 @@
-import { fingerprint, publicIdentity } from '@event-map/crypto';
+import { base64url, fingerprint, publicIdentity } from '@event-map/crypto';
 import { describe, expect, it } from 'vitest';
 import { AuthClient } from './auth-client.ts';
 import { FriendsClient } from './friends-client.ts';
@@ -100,19 +100,33 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
     expect(b.id).toBe(friends.value[0]?.identity.identityId);
   });
 
-  it('detects a fingerprint that does not match the keys the server returns', async () => {
+  it('detects a code that does not match the keys the server returns', async () => {
     const { a, flowA, flowB } = await people();
     const shown = await flowA.invite();
     if (shown.step !== 'inviting') throw new Error(shown.step);
-    // As if the server swapped Alice's keys: Bob's scanned fingerprint no longer matches.
+    // As if the server swapped Alice's keys: Bob's scanned code no longer matches.
     const link = invite(shown.qrText);
-    const tampered = { ...link, fingerprint: link.fingerprint.map((x) => x ^ 1) };
+    const tampered = { ...link, commitment: link.commitment.map((x) => x ^ 1) };
     expect(await flowB.redeem(tampered, true)).toEqual({
       step: 'failed',
       reason: 'fingerprint-mismatch',
     });
     // The invitation was cancelled.
     expect((await a.client.invitation(shown.invitationId)).ok).toBe(false);
+  });
+
+  it('makes every invitation look different, so two cannot be linked', async () => {
+    const { a, flowA } = await people();
+    const first = await flowA.invite();
+    const second = await flowA.invite();
+    if (first.step !== 'inviting' || second.step !== 'inviting') throw new Error('invite');
+    const [one, two] = [invite(first.qrText), invite(second.qrText)];
+    expect(one.commitment).not.toEqual(two.commitment);
+    // Neither carries the fingerprint itself.
+    for (const link of [one, two]) {
+      expect(base64url(link.commitment)).not.toBe(base64url(a.fp));
+      expect(first.link.includes(base64url(a.fp))).toBe(false);
+    }
   });
 
   it('declining removes the invitation for both', async () => {

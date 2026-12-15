@@ -69,7 +69,7 @@ The server also holds, in **memory only** (gone when it restarts, never written 
 - Map and schedule data are downloaded from the app's own server, like the app itself.
 - Planned: positions, each encrypted on your device for one friend at a time, over a WebSocket. With "approximate" chosen for a friend, the position is reduced on your device first (to the room or area, or a 25 m square on the right floor), so the precise one is never sent to that friend.
 
-Invitation QR codes and links contain a single-use token and your key fingerprint (a hash of your ID and public keys), never your private key; a short code only names the invitation. The fingerprint is the same in every invitation you make, so someone who sees two of your links can tell they come from the same identity, though not who you are. A link sent through a messenger can be seen by that messenger; it expires after 5 minutes or its first use, and you compare a safety number afterwards to make sure the right person joined. The part after `#` in a link is never sent to the server by the browser.
+Invitation QR codes and links contain a single-use token and a check value for your public keys that is different in every invitation, never your private key or your fingerprint; a short code only names the invitation. Someone who sees two of your links cannot tell they come from the same person. Whoever already knows your public keys (your friends, the server) could check whether a link they see is yours. A link sent through a messenger can be seen by that messenger; it expires after 5 minutes or its first use, and you compare a safety number afterwards to make sure the right person joined. The part after `#` in a link is never sent to the server by the browser.
 
 ## What friends can see
 

@@ -24,5 +24,12 @@
     "registerSignature": "2m0I9CdhC_0cBD7S-a8muUAqcU6LlzYwqKKnvfc5IC_njt7GNlIvHgwsb3hAP-akDfk7wom9nJa5Kp37MdzKAw",
     "loginMessage": "6576656e742d6d61702f6c6f67696e2f7631000000001668747470733a2f2f6576656e74732e6578616d706c650910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe23f2b8c1e9d4a4e6b8a7c1b2d3e4f5a6b",
     "loginSignature": "IvnIJN5NZAJRjbe0lf8FOqp28CsuhIf_zSCb27G-ZKvXaLYCIWfW0mhcMvkTJBLiVdqyw-27bHc_LM2VKOmOCg"
+  },
+  "invitation": {
+    "description": "Alice invites with token; Bob answers invitation invitationId",
+    "token": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+    "invitationCommitmentAlice": "1ffffe05f77308b0a8bf2fdf57aa8434cbe324b56aab4779338940f9c513ca10",
+    "invitationId": "5d1c2b3a-4f6e-4d8c-9b0a-1f2e3d4c5b6a",
+    "responseCommitmentBob": "7b76d2152c476188de63ff193b4883627a26d299513264722831721e44d5e1bb"
   }
 }

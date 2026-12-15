@@ -1,4 +1,11 @@
-import { base64url, fingerprint, fromBase64url, type PublicIdentity } from '@event-map/crypto';
+import {
+  base64url,
+  fingerprint,
+  fromBase64url,
+  invitationCommitment,
+  responseCommitment,
+  type PublicIdentity,
+} from '@event-map/crypto';
 import type { FriendInfo, InvitationState, PublicIdentityBundle } from '@event-map/protocol';
 import type { ApiError, FriendsClient } from './friends-client.ts';
 import { invitationLink, responseLink, type ScannedLink } from './invite-links.ts';
@@ -8,7 +15,7 @@ import type { PinnedFriend, PinStore } from './store.ts';
  * The invitation flow (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend connections") and the
  * friend list as this device trusts it.
  *
- * Trust comes only from what the user saw: a scanned fingerprint or a compared safety
+ * Trust comes only from what the user saw: a scanned code (which commits to the keys) or a compared safety
  * number. Keys from the server are checked against that and pinned; a different key later
  * is a warning, never silently accepted.
  */
@@ -101,7 +108,7 @@ export function reconcile(
 // ------------------------------------------------------------------------ invitation flow
 
 export type FlowFailure =
-  /** The keys the server returned do not match the scanned code: possible attack. */
+  /** The keys the server returned do not match the scanned code or link: possible attack. */
   | 'fingerprint-mismatch'
   /** A response code that belongs to another invitation. */
   | 'wrong-response'
@@ -188,25 +195,33 @@ export class InvitationFlow {
     const result = await this.#client.createInvitation();
     if (!result.ok) return this.#fail(failure(result.error));
     const { invitationId, token, code, expiresInMs } = result.value;
+    const commitment = await invitationCommitment(fromBase64url(token), this.#me.identity);
     return this.#set({
       step: 'inviting',
       invitationId,
-      qrText: invitationLink(this.#origin, token, this.#me.fingerprint),
-      link: invitationLink(this.#origin, token, this.#me.fingerprint, code),
+      qrText: invitationLink(this.#origin, token, commitment),
+      link: invitationLink(this.#origin, token, commitment, code),
       code,
       expiresAt: this.#now() + expiresInMs,
     });
   }
 
+  /** `expected`: the commitment from the scanned code or opened link, with its token. */
   async #joined(
     state: InvitationState,
     role: 'inviter' | 'invitee',
-    expected: Uint8Array | null,
+    expected: { token: string; commitment: Uint8Array } | null,
   ): Promise<FlowState> {
     const identity = state.peer && decodeBundle(state.peer);
     if (!identity) return this.#fail('invalid');
     const peer = { identity, fingerprint: await fingerprint(identity) };
-    if (expected && !sameBytes(expected, peer.fingerprint)) {
+    if (
+      expected &&
+      !sameBytes(
+        expected.commitment,
+        await invitationCommitment(fromBase64url(expected.token), identity),
+      )
+    ) {
       await this.#client.cancel(state.invitationId);
       return this.#fail('fingerprint-mismatch');
     }
@@ -218,7 +233,11 @@ export class InvitationFlow {
       verified: expected !== null,
       responseText:
         role === 'invitee'
-          ? responseLink(this.#origin, state.invitationId, this.#me.fingerprint)
+          ? responseLink(
+              this.#origin,
+              state.invitationId,
+              await responseCommitment(state.invitationId, this.#me.identity),
+            )
           : null,
     });
   }
@@ -230,8 +249,8 @@ export class InvitationFlow {
   async redeem(link: ScannedLink & { kind: 'invite' }, scanned: boolean): Promise<FlowState> {
     const result = await this.#client.redeem({ token: link.token });
     if (!result.ok) return this.#fail(failure(result.error));
-    // Even an unscanned link must match its own fingerprint: a mismatch is an attack.
-    const state = await this.#joined(result.value, 'invitee', link.fingerprint);
+    // Even an unscanned link must match its own commitment: a mismatch is an attack.
+    const state = await this.#joined(result.value, 'invitee', link);
     if (state.step === 'joined' && !scanned) state.verified = false;
     return state;
   }
@@ -250,7 +269,8 @@ export class InvitationFlow {
     if (link.invitationId !== state.invitationId || state.step === 'inviting') {
       return this.#fail('wrong-response');
     }
-    if (!sameBytes(link.fingerprint, state.peer.fingerprint)) {
+    const expected = await responseCommitment(state.invitationId, state.peer.identity);
+    if (!sameBytes(link.commitment, expected)) {
       await this.#client.cancel(state.invitationId);
       return this.#fail('fingerprint-mismatch');
     }

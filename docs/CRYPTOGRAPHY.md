@@ -63,7 +63,7 @@ identityBundle = "event-map/identity/v1" 0x00 || identityId (16) || signingKey (
 fingerprint    = SHA-256(identityBundle)
 ```
 
-The fingerprint covers both public keys and the identity ID, so pinning a fingerprint pins all three. It is shown in the friend details as groups of base32 characters; QR codes and links carry the full 32 bytes.
+The fingerprint covers both public keys and the identity ID, so pinning a fingerprint pins all three. It is shown in the friend details as groups of base32 characters and feeds the safety number. QR codes and links carry per-invitation commitments instead (see "Friend connections").
 
 ### Storage on the device
 
@@ -119,14 +119,25 @@ The origin binds the signature to this site, so a signature obtained by another 
 - Creating a new invitation invalidates the inviter's unredeemed ones (regenerate at any time).
 - After redemption both sides have 10 minutes to confirm; then the unfinished invitation is dropped.
 - Creation and redemption are rate-limited: a few redemptions per minute per identity, and a global limit on short-code redemptions (identities are cheap to create, so only a global limit bounds guessing).
-- Tokens and fingerprints travel in the URL **fragment** (`#…`), which browsers do not send to servers. The client submits the token through the API.
+- Tokens and commitments travel in the URL **fragment** (`#…`), which browsers do not send to servers. The client submits the token through the API.
+
+### Commitments instead of fingerprints
+
+QR codes and links do not carry the fingerprint, which never changes for an identity and would let anyone who sees two invitations link them (SPEC.md §10 forbids a permanent identifier in invitations). They carry a commitment to the identity bundle that is bound to the one invitation:
+
+```
+invitationCommitment = SHA-256("event-map/invitation/v1" 0x00 || token (32) || identityBundle)
+responseCommitment   = SHA-256("event-map/invitation-response/v1" 0x00 || invitationId (16) || identityBundle)
+```
+
+The other side recomputes it from the bundle the server returns and the token or invitation ID it already has. A substituted bundle fails the check exactly as a substituted fingerprint would (second-preimage resistance of SHA-256). Someone who already knows an identity's public bundle (a friend, the server) can still test whether a given link belongs to it; someone who only sees links cannot connect them. Safety numbers still use the fingerprints.
 
 ### QR invitation (verified in both directions)
 
-1. A creates an invitation and shows a QR code with `https://<origin>/#i=<token>.<fingerprintA>`.
-2. B scans it **in the app** and redeems the token. The server returns A's public bundle. B checks `SHA-256(bundle) == fingerprintA` and aborts on a mismatch. B pins A.
-3. B shows a response QR code with `https://<origin>/#r=<invitationId>.<fingerprintB>`.
-4. A scans it. A's client fetches B's bundle for that invitation, checks it against `fingerprintB`, pins B.
+1. A creates an invitation and shows a QR code with `https://<origin>/#i=<token>.<invitationCommitmentA>`.
+2. B scans it **in the app** and redeems the token. The server returns A's public bundle. B checks it against `invitationCommitmentA` and aborts on a mismatch. B pins A.
+3. B shows a response QR code with `https://<origin>/#r=<invitationId>.<responseCommitmentB>`.
+4. A scans it. A's client fetches B's bundle for that invitation, checks it against `responseCommitmentB`, pins B.
 5. Both confirm. The friendship becomes active and **verified**.
 
 Each side pinned the other's key from something it saw on the other's screen, so the server could not have substituted either key. The server marks the friendship key-verified when both clients report it (SPEC.md §11, condition 1); this flag only gates relaying. The actual protection is on the clients: they never encrypt to or accept messages from a key that is not pinned and verified.
@@ -135,7 +146,7 @@ Scanning never establishes a friendship by itself; both users confirm. No positi
 
 ### Link or short code (unverified until checked)
 
-- **Link:** `#i=<token>.<fingerprintA>.<code>` sent through a messenger. The short code is included so that a browser without the identity (for example Safari instead of the installed app on iOS) can show it for typing into the app. The fingerprint came through the same, possibly untrusted channel, so the result is unverified.
+- **Link:** `#i=<token>.<invitationCommitmentA>.<code>` sent through a messenger. The short code is included so that a browser without the identity (for example Safari instead of the installed app on iOS) can show it for typing into the app. The commitment came through the same, possibly untrusted channel, so the result is unverified.
 - **Short code:** 8 base32 characters (40 bits) that name the invitation for 5 minutes. Redemption is limited to a few attempts per minute per session and globally, which makes guessing a live code hopeless within its lifetime.
 
 An unverified friendship exchanges no positions. Both clients show a **safety number**; the users compare it in person and both confirm:
@@ -212,7 +223,7 @@ The bundle contains the private keys (PKCS #8), the pinned fingerprints with the
 - **No post-compromise security.** A stolen identity key stays useful until the user abandons the identity.
 - **Signatures are not deniable.** A friend can prove to a third party that the sender sent a given position. HPKE Auth mode without signatures would be deniable but is not resistant to key-compromise impersonation; SPEC.md §12 asks for signatures. Open question for the review.
 - **Metadata:** the server sees who is friends with whom, who sends to whom and when, message sizes, presence, IP addresses and how many devices an identity uses. It holds the timing of the last held envelope until its retention ends.
-- **Invitations are linkable.** QR codes and links carry the full fingerprint, which is the same in every invitation of an identity: whoever sees two of them knows they come from the same identity. SPEC.md §10 forbids a permanent identifier in invitations. A fix for the review to consider: carry `SHA-256(token || identityBundle)` instead (and `SHA-256(invitationId || identityBundle)` in the response code), which still lets the other side check the bundle but differs per invitation.
+- **Invitations and known keys:** invitations carry per-invitation commitments, not the fingerprint, so they cannot be linked to each other. Whoever already knows an identity's public bundle (its friends, the server) can still check whether a link they see belongs to it.
 - **First contact over a link or code** is trust-on-first-use until the safety numbers are compared, and exchanges no positions until then.
 - **Compromised device or browser:** malware or injected script in the page can use the keys. Content Security Policy, no third-party scripts and no `eval` reduce the risk; they cannot remove it.
 - **Withholding:** the server can drop or delay messages and hide that a friend is online. Clients show age and "last known" honestly, but cannot force delivery.
@@ -225,7 +236,7 @@ The review should cover, at least:
 1. The HPKE suite and modes, and the `info` / AAD bindings.
 2. The canonical encodings and context strings (no ambiguity, no cross-purpose signatures).
 3. The authentication flow, challenge lifetime and session handling, including CSRF.
-4. The invitation flows: that neither the QR flow nor the safety number can be bypassed by a malicious server.
+4. The invitation flows: that neither the QR flow nor the safety number can be bypassed by a malicious server, and that the per-invitation commitments bind the bundle as strongly as the fingerprint did.
 5. Replay and ordering rules on both client and server.
 6. The decision to keep identity keys extractable for linking.
 7. The open question on deniability (signatures versus HPKE Auth mode).

@@ -7,9 +7,11 @@ import {
   formatFingerprint,
   fromBase64url,
   generateIdentity,
+  invitationCommitment,
   loginMessage,
   publicIdentity,
   registerMessage,
+  responseCommitment,
   safetyNumber,
   sign,
   uuidBytes,
@@ -24,6 +26,7 @@ const vectors = JSON.parse(
   bob: Record<string, string>;
   safetyNumber: string;
   auth: Record<string, string>;
+  invitation: Record<string, string>;
 };
 const fromHex = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
@@ -57,6 +60,24 @@ describe('test vectors (shared with apps/server)', () => {
     const backward = await safetyNumber(await fingerprint(bob), await fingerprint(alice));
     expect(forward.join(' ')).toBe(vectors.safetyNumber);
     expect(backward).toEqual(forward);
+  });
+
+  it('reproduces the invitation and response commitments', async () => {
+    const alice = await publicIdentity(await load(vectors.alice));
+    const bob = await publicIdentity(await load(vectors.bob));
+    const { token, invitationId } = vectors.invitation as { token: string; invitationId: string };
+    const invite = await invitationCommitment(fromHex(token), alice);
+    expect(hex(invite)).toBe(vectors.invitation['invitationCommitmentAlice']);
+    const response = await responseCommitment(invitationId, bob);
+    expect(hex(response)).toBe(vectors.invitation['responseCommitmentBob']);
+    // Another token gives an unrelated value, and neither is the fingerprint.
+    const other = await invitationCommitment(
+      fromHex(token).map((b) => b ^ 1),
+      alice,
+    );
+    expect(hex(other)).not.toBe(hex(invite));
+    expect(hex(invite)).not.toBe(vectors.alice['fingerprint']);
+    await expect(invitationCommitment(new Uint8Array(31), alice)).rejects.toThrow();
   });
 
   it('reproduces the signed authentication messages', async () => {
