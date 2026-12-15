@@ -34,3 +34,6 @@ apps/web/public/generated/
 
 # Nuxt
 .nitro/
+
+# Playwright MCP output (snapshots, screenshots, console logs)
+.playwright-mcp/
