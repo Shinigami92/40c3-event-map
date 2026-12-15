@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+.cache/
+apps/web/public/generated/
+target/
+.nuxt/
+.output/
+SPEC.md

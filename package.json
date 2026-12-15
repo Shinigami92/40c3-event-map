@@ -1,0 +1,24 @@
+{
+  "name": "event-map",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "venue:fetch": "pnpm --filter @event-map/c3nav-adapter run fetch",
+    "venue:build": "pnpm --filter @event-map/c3nav-adapter run build-venue",
+    "dev:web": "pnpm --filter @event-map/web run dev",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "vitest run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
