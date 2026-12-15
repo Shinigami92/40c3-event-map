@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { validateVenueModel } from '@event-map/venue-model';
 import { z } from 'zod';
 import { convertC3navBundle } from '../convert.ts';
-import { cachePaths, loadEventConfig } from '../paths.ts';
+import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
 import { renderLevelSvg } from '../preview-svg.ts';
 import {
   mapdataEndpoints,

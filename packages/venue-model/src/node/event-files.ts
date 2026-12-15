@@ -1,9 +1,19 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { eventConfigSchema, type EventConfig } from '@event-map/venue-model';
+import { eventConfigSchema, type EventConfig } from '../event-config.ts';
 
-/** Repository root, resolved from this file's location (packages/c3nav-adapter/src). */
-export const repoRoot = resolve(import.meta.dirname, '../../..');
+/*
+ * Node-only helpers for the import CLIs. Not exported from the package root, because the
+ * root is also used in the browser.
+ */
+
+/** Repository root, resolved from this file's location (packages/venue-model/src/node). */
+export const repoRoot = resolve(import.meta.dirname, '../../../..');
+
+export const eventDir = (eventId: string) => {
+  if (!/^[a-z0-9-]+$/.test(eventId)) throw new Error(`invalid event id: ${eventId}`);
+  return join(repoRoot, 'events', eventId);
+};
 
 /**
  * Local cache for downloaded data. Gitignored: the c3nav data license is unknown,
@@ -20,11 +30,18 @@ export const cachePaths = (eventId: string) => {
     scheduleFile: join(repoRoot, '.cache', 'schedule', eventId, 'schedule.json'),
     /** Served by the web app in development (also gitignored). */
     webVenueFile: join(repoRoot, 'apps', 'web', 'public', 'generated', `venue-${eventId}.json`),
+    webScheduleFile: join(
+      repoRoot,
+      'apps',
+      'web',
+      'public',
+      'generated',
+      `schedule-${eventId}.json`,
+    ),
   };
 };
 
 export async function loadEventConfig(eventId: string): Promise<EventConfig> {
-  if (!/^[a-z0-9-]+$/.test(eventId)) throw new Error(`invalid event id: ${eventId}`);
-  const file = join(repoRoot, 'events', eventId, 'event.json');
+  const file = join(eventDir(eventId), 'event.json');
   return eventConfigSchema.parse(JSON.parse(await readFile(file, 'utf8')));
 }

@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fetchRawBundle, fetchSchedule } from '../client.ts';
-import { cachePaths, loadEventConfig } from '../paths.ts';
+import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
 import type { RawBundleMeta } from '../raw-schemas.ts';
 
 const { values } = parseArgs({ options: { event: { type: 'string', default: '39c3' } } });
