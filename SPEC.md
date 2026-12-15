@@ -440,7 +440,7 @@ Added after the first spec: when a location is selected, the app can show a walk
 
 - "Route here" on a location card and "route here" on an event. Without an own position, the app starts placement first and continues with the route afterwards.
 - The route is drawn on each floor it uses; the level buttons mark those floors. At a staircase an arrow points up or down, and a ring marks the arrival on the next floor.
-- A route panel shows the distance, the time estimate, the number of staircases and elevators, the step-free and elevator options, and the steps ("Walk 65 m on Level 0", "Take the stairs up to Level 1", "Take Main Elevator 3 up to Level 3", …). Tapping a step shows that part of the map.
+- A route panel shows the distance, the time estimate, the number of staircases and elevators, the step-free and elevator options, and the steps ("Walk 65 m on Level 0", "Take the stairs up to Level 1", "Take Main Elevator 3 up to Level 3", …). Steps name up to two prominent places a walk passes ("Walk 60 m on Level 0 via Gastro and Dancing_Plague") and the place where a staircase starts ("Take the stairs near Ball Pit up to Level 1"). The places are the labelled ones from the venue data, ranked by how early the map shows them; places at the start or end of a walk are left out. This runs on the device like the rest of routing. Tapping a step shows that part of the map.
 - The route updates when the own position changes and ends with ×.
 
 ---

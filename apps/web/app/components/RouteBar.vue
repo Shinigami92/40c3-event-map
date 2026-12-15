@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { routeSteps, type RouteResult, type RouteStep } from '@event-map/routing';
+import {
+  routeSteps,
+  type LandmarkIndex,
+  type RouteResult,
+  type RouteStep,
+} from '@event-map/routing';
 import type { RoutePreferences } from '../composables/useRoutePreferences';
 
 const props = defineProps<{
@@ -12,6 +17,8 @@ const props = defineProps<{
   unavailable?: string | null;
   /** Whether the map knows any elevators (otherwise the elevator option is hidden). */
   elevatorsKnown: boolean;
+  /** Names the places that steps pass, if given. */
+  landmarks?: LandmarkIndex | undefined;
 }>();
 defineEmits<{ close: []; step: [step: RouteStep] }>();
 const preferences = defineModel<RoutePreferences>('preferences', { required: true });
@@ -20,7 +27,9 @@ const set = (key: keyof RoutePreferences, event: Event) => {
   preferences.value = { ...preferences.value, [key]: (event.target as HTMLInputElement).checked };
 };
 
-const steps = computed(() => (props.result.ok ? routeSteps(props.result.route) : []));
+const steps = computed(() =>
+  props.result.ok ? routeSteps(props.result.route, props.landmarks) : [],
+);
 const minutes = computed(() =>
   props.result.ok ? Math.max(1, Math.round(props.result.route.durationSeconds / 60)) : 0,
 );
@@ -62,15 +71,18 @@ const usesElevator = computed(
 
 function describe(step: RouteStep, isLast: boolean): string {
   if (step.kind === 'stairs') {
-    return `Take the stairs ${step.direction} to ${props.levelName(step.toLevelId)}`;
+    const near = step.near ? ` near ${step.near}` : '';
+    return `Take the stairs${near} ${step.direction} to ${props.levelName(step.toLevelId)}`;
   }
   if (step.kind === 'elevator') {
     return `Take ${step.name} ${step.direction} to ${props.levelName(step.toLevelId)}`;
   }
   const where = props.levelName(step.levelId);
+  const via = (step.via ?? []).filter((name) => name !== props.targetName);
+  const past = via.length ? ` via ${via.join(' and ')}` : '';
   return isLast
-    ? `Walk ${meters(step.meters)} on ${where} to ${props.targetName}`
-    : `Walk ${meters(step.meters)} on ${where}`;
+    ? `Walk ${meters(step.meters)} on ${where}${past} to ${props.targetName}`
+    : `Walk ${meters(step.meters)} on ${where}${past}`;
 }
 </script>
 

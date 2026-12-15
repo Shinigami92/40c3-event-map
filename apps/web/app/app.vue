@@ -17,6 +17,7 @@ import {
 } from '@event-map/venue-model';
 import { isPossiblyOutdated } from '@event-map/positioning';
 import {
+  buildLandmarks,
   buildNavGrid,
   findRoute,
   type NavGrid,
@@ -262,6 +263,9 @@ function navigationGrid(venue: VenueModel): NavGrid {
 }
 
 const floorIdOf = (levelId: string) => floorOf.value.get(levelId) ?? levelId;
+
+/** Named places for route steps ("via Hall H"), from the map labels. */
+const landmarks = computed(() => (model.value ? buildLandmarks(model.value) : undefined));
 
 const routeFriend = computed(() => {
   const target = routeTarget.value;
@@ -691,6 +695,7 @@ onMounted(async () => {
         :approximate="!!model?.floors.some((f) => f.synthetic)"
         :unavailable="routeUnavailable"
         :elevators-known="(model?.elevators.length ?? 0) > 0"
+        :landmarks="landmarks"
         v-model:preferences="routePreferences"
         @close="routeTarget = null"
         @step="goToStep"
