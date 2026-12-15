@@ -48,6 +48,8 @@ pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
 ```
 
+The 40C3 venue (Hamburg Messe) has no public c3nav data yet. Its outline model is built from OpenStreetMap hall outlines and facts recorded by hand in `events/40c3/venue-facts.json` (see `docs/VENUE-DATA.md`, "40C3 outline model"): halls with names and levels, but no walls, doors, stairs or elevators. The same commands work with `--event 40c3`; start the app with `NUXT_PUBLIC_EVENT_ID=40c3 pnpm dev:web` to load it. The map then shows "© OpenStreetMap contributors", which the OSM license requires.
+
 Without `DATABASE_URL` the server keeps everything in memory and forgets identities and friendships when it stops. To keep them, start the local PostgreSQL (`compose.yaml`, port 5432 on localhost only, development credentials) and point the server at it:
 
 ```sh

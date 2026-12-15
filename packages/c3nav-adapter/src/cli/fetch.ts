@@ -13,16 +13,18 @@ import type { RawBundleMeta } from '../raw-schemas.ts';
 const { values } = parseArgs({ options: { event: { type: 'string', default: '39c3' } } });
 const config = await loadEventConfig(values.event!);
 const paths = cachePaths(config.id);
+const source = config.venueSource;
+if (source.kind !== 'c3nav') throw new Error(`event ${config.id} does not use c3nav`);
 
-console.log(`Fetching c3nav mapdata from ${config.venueSource.baseUrl} …`);
-const bundle = await fetchRawBundle({ baseUrl: config.venueSource.baseUrl });
+console.log(`Fetching c3nav mapdata from ${source.baseUrl} …`);
+const bundle = await fetchRawBundle({ baseUrl: source.baseUrl });
 await mkdir(paths.rawDir, { recursive: true });
 for (const [endpoint, items] of Object.entries(bundle)) {
   await writeFile(join(paths.rawDir, `${endpoint}.json`), JSON.stringify(items));
   console.log(`  ${endpoint.padEnd(18)} ${items.length} items`);
 }
 const meta: RawBundleMeta = {
-  instance: config.venueSource.baseUrl,
+  instance: source.baseUrl,
   fetchedAt: new Date().toISOString(),
 };
 await writeFile(paths.metaFile, JSON.stringify(meta, null, 2));

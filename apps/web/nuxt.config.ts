@@ -27,6 +27,8 @@ export default defineNuxtConfig({
     },
   },
   typescript: { strict: true },
+  // Which event's generated venue and schedule to load (`NUXT_PUBLIC_EVENT_ID=40c3`).
+  runtimeConfig: { public: { eventId: '39c3' } },
   app: {
     head: {
       title: 'Event Map',

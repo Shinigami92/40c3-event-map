@@ -7,11 +7,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { validateVenueModel } from '@event-map/venue-model';
+import { renderLevelSvg, validateVenueModel } from '@event-map/venue-model';
 import { z } from 'zod';
 import { convertC3navBundle } from '../convert.ts';
 import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
-import { renderLevelSvg } from '../preview-svg.ts';
 import {
   mapdataEndpoints,
   rawBundleMetaSchema,

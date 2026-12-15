@@ -129,11 +129,57 @@ Entrance nodes: "Messe Eingang Mitte" (3993459264), "Messe Eingang Ost" (3993459
 
 License: ODbL 1.0. Attribution is required, and a derived database must be shared under ODbL.
 
+## Source 3: Hamburg Messe und Congress (official website)
+
+Checked 2026-12-15 on `hamburg-messe.de`.
+
+### Hall plans
+
+The downloads page (`/locations/downloads`, section "Hallenpläne") offers one PDF floor plan per hall and level, under `https://www.hamburg-messe.de/fileadmin/hmc/pdf/hallen-grundrisse/`:
+
+- Halls: `hm_halle-a1_de_en.pdf` … `hm_halle-a4_de_en.pdf`, `hm_halle-b1-eg_de_en.pdf` and `-og` for B1–B4 (ground and upper level), `hm_halle-b5_de_en.pdf` … `hm_halle-b7_de_en.pdf`.
+- Entrances: Mitte, Ost and Süd, each EG and OG; West has one plan.
+
+They are **vector exports of the venue's CAD drawings** (DWG, dated 2022): walls, columns, stairs, elevators, toilets, gates ("Tor 1" …) with their positions, connections between halls, fire-safety equipment and Wi-Fi access points. A legend gives the floor load and the clear heights (Hall A4: 16.90 m under the beams, up to 23.10 m under the roof).
+
+**They may not be used.** The title block of every plan says: "Diese Zeichnung ist unser Eigentum und darf ohne unsere Genehmigung weder vervielfältigt noch dritten Personen mitgeteilt oder zugänglich gemacht werden. (§1 des Urhebergesetzes)". The website states no other license. Geometry traced or derived from them must not be committed or deployed without written permission from Hamburg Messe und Congress GmbH. Like the c3nav tiles, they are fine for checking another source by eye, nothing more.
+
+### Other material
+
+- **Site plan** (`/fileadmin/hmc/relaunch26/img/locations/plans/Gelaendeplan_HamburgMesse_und_Congress_Download.jpg`): an illustration of the campus with halls, entrances (Mitte, Ost, Süd, West, Nord), gates, car parks and stations. Useful to check names and the hall arrangement; not to scale.
+- **Conference room fact sheets** (PDF): conference areas A (with "Chicago", lecture hall 5) and B, one sheet per room.
+- **CCH**: isometric JPGs per level (EG to 3. OG) and a room overview with one page per room (for example Foyer Z: 900 m², 3rd floor, clear height 2.25–6.00 m). No plans that can be measured, and 40C3 does not use the CCH.
+- The hall list and room overview are loaded with JavaScript; the site-wide facts are 11 halls of 2,878–13,175 m², up to 17 m high, some on two levels.
+- No CAD, SVG or 3D download, and no georeference.
+
+Facts such as hall names, levels, heights and which gate connects which halls are not protected and can be recorded by hand.
+
+## Source 4: Hamburg 3D city model (LGV)
+
+The Landesbetrieb Geoinformation und Vermessung publishes 3D building models of the whole city: **LoD2-DE** (roof shapes from airborne laser scanning, footprints from ALKIS, heights ±1 m) and LoD1-DE derived from it, as CityGML 1.0. Other formats and excerpts are paid (`3d-info@gv.hamburg.de`). The textured city model in the Geoportal viewer is LoD3-based. None of them has interiors.
+
+The INSPIRE catalogue record "INSPIRE HH Gebäude LOD 2" names the license **Datenlizenz Deutschland – Namensnennung 2.0** (attribution to Freie und Hansestadt Hamburg, LGV). Not yet confirmed from the record itself: its server refused the connection, and the LGV pages state no license. Coordinate system and the exact download URL are still to be checked (probably ETRS89 / UTM 32N, EPSG:25832).
+
+Useful for: georeferenced hall outlines with real roof heights, as an alternative or check for the OSM footprints.
+
+## 40C3 outline model
+
+Built now, without anyone's permission, from sources that allow it (`packages/osm-adapter`, `pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3`):
+
+- **Outlines:** OSM ways of the halls A1–A4, B1–B7 and Foyer Ost ("Eingang Ost"), and seven roofed connectors between halls (`building=roof`), fetched by ID from the OSM API. ODbL 1.0: the app shows "© OpenStreetMap contributors" wherever the map is shown, and the generated model, a derived database, stays under ODbL.
+- **Facts recorded by hand** (`events/40c3/venue-facts.json`, our own work): hall names, which halls have an upper floor (B1–B4 and Foyer Ost), clear heights, entrances by OSM node. From the Hamburg Messe hall list (`/locations/messegelaende/hallenuebersicht`), never traced from the plans.
+- **Coordinates:** metres east and north of 53.561° N, 9.977° E (local tangent plane, `source.origin`), so the model can later be aligned with c3nav or the LGV city model.
+- **Levels:** ground floor at 0 m and upper floor at 7.5 m. The upper floor's altitude is an estimate: only the ground floors' clear height (5.9 m) is published.
+- **Spaces:** one per hall and level, with the slug `hall-a4` (ground floor) or `hall-b4-og` (upper floor), so schedule rooms can be mapped (`events/40c3/schedule-mapping.json`: access → A4, distribute and fork → B7, inspect → B4 upper floor; modify in conference area A is not placed).
+- **Floors** are the outlines and flagged synthetic. Outlines that touch form one walkable area, so routes can cross walls. The A halls are connected with each other, the B halls with each other; OSM has nothing that joins A and B (the real link is the skywalk from B1's upper floor).
+
+Missing, and listed in the model's notes: walls, doors, gates, stairs, escalators, elevators; the smaller real upper floors; Eingang Mitte, Foyer Süd, Foyer West, the hall crossings and the skywalk; conference area A. Most of this can come from c3nav once its 40C3 map is public, from the venue's plans with permission, or from observations on site.
+
 ## Internal coordinate system
 
 Implemented in `packages/venue-model` (`venueToWorld`, `worldToVenue`).
 
-- **Venue coordinates:** metres on the horizontal plane, x pointing east and y pointing north, in the source's local frame. For c3nav this is the instance's own metric frame; 39C3 has no WGS84 georeference.
+- **Venue coordinates:** metres on the horizontal plane, x pointing east and y pointing north, in the source's local frame. For c3nav this is the instance's own metric frame; 39C3 has no WGS84 georeference. For OSM outlines it is a local tangent plane around `source.origin`.
 - **Altitude:** metres, in the source's reference (c3nav `base_altitude`; 39C3 ranges from 10.0 m on level -1 to 35.0 m on level 4).
 - **Levels** are ordered by base altitude. c3nav intermediate levels (`on_top_of` set, for example "Level 0 → 1") have kind `intermediate`.
 - **World space (Three.js):** x = east, y = up (altitude minus a scene origin), z = south. North points along -z.
@@ -153,17 +199,18 @@ Use the fixture for developing the renderer, simulator and schedule mapping only
 
 ## Conclusions
 
-1. **A detailed 3D interior from public data is not possible today.** Walls, rooms and doors are restricted in c3nav, and OSM only has hall outlines.
+1. **A detailed 3D interior from public data is not possible today.** Walls, rooms and doors are restricted in c3nav, OSM and the LGV city model only have hall outlines, and the venue's own detailed plans forbid reuse without permission.
 2. **The c3nav team is the key dependency.** Ask them (Fediverse, public chat or their assembly) for:
    - an OBJ export of 40C3 (`rendermap obj --permissions 0`), or read access to its base mapdata;
    - the license and reuse terms for the data;
    - when the 40C3 map becomes public;
    - whether 40C3 will have a georeference (projection), for alignment with OSM;
    - the routing graph (`GraphNode`/`GraphEdge` in `mapdata/models/graph.py`, with waytypes such as stairs, escalators and elevators), so that routes can be computed on the device. It is not in the public mapdata API, and the public routing API is server-side, which would leak start and destination.
-3. **Fallback that works without permission:** OSM hall outlines extruded to approximate heights, levels added manually where they are known (B4 upper level, conference area A), plus the public c3nav layers (POIs, areas, obstacles, stairs) once the 40C3 instance opens. The two sources have to be aligned with manual control points if c3nav provides no projection.
-4. **The adapter can be developed now** against the public 39C3 instance: same API and schema, different building. Switch to 40C3 once it is accessible.
+3. **Ask Hamburg Messe und Congress** whether the hall plans may be used for a free, open-source event map (a static, simplified derivative: walls, doors, stairs, elevators). Their contact is in the plans' title block. Permission would allow a far better model than any public source.
+4. **Fallback that works without permission:** OSM hall outlines (or LGV LoD2 footprints) extruded to the published heights, levels added manually where they are known (B1–B4 have upper levels, conference area A), plus the public c3nav layers (POIs, areas, obstacles, stairs) once the 40C3 instance opens. The two sources have to be aligned with manual control points if c3nav provides no projection.
+5. **The adapter can be developed now** against the public 39C3 instance: same API and schema, different building. Switch to 40C3 once it is accessible.
 
 ## Not yet checked
 
-- Official Hamburg Messe floor plans (hall plans for exhibitors) and their license.
+- The LGV LoD2 license, coordinate system and download URL (see Source 4).
 - Whether c3nav publishes the 40C3 map early enough before 27 December.

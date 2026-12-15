@@ -277,6 +277,8 @@ Build an adapter or import pipeline that converts available source data into a g
 
 Keep source-specific import logic separate from the rendering engine.
 
+Implementation status: two importers write the same venue model. `packages/c3nav-adapter` reads c3nav (the 39C3 development fixture). `packages/osm-adapter` builds the 40C3 outline model from OpenStreetMap hall outlines and hand-recorded facts (`events/40c3/venue-facts.json`): halls with names and levels, no walls, doors, stairs or elevators (`docs/VENUE-DATA.md`, "40C3 outline model"). The venue's own floor plans forbid reuse without permission.
+
 ### Generic venue representation
 
 Support:

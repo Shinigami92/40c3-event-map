@@ -5,7 +5,7 @@ import { z } from 'zod';
  *
  * Coordinate system (see docs/VENUE-DATA.md, "Internal coordinate system"):
  * - x/y in metres on the horizontal plane, x pointing east, y pointing north,
- *   in the source's local frame (no WGS84 georeference).
+ *   in the source's local frame (c3nav: no WGS84 georeference; OSM: around `source.origin`).
  * - Altitudes in metres, using the source's altitude reference.
  */
 
@@ -146,14 +146,30 @@ export const labelSchema = z.object({
 });
 export type VenueLabel = z.infer<typeof labelSchema>;
 
-export const venueSourceSchema = z.object({
-  kind: z.literal('c3nav'),
-  instance: z.url(),
-  fetchedAt: z.iso.datetime(),
-  /** `null` when the data license is unknown. Unknown-license data must not be redistributed. */
-  license: z.string().nullable(),
-  notes: z.array(z.string()),
-});
+export const venueSourceSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('c3nav'),
+    instance: z.url(),
+    fetchedAt: z.iso.datetime(),
+    /** `null` when the data license is unknown. Unknown-license data must not be redistributed. */
+    license: z.string().nullable(),
+    notes: z.array(z.string()),
+  }),
+  /**
+   * Building outlines from OpenStreetMap, combined with facts recorded by hand
+   * (`events/<id>/venue-facts.json`). Coordinates are metres east and north of `origin`.
+   */
+  z.object({
+    kind: z.literal('osm'),
+    fetchedAt: z.iso.datetime(),
+    license: z.literal('ODbL-1.0'),
+    /** Must be shown wherever the map is shown. */
+    attribution: z.string().min(1),
+    origin: z.object({ lat: z.number(), lon: z.number() }),
+    notes: z.array(z.string()),
+  }),
+]);
+export type VenueSource = z.infer<typeof venueSourceSchema>;
 
 export const venueModelSchema = z.object({
   schemaVersion: z.literal(1),

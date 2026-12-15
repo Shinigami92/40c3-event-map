@@ -1,4 +1,4 @@
-import type { Point2D, Polygon, VenueModel } from '@event-map/venue-model';
+import type { Point2D, Polygon, VenueModel } from './schema.ts';
 
 /**
  * Renders one level of a venue model as a top-down SVG, for visually checking imports.

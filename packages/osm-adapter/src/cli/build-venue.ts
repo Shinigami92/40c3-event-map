@@ -1,0 +1,63 @@
+/**
+ * Builds the venue model from cached OSM outlines and the event's venue facts, validates it,
+ * and writes the model plus per-level SVG previews.
+ *
+ *   pnpm venue:build --event 40c3
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { renderLevelSvg, validateVenueModel } from '@event-map/venue-model';
+import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
+import { convertOsmVenue } from '../convert.ts';
+import { osmBundleSchema } from '../osm.ts';
+import { loadFacts, osmFile } from './shared.ts';
+
+const { values } = parseArgs({ options: { event: { type: 'string', default: '40c3' } } });
+const config = await loadEventConfig(values.event!);
+const facts = await loadFacts(config);
+const paths = cachePaths(config.id);
+
+let raw: unknown;
+try {
+  raw = JSON.parse(await readFile(osmFile(paths.rawDir), 'utf8'));
+} catch (error) {
+  throw new Error(`No OSM data cached. Run \`pnpm venue:fetch --event ${config.id}\` first.`, {
+    cause: error,
+  });
+}
+const { model, warnings } = convertOsmVenue(facts, osmBundleSchema.parse(raw), {
+  venueId: config.venueId,
+});
+const { errors } = validateVenueModel(model);
+
+for (const warning of warnings) console.warn(`warning: ${warning}`);
+if (errors.length > 0) {
+  for (const error of errors.slice(0, 50)) console.error(`error: ${error}`);
+  console.error(`${errors.length} integrity error(s); venue model not written.`);
+  process.exit(1);
+}
+
+const json = JSON.stringify(model);
+for (const file of [paths.venueFile, paths.webVenueFile]) {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, json);
+}
+await mkdir(paths.previewDir, { recursive: true });
+for (const level of model.levels) {
+  await writeFile(
+    join(paths.previewDir, `level_${level.shortLabel}.svg`),
+    renderLevelSvg(model, level.id),
+  );
+}
+console.table(
+  model.levels.map((level) => ({
+    level: level.shortLabel,
+    floors: model.floors.filter((f) => f.levelId === level.id).length,
+    spaces: model.spaces.filter((s) => s.levelId === level.id).length,
+    pois: model.pois.filter((p) => p.levelId === level.id).length,
+  })),
+);
+console.log(
+  `Wrote ${paths.venueFile} (${(json.length / 1024).toFixed(0)} KiB) and previews in ${paths.previewDir}`,
+);

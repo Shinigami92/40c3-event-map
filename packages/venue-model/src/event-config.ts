@@ -8,10 +8,11 @@ export const eventConfigSchema = z.object({
   startsAt: z.iso.date(),
   endsAt: z.iso.date(),
   timeZone: z.string().min(1),
-  venueSource: z.object({
-    kind: z.literal('c3nav'),
-    baseUrl: z.url(),
-  }),
+  venueSource: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('c3nav'), baseUrl: z.url() }),
+    /** OSM outlines plus hand-recorded facts, in `events/<id>/<facts>`. */
+    z.object({ kind: z.literal('osm'), facts: z.string().regex(/^[a-z0-9-]+\.json$/) }),
+  ]),
   schedule: z
     .object({
       sources: z.array(z.url()).min(1),

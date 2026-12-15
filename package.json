@@ -7,8 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "venue:fetch": "pnpm --filter @event-map/c3nav-adapter run fetch",
-    "venue:build": "pnpm --filter @event-map/c3nav-adapter run build-venue",
+    "venue:fetch": "node scripts/venue.ts fetch",
+    "venue:build": "node scripts/venue.ts build",
     "schedule:build": "pnpm --filter @event-map/schedule run build-schedule",
     "dev:web": "pnpm --filter @event-map/web run dev",
     "dev:web:phone": "pnpm --filter @event-map/web run dev:phone",

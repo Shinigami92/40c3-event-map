@@ -6,11 +6,12 @@
   "endsAt": "2026-12-30",
   "timeZone": "Europe/Berlin",
   "venueSource": {
-    "kind": "c3nav",
-    "baseUrl": "https://40c3.c3nav.de"
+    "kind": "osm",
+    "facts": "venue-facts.json"
   },
   "schedule": {
     "sources": ["https://api.events.ccc.de/congress/2026/schedule.json"],
+    "roomMapping": "schedule-mapping.json",
     "refreshIntervalSeconds": 300
   },
   "developmentOnly": false,

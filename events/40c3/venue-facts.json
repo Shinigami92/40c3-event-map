@@ -1,0 +1,163 @@
+{
+  "description": "Hand-recorded facts for the 40C3 outline model (docs/VENUE-DATA.md, \"40C3 outline model\"). Outlines come from OpenStreetMap at build time (ODbL); names, levels and heights are facts from the Hamburg Messe hall list (hamburg-messe.de/locations/messegelaende/hallenuebersicht, checked 2026-12-15). Nothing here is traced from the venue's plans.",
+  "name": "Hamburg Messe (40C3, outline model)",
+  "origin": { "lat": 53.561, "lon": 9.977 },
+  "levels": [
+    {
+      "id": "eg",
+      "shortLabel": "0",
+      "name": "Ground floor",
+      "baseAltitude": 0,
+      "defaultHeight": 5.9
+    },
+    {
+      "id": "og",
+      "shortLabel": "1",
+      "name": "Upper floor",
+      "baseAltitude": 7.5,
+      "defaultHeight": 5.9,
+      "note": "Estimated: the B halls' ground floors have 5.9 m clear height; the slab is not published."
+    }
+  ],
+  "halls": [
+    {
+      "id": "hall-a1",
+      "name": "Hall A1",
+      "osmWay": 22568977,
+      "levels": ["eg"],
+      "clearHeight": 17.3
+    },
+    {
+      "id": "hall-a2",
+      "name": "Hall A2",
+      "osmWay": 22568979,
+      "levels": ["eg"],
+      "clearHeight": 11.2
+    },
+    {
+      "id": "hall-a3",
+      "name": "Hall A3",
+      "osmWay": 25353959,
+      "levels": ["eg"],
+      "clearHeight": 11.2
+    },
+    {
+      "id": "hall-a4",
+      "name": "Hall A4",
+      "osmWay": 396533945,
+      "levels": ["eg"],
+      "clearHeight": 9.7
+    },
+    {
+      "id": "hall-b1",
+      "name": "Hall B1",
+      "osmWay": 28495614,
+      "levels": ["eg", "og"],
+      "clearHeight": 5.9
+    },
+    {
+      "id": "hall-b2",
+      "name": "Hall B2",
+      "osmWay": 28495615,
+      "levels": ["eg", "og"],
+      "clearHeight": 5.9
+    },
+    {
+      "id": "hall-b3",
+      "name": "Hall B3",
+      "osmWay": 1246285542,
+      "levels": ["eg", "og"],
+      "clearHeight": 5.9
+    },
+    {
+      "id": "hall-b4",
+      "name": "Hall B4",
+      "osmWay": 28495616,
+      "levels": ["eg", "og"],
+      "clearHeight": 5.9
+    },
+    {
+      "id": "hall-b5",
+      "name": "Hall B5",
+      "osmWay": 28520458,
+      "levels": ["eg"],
+      "clearHeight": 11.2
+    },
+    {
+      "id": "hall-b6",
+      "name": "Hall B6",
+      "osmWay": 28520456,
+      "levels": ["eg"],
+      "clearHeight": 11.2
+    },
+    {
+      "id": "hall-b7",
+      "name": "Hall B7",
+      "osmWay": 28520455,
+      "levels": ["eg"],
+      "clearHeight": 11.2
+    },
+    {
+      "id": "foyer-ost",
+      "name": "Foyer Ost",
+      "osmWay": 28495617,
+      "levels": ["eg", "og"],
+      "clearHeight": 3.2
+    }
+  ],
+  "connectors": [
+    {
+      "id": "connector-a1-a4",
+      "osmWay": 396533946,
+      "levels": ["eg"],
+      "note": "Roofed area between A1 and A4 (OSM building=roof)."
+    },
+    {
+      "id": "connector-a1-a2",
+      "osmWay": 396533948,
+      "levels": ["eg"],
+      "note": "Roofed area between A1 and A2."
+    },
+    {
+      "id": "connector-a2-a3",
+      "osmWay": 396533944,
+      "levels": ["eg"],
+      "note": "Roofed area between A2 and A3."
+    },
+    {
+      "id": "connector-a3-a4",
+      "osmWay": 396533947,
+      "levels": ["eg"],
+      "note": "Roofed area between A3 and A4."
+    },
+    {
+      "id": "connector-b1-b7",
+      "osmWay": 396533952,
+      "levels": ["eg"],
+      "note": "Roofed area between B1 and B7."
+    },
+    {
+      "id": "connector-b5-b7",
+      "osmWay": 396533961,
+      "levels": ["eg"],
+      "note": "Roofed area between B5 and B7."
+    },
+    {
+      "id": "connector-b5-b6",
+      "osmWay": 396533960,
+      "levels": ["eg"],
+      "note": "Roofed area between B5 and B6."
+    }
+  ],
+  "entrances": [
+    { "id": "entrance-mitte", "name": "Eingang Mitte", "osmNode": 3993459264 },
+    { "id": "entrance-ost", "name": "Eingang Ost", "osmNode": 3993459263 },
+    { "id": "entrance-sued", "name": "Eingang Süd", "osmNode": 312861023 }
+  ],
+  "missing": [
+    "Walls, doors, gates, stairs, escalators and elevators: not in any public source, so floors are not connected and routes can cross walls.",
+    "The upper-floor outlines of B1–B4 and Foyer Ost are their ground-floor footprints; the real upper floors are smaller.",
+    "Eingang Mitte (ground and upper floor), Foyer Süd, Foyer West, the hall crossings B1/B2, B3/B4 and B4/Foyer Ost, and the skywalk from B1's upper floor to the A halls have no outline in OSM.",
+    "Conference area A (lecture hall 5, \"Chicago\") is not placed."
+  ]
+}

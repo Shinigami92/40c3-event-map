@@ -1,0 +1,18 @@
+{
+  "name": "@event-map/osm-adapter",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "fetch": "node src/cli/fetch.ts",
+    "build-venue": "node src/cli/build-venue.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@event-map/venue-model": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

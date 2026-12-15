@@ -1,0 +1,24 @@
+{
+  "rooms": {
+    "1f2ddfbc-7e8c-5af7-b018-ccdac5b7f5c2": {
+      "room": "access",
+      "location": "hall-a4",
+      "note": "Lecture hall 1, Hall A4 (events.ccc.de/congress/2026/infos/accessibility/)."
+    },
+    "b36c394a-f75a-5c20-9f04-790d25d8144e": {
+      "room": "distribute",
+      "location": "hall-b7",
+      "note": "Lecture hall 2, Hall B7 (shared with fork; where in the hall is not known)."
+    },
+    "fa2ed1b0-f982-59b5-88c5-34f18bfca97d": {
+      "room": "fork",
+      "location": "hall-b7",
+      "note": "Lecture hall 3, Hall B7 (shared with distribute; where in the hall is not known)."
+    },
+    "ccbea4db-856e-5f8f-9b2a-3876a6614009": {
+      "room": "inspect",
+      "location": "hall-b4-og",
+      "note": "Lecture hall 4, Hall B4 upper level."
+    }
+  }
+}
