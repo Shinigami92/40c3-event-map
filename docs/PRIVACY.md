@@ -1,6 +1,6 @@
 # Privacy
 
-What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the cryptography is a draft (`docs/CRYPTOGRAPHY.md`) that has not been reviewed yet, so nothing here should be read as a promise that the app is secure or audited.
+What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. The app shows a shorter version under Friends → "What the server and friends can see". This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the cryptography is a draft (`docs/CRYPTOGRAPHY.md`) that has not been reviewed yet, so nothing here should be read as a promise that the app is secure or audited.
 
 ## In short
 

@@ -10,6 +10,7 @@ const props = defineProps<{
 defineEmits<{ select: [id: string]; close: []; addFriend: [] }>();
 
 const connected = useFriendships().entries;
+const privacy = usePrivacyScreen();
 
 const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
 const sorted = computed(() =>
@@ -29,6 +30,7 @@ const sorted = computed(() =>
     <IdentitySection @add-friend="$emit('addFriend')" />
     <SharingSection />
     <ConnectedFriends />
+    <button class="privacy" @click="privacy.show">What the server and friends can see</button>
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.
@@ -79,6 +81,18 @@ header {
 }
 .empty {
   margin: 0;
+}
+.privacy {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  opacity: 0.75;
+  cursor: pointer;
 }
 .warn {
   margin: 0;

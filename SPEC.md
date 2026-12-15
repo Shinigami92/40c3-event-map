@@ -1424,7 +1424,7 @@ E2EE protects location content from the application server, but does not hide al
 - That recipients can remember or record positions they have already received.
 - That account recovery is impossible.
 
-Implementation status: `docs/PRIVACY.md` covers these points, separating what is built from what is planned. The in-app privacy screen does not exist yet.
+Implementation status: `docs/PRIVACY.md` covers these points, separating what is built from what is planned. The in-app privacy screen (`PrivacyDialog.vue`) is a shorter version of it, opened from the Friends panel and from identity creation; the two must be kept in step.
 
 ---
 

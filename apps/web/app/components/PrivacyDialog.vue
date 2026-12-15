@@ -1,0 +1,252 @@
+<script setup lang="ts">
+/*
+ * The in-app version of docs/PRIVACY.md (SPEC.md §15, "Privacy transparency"): short, in
+ * plain words, and honest about what is built and what is planned. Keep the two in step.
+ */
+const privacy = usePrivacyScreen();
+const sharing = useSharing();
+const dialog = ref<HTMLElement | null>(null);
+
+const retentionText = computed(
+  () =>
+    ({ off: 'not kept', '1h': '1 hour', event: 'until the event ends' })[sharing.retention.value],
+);
+
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') privacy.hide();
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKey);
+  dialog.value?.focus();
+});
+onUnmounted(() => window.removeEventListener('keydown', onKey));
+</script>
+
+<template>
+  <div class="backdrop" @click.self="privacy.hide">
+    <section
+      ref="dialog"
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="privacy-title"
+      tabindex="-1"
+    >
+      <header>
+        <strong id="privacy-title">Your privacy</strong>
+        <button class="dismiss" aria-label="Close" @click="privacy.hide">×</button>
+      </header>
+
+      <p class="status">
+        <strong>In this version:</strong> your position is never sent anywhere. Sharing it with
+        friends needs end-to-end encryption, which comes after an independent review. Points marked
+        <em>planned</em> describe how it will work.
+      </p>
+
+      <ul class="short">
+        <li>No account: no email, phone number, password or name.</li>
+        <li>
+          The server knows a random ID per person, their public keys, who is friends with whom and
+          the sharing settings. Never your name, or the names you give friends.
+        </li>
+        <li>Map, routes and schedule work on your device. No analytics, no trackers.</li>
+        <li>There is no recovery, and you can delete your identity at any time.</li>
+      </ul>
+
+      <details>
+        <summary>What stays on this device</summary>
+        <ul>
+          <li>Your keys and ID. The private key never leaves the device.</li>
+          <li>Your friends: their keys and the names you gave them.</li>
+          <li>Your current position, only until the tab closes (at most 2 hours). No history.</li>
+          <li>Step counting and compass readings: in memory only, never stored or sent.</li>
+          <li>Settings such as step-free routes.</li>
+        </ul>
+        <p>
+          On iPhone, Safari may delete a website's data after weeks without use, and with it the
+          identity. Adding the app to the Home Screen avoids that.
+        </p>
+      </details>
+
+      <details>
+        <summary>What the server stores, and for how long</summary>
+        <ul>
+          <li>
+            Per person: the random ID, the public keys and whether sharing is on. Kept until you
+            delete your identity, or until all data is deleted after the event.
+          </li>
+          <li>
+            Per friendship: who is friends with whom (by ID), whether each side checked the other's
+            key, and each side's sharing settings. Deleted when either of you removes the
+            friendship.
+          </li>
+          <li>
+            In memory only, never on disk: sign-in sessions (up to 24 hours), invitations (5
+            minutes), whether you are connected.
+          </li>
+          <li>Never: names, contact data, IP addresses, positions or location history.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What is sent</summary>
+        <ul>
+          <li>
+            To sign in: your ID, your public keys and a signature. The private key stays here.
+          </li>
+          <li>For friends: invitations, confirmations and sharing settings, over HTTPS.</li>
+          <li>Map and schedule come from this app's own server. Nothing is sent to c3nav.</li>
+          <li>
+            Invitation codes and links: a one-time token and a check value for your keys that
+            differs every time, so two of your invitations cannot be linked.
+          </li>
+          <li>
+            <em>Planned:</em> positions, encrypted on this phone for each friend. The server passes
+            them on but cannot read them.
+          </li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What friends can see</summary>
+        <p>A friend sees your position only when all of this is true:</p>
+        <ol>
+          <li>you both checked each other's keys (QR codes or safety number),</li>
+          <li>you share with them, and they want to see you,</li>
+          <li>you are sharing right now.</li>
+        </ol>
+        <p>
+          They see where you are, how exact, and how old it is; with <em>approximate</em> only the
+          room or area, reduced on your phone before it leaves. Never a history. Stopping or
+          removing a friend takes effect at once.
+        </p>
+      </details>
+
+      <details>
+        <summary>When your location is shared <em>(planned)</em></summary>
+        <p>
+          Only while the app is open in the foreground. When you switch apps or lock the phone,
+          sharing stops; nothing runs in the background. Friends then see you as gone after about 15
+          seconds. "Stop sharing" in the Friends panel stops it for everyone at once.
+        </p>
+      </details>
+
+      <details>
+        <summary>Last known position <em>(planned)</em></summary>
+        <p>
+          So friends see where you were last after you close the app. Only friends who could see you
+          live; kept for as long as you choose (your choice: {{ retentionText }}), at most until the
+          event ends. The server keeps only the last one, encrypted, in memory, and cannot read it.
+        </p>
+      </details>
+
+      <details>
+        <summary>What encryption does not hide</summary>
+        <ul>
+          <li>
+            The server sees which ID talks to which, when and how often, and your IP address while
+            you are connected. It does not log IP addresses.
+          </li>
+          <li>
+            The hosting provider and networks on the way, including the event Wi-Fi, can see IP
+            addresses and timing.
+          </li>
+          <li>
+            Friends can remember, screenshot or record positions they received. Share only with
+            people you trust; <em>approximate</em> helps when in doubt.
+          </li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>No recovery, and deleting</summary>
+        <p>
+          Nobody can restore a lost identity: there is no email, password, administrator or backup.
+          If the browser data is deleted or the phone is lost, create a new identity and connect
+          with your friends again.
+        </p>
+        <p>
+          "Delete identity" in the Friends panel deletes it on the server (ending all friendships)
+          and then on this device. After the event, all identities and friendships are deleted.
+        </p>
+      </details>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.55);
+  padding: env(safe-area-inset-top) 0.75rem env(safe-area-inset-bottom);
+}
+.dialog {
+  box-sizing: border-box;
+  width: min(100%, 460px);
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem 1rem;
+  border-radius: 12px;
+  background: #1c1f27;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  font-size: 0.88rem;
+  line-height: 1.4;
+  outline: none;
+}
+header {
+  position: sticky;
+  top: -0.9rem;
+  margin: -0.9rem -1rem 0;
+  padding: 0.6rem 1rem 0.4rem;
+  background: #1c1f27;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.dismiss {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+p {
+  margin: 0;
+}
+ul,
+ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+li + li {
+  margin-top: 0.2rem;
+}
+.status {
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  background: rgb(255 207 112 / 0.1);
+  border: 1px solid rgb(255 207 112 / 0.3);
+}
+details {
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+  padding-top: 0.5rem;
+}
+details > :not(summary) {
+  margin-top: 0.4rem;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+summary em {
+  font-weight: 400;
+  opacity: 0.7;
+}
+</style>

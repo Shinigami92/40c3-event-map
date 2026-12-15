@@ -9,6 +9,7 @@ const install = useInstall();
 const createInBrowser = ref(false);
 const friendships = useFriendships();
 const emit = defineEmits<{ addFriend: [] }>();
+const privacy = usePrivacyScreen();
 const confirming = ref(false);
 const acknowledged = ref(false);
 const deleting = ref(false);
@@ -113,6 +114,7 @@ async function forgetHere() {
             you have not used for a while.
           </li>
         </ul>
+        <button class="link" @click="privacy.show">What the server learns about you</button>
         <label>
           <input v-model="acknowledged" type="checkbox" />
           I understand that losing this device's data means a new identity and connecting with my

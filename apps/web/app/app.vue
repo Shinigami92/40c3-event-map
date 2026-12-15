@@ -100,6 +100,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible
 
 const router = useRouter();
 const addFriendOpen = ref(false);
+const privacyScreen = usePrivacyScreen();
 /** An invitation link the app was opened with (SPEC.md §10, "Scanner and URL rules"). */
 const openedLink = shallowRef<ScannedLink | null>(null);
 
@@ -1051,6 +1052,7 @@ onMounted(async () => {
       </button>
       <button @click="stopFollowing">Exit</button>
     </div>
+    <PrivacyDialog v-if="privacyScreen.open.value" />
     <AddFriendDialog
       v-if="addFriendOpen"
       :opened="openedLink"
