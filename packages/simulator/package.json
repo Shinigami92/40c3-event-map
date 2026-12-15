@@ -1,0 +1,17 @@
+{
+  "name": "@event-map/simulator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@event-map/positioning": "workspace:*",
+    "@event-map/routing": "workspace:*",
+    "@event-map/venue-model": "workspace:*"
+  }
+}

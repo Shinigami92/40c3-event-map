@@ -209,6 +209,9 @@ importers:
       '@event-map/schedule':
         specifier: workspace:*
         version: link:../../packages/schedule
+      '@event-map/simulator':
+        specifier: workspace:*
+        version: link:../../packages/simulator
       '@event-map/venue-model':
         specifier: workspace:*
         version: link:../../packages/venue-model
@@ -274,6 +277,18 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/simulator:
+    dependencies:
+      '@event-map/positioning':
+        specifier: workspace:*
+        version: link:../positioning
+      '@event-map/routing':
+        specifier: workspace:*
+        version: link:../routing
+      '@event-map/venue-model':
+        specifier: workspace:*
+        version: link:../venue-model
 
   packages/venue-model:
     dependencies:
