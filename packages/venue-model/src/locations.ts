@@ -15,12 +15,24 @@ export interface LocationAnchor {
   polygon?: Polygon;
 }
 
+export interface AreaAtOptions {
+  /** Also accept the nearest area within this many metres. Default 0. */
+  maxDistance?: number;
+  /** Only consider areas with a name. */
+  namedOnly?: boolean;
+}
+
 export interface LocationIndex {
   get(locationId: string): VenueLocation | undefined;
   /** Resolves a location ID, a location slug or an alias (for example a Hub UUID). */
   resolve(reference: string): string | undefined;
   anchor(locationId: string): LocationAnchor | undefined;
   displayName(locationId: string): string;
+  /**
+   * The area at a point on a level: the smallest area containing it, otherwise the nearest
+   * area within `maxDistance` metres.
+   */
+  areaAt(levelId: string, point: Point2D, options?: AreaAtOptions): string | undefined;
 }
 
 /** Area-weighted centroid of a ring; falls back to the vertex mean for degenerate rings. */
@@ -41,6 +53,52 @@ export function ringCentroid(ring: readonly Point2D[]): Point2D {
     return [ring.reduce((s, p) => s + p[0], 0) / n, ring.reduce((s, p) => s + p[1], 0) / n];
   }
   return [cx / (3 * area), cy / (3 * area)];
+}
+
+/** Even-odd test; holes (inner rings) count as outside. */
+export function pointInPolygon([x, y]: Point2D, polygon: Polygon): boolean {
+  let inside = false;
+  for (const ring of polygon) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i]!;
+      const [xj, yj] = ring[j]!;
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Distance from a point to a polygon's outline, or 0 if the point is inside. */
+export function distanceToPolygon(point: Point2D, polygon: Polygon): number {
+  if (pointInPolygon(point, polygon)) return 0;
+  let best = Infinity;
+  for (const ring of polygon) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      best = Math.min(best, distanceToSegment(point, ring[j]!, ring[i]!));
+    }
+  }
+  return best;
+}
+
+function distanceToSegment([px, py]: Point2D, [ax, ay]: Point2D, [bx, by]: Point2D): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function ringArea(ring: readonly Point2D[]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i]!;
+    const [x2, y2] = ring[(i + 1) % ring.length]!;
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum) / 2;
 }
 
 function boundsCenter(points: readonly Point2D[]): Point2D {
@@ -92,9 +150,29 @@ export function buildLocationIndex(model: VenueModel): LocationIndex {
       if (!anchors.has(id)) anchors.set(id, computeAnchor(id));
       return anchors.get(id);
     },
+    areaAt(levelId, point, { maxDistance = 0, namedOnly = false } = {}) {
+      const candidates = model.areas.filter(
+        (area) => area.levelId === levelId && (!namedOnly || area.name),
+      );
+      const containing = candidates
+        .filter((area) => pointInPolygon(point, area.polygon))
+        .sort((a, b) => ringArea(a.polygon[0]!) - ringArea(b.polygon[0]!));
+      if (containing[0]) return containing[0].id;
+      if (maxDistance <= 0) return undefined;
+      let nearest: { id: string; distance: number } | undefined;
+      for (const area of candidates) {
+        const distance = distanceToPolygon(point, area.polygon);
+        if (distance <= maxDistance && (!nearest || distance < nearest.distance)) {
+          nearest = { id: area.id, distance };
+        }
+      }
+      return nearest?.id;
+    },
     displayName(id) {
-      const location = locations.get(id)?.location;
-      return location?.name ?? location?.slug ?? id;
+      const entry = locations.get(id);
+      const location = entry?.location;
+      const group = entry && entry.kind !== 'space' ? entry.location.groups[0] : undefined;
+      return location?.name ?? group ?? location?.slug ?? id;
     },
   };
 }

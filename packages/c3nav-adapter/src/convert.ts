@@ -46,6 +46,12 @@ function asPoint(geometry: unknown): Point2D | undefined {
   return g?.type === 'Point' ? (g.coordinates as Point2D) : undefined;
 }
 
+/** c3nav's automatic titles for unnamed locations (for example "Area 3450") are not names. */
+export const isPlaceholderTitle = (title: string | null | undefined) =>
+  !!title && /^(Area|Space|POI) \d+$/.test(title.trim());
+const realTitle = (title: string | null | undefined) =>
+  isPlaceholderTitle(title) ? undefined : title;
+
 const optional = <K extends string, V>(key: K, value: V | null | undefined) =>
   (value === null || value === undefined || value === '' ? {} : { [key]: value }) as Partial<
     Record<K, V>
@@ -118,7 +124,7 @@ export function convertC3navBundle(
         spaceId: locationId(area.space),
         groups: groupsOf(area.groups),
         polygon,
-        ...optional('name', area.title),
+        ...optional('name', realTitle(area.title)),
         ...optional('slug', area.effective_slug ?? area.slug),
       },
     ]);
@@ -136,7 +142,7 @@ export function convertC3navBundle(
         spaceId: locationId(poi.space),
         groups: groupsOf(poi.groups),
         position,
-        ...optional('name', poi.title),
+        ...optional('name', realTitle(poi.title)),
         ...optional('slug', poi.effective_slug ?? poi.slug),
       },
     ]);

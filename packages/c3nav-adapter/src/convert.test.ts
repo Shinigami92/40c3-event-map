@@ -1,6 +1,6 @@
 import { validateVenueModel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
-import { convertC3navBundle } from './convert.ts';
+import { convertC3navBundle, isPlaceholderTitle } from './convert.ts';
 import type { RawBundle } from './raw-schemas.ts';
 import { clusterPoints, ringArea, samplePolyline, synthesizeFloors } from './synthetic-floors.ts';
 
@@ -170,5 +170,14 @@ describe('synthetic floor helpers', () => {
       ],
     ]);
     expect(tiny).toEqual([]);
+  });
+});
+
+describe('isPlaceholderTitle', () => {
+  it('recognizes c3nav automatic titles only', () => {
+    expect(isPlaceholderTitle('Area 3450')).toBe(true);
+    expect(isPlaceholderTitle('Area 51 Assembly')).toBe(false);
+    expect(isPlaceholderTitle('SoS Stage H')).toBe(false);
+    expect(isPlaceholderTitle(null)).toBe(false);
   });
 });

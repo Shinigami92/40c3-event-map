@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildLocationIndex, ringCentroid } from './locations.ts';
+import {
+  buildLocationIndex,
+  distanceToPolygon,
+  pointInPolygon,
+  ringCentroid,
+} from './locations.ts';
 import type { VenueModel } from './schema.ts';
 
 const model: VenueModel = {
@@ -28,7 +33,7 @@ const model: VenueModel = {
       id: 'a1',
       levelId: 'L0',
       spaceId: 's1',
-      groups: [],
+      groups: ['Assembly'],
       polygon: [
         [
           [0, 0],
@@ -69,9 +74,9 @@ describe('buildLocationIndex', () => {
     expect(index.anchor('s2')).toBeUndefined();
   });
 
-  it('names locations by name, then slug, then ID', () => {
+  it('names locations by name, then group, then slug, then ID', () => {
     expect(index.displayName('s1')).toBe('Hall Fuse');
-    expect(index.displayName('a1')).toBe('a1');
+    expect(index.displayName('a1')).toBe('Assembly');
   });
 });
 
@@ -86,5 +91,52 @@ describe('ringCentroid', () => {
     ]);
     expect(x).toBeCloseTo(2);
     expect(y).toBeCloseTo(1);
+  });
+});
+
+describe('areaAt', () => {
+  const index = buildLocationIndex(model);
+
+  it('finds the area containing a point on the same level only', () => {
+    expect(index.areaAt('L0', [5, 5])).toBe('a1');
+    expect(index.areaAt('other', [5, 5])).toBeUndefined();
+  });
+
+  it('falls back to the nearest area within a distance', () => {
+    expect(index.areaAt('L0', [13, 5])).toBeUndefined();
+    expect(index.areaAt('L0', [13, 5], { maxDistance: 5 })).toBe('a1');
+    expect(index.areaAt('L0', [30, 5], { maxDistance: 5 })).toBeUndefined();
+  });
+
+  it('can skip unnamed areas', () => {
+    expect(index.areaAt('L0', [5, 5], { namedOnly: true })).toBeUndefined();
+  });
+});
+
+describe('polygon helpers', () => {
+  const square: [number, number][][] = [
+    [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ],
+    [
+      [4, 4],
+      [6, 4],
+      [6, 6],
+      [4, 6],
+    ],
+  ];
+
+  it('treats holes as outside', () => {
+    expect(pointInPolygon([2, 2], square)).toBe(true);
+    expect(pointInPolygon([5, 5], square)).toBe(false);
+    expect(pointInPolygon([12, 5], square)).toBe(false);
+  });
+
+  it('measures the distance to the outline', () => {
+    expect(distanceToPolygon([2, 2], square)).toBe(0);
+    expect(distanceToPolygon([13, 14], square)).toBeCloseTo(5);
   });
 });
