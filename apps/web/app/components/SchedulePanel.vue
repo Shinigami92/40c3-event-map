@@ -54,6 +54,8 @@ const results = computed(() => {
         {{ results.length }} {{ results.length === 1 ? 'match' : 'matches' }}
       </template>
       <template v-else>Now and in the next {{ UPCOMING_HOURS }} hours</template>
+      <!-- On phones the map legend lives here instead of in the header. -->
+      <span class="legend"><i class="dot now" /> now <i class="dot soon" /> soon</span>
     </p>
     <ul>
       <EventListItem
@@ -115,6 +117,14 @@ input {
 .source.offline {
   opacity: 1;
   color: #ffcf70;
+}
+.hint .legend {
+  float: right;
+}
+@media (min-width: 701px) {
+  .hint .legend {
+    display: none;
+  }
 }
 .hint {
   margin: 0.4rem 0;

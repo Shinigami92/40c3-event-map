@@ -765,44 +765,17 @@ onMounted(async () => {
     <div class="column">
       <header class="panel header">
         <div class="title-row">
-          <strong>{{ model?.name ?? 'Event Map' }}</strong>
+          <strong class="title">{{ model?.name ?? 'Event Map' }}</strong>
           <span
             v-if="model?.floors.some((f) => f.synthetic)"
             class="badge"
             title="Floor outlines are approximated from public features. There are no walls."
           >
-            approximate floors
+            <span class="long">approximate floors</span><span class="short">approx.</span>
           </span>
           <span v-if="problems.length" class="badge error"
             >{{ problems.length }} data problems</span
           >
-          <button
-            v-if="model"
-            class="chip own"
-            :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
-            :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
-            @click="own.position.value ? showSelf() : startPlacing()"
-          >
-            <template v-if="own.position.value">
-              📍 Level {{ levelShort(own.position.value.levelId) }}
-              <span class="mode">{{
-                (own.position.value.source === 'steps' ? 'steps' : 'manual') +
-                (ownOutdated ? ' · old' : '')
-              }}</span>
-            </template>
-            <template v-else>📍 Set my position</template>
-          </button>
-          <button
-            v-if="model"
-            class="chip"
-            :class="{ active: friendsPanelOpen }"
-            @click="togglePanel('friends')"
-          >
-            👥 Friends
-            <span v-if="friends.friends.value.length" class="mode"
-              >{{ liveFriends }}/{{ friends.friends.value.length }} live</span
-            >
-          </button>
           <span
             v-if="friends.connection.value && friends.connection.value !== 'connected'"
             class="chip warn"
@@ -831,35 +804,83 @@ onMounted(async () => {
           >
             ⟳ Update
           </button>
+        </div>
+        <!-- One row of buttons. Wide screens show chips with a long label; phones show a toolbar
+             with an icon over a short label, so the header covers less of the map. -->
+        <nav v-if="model || schedule" class="toolbar" aria-label="Main">
+          <button
+            v-if="model"
+            class="chip tool own"
+            :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
+            :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
+            @click="own.position.value ? showSelf() : startPlacing()"
+          >
+            <span class="icon" aria-hidden="true">📍</span>
+            <template v-if="own.position.value">
+              <span class="label">Level {{ levelShort(own.position.value.levelId) }}</span>
+              <span class="mode long">{{
+                (own.position.value.source === 'steps' ? 'steps' : 'manual') +
+                (ownOutdated ? ' · old' : '')
+              }}</span>
+            </template>
+            <span v-else class="label"
+              ><span class="long">Set my position</span><span class="short">Me</span></span
+            >
+          </button>
+          <button
+            v-if="model"
+            class="chip tool"
+            :class="{ active: friendsPanelOpen }"
+            @click="togglePanel('friends')"
+          >
+            <span class="icon" aria-hidden="true">👥</span>
+            <span class="label">Friends</span>
+            <span v-if="friends.friends.value.length" class="mode"
+              >{{ liveFriends }}/{{ friends.friends.value.length
+              }}<span class="long"> live</span></span
+            >
+          </button>
+          <button
+            v-if="schedule"
+            class="chip tool"
+            :class="{ active: schedulePanelOpen }"
+            @click="togglePanel('schedule')"
+          >
+            <span class="icon" aria-hidden="true">📅</span>
+            <span class="label"
+              ><span class="long">Schedule</span><span class="short">Talks</span></span
+            >
+          </button>
+          <button
+            v-if="schedule"
+            class="chip tool"
+            :class="{ active: clockPanelOpen, simulated: !clock.live.value }"
+            :title="`Change the time (${clock.live.value ? 'live' : 'simulated'})`"
+            @click="clockPanelOpen = !clockPanelOpen"
+          >
+            <span class="icon" aria-hidden="true">🕑</span>
+            <span class="label"
+              ><span class="long">{{ format.dayTime(clock.now.value) }}</span
+              ><span class="short">{{ format.time(clock.now.value) }}</span></span
+            >
+            <span class="mode long">{{ clock.live.value ? 'live' : 'simulated' }}</span>
+          </button>
           <button
             v-if="simulatorAvailable && model"
-            class="chip sim"
+            class="chip tool sim"
             :class="{ active: simPanelOpen }"
             title="Development simulator (not in production builds)"
             @click="toggleSimulator"
           >
-            🧪 Simulator
+            <span class="icon" aria-hidden="true">🧪</span>
+            <span class="label"
+              ><span class="long">Simulator</span><span class="short">Sim</span></span
+            >
           </button>
-        </div>
-        <div v-if="schedule" class="title-row">
-          <button
-            class="chip"
-            :class="{ active: clockPanelOpen }"
-            title="Change the time"
-            @click="clockPanelOpen = !clockPanelOpen"
+          <span v-if="schedule" class="legend"
+            ><i class="dot now" /> now <i class="dot soon" /> within 30 min</span
           >
-            🕑 {{ format.dayTime(clock.now.value) }}
-            <span class="mode">{{ clock.live.value ? 'live' : 'simulated' }}</span>
-          </button>
-          <button
-            class="chip"
-            :class="{ active: schedulePanelOpen }"
-            @click="togglePanel('schedule')"
-          >
-            Schedule
-          </button>
-          <span class="legend"><i class="dot now" /> now <i class="dot soon" /> within 30 min</span>
-        </div>
+        </nav>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
         <EventClock
           v-if="schedule && clockPanelOpen"
@@ -1164,13 +1185,95 @@ body,
 .header {
   align-self: stretch;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
 }
-.title-row {
+.title-row,
+.toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+.chip.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.header .short {
+  display: none;
+}
+.chip.tool.simulated .label {
+  color: #c4b5fd;
+}
+/* Phones: one line of title, then a toolbar of icons over short labels. */
+@media (max-width: 700px) {
+  .header {
+    padding-inline: 0.5rem;
+  }
+  .title-row {
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+  }
+  .title-row .title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title-row > :not(.title) {
+    flex: none;
+  }
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: 0.3rem;
+  }
+  .toolbar .legend {
+    display: none;
+  }
+  .chip.tool {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.05rem;
+    border-radius: 10px;
+    padding: 0.2rem 0.1rem;
+    min-height: 2.9rem;
+    font-size: 0.68rem;
+    line-height: 1.1;
+  }
+  .chip.tool .icon {
+    font-size: 1.05rem;
+    line-height: 1.2;
+  }
+  .chip.tool .label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .header .long {
+    display: none;
+  }
+  .header .short {
+    display: inline;
+  }
+  /* Live friends as a badge on the icon. */
+  .chip.tool .mode {
+    position: absolute;
+    top: 0.1rem;
+    right: 0.15rem;
+    font-size: 0.6rem;
+    font-weight: 700;
+    opacity: 1;
+    padding: 0 0.2rem;
+    border-radius: 999px;
+    background: #ff9f43;
+    color: #10131a;
+  }
 }
 .badge {
   font-size: 0.75rem;
