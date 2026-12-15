@@ -120,6 +120,7 @@ const venue: VenueModel = {
   ramps: [],
   stairs: [],
   pois: [{ id: 'poi-bar', levelId: 'L0', spaceId: 'space-hall', groups: [], position: [8, 8] }],
+  elevators: [],
   aliases: { 'room-stage': 'area-asm', 'asm-1': 'area-asm' },
 };
 

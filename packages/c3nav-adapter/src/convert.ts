@@ -6,6 +6,7 @@ import type {
   VenueModel,
   VenuePolygonFeature,
 } from '@event-map/venue-model';
+import { deriveElevators } from './elevators.ts';
 import type { RawBundle, RawBundleMeta } from './raw-schemas.ts';
 import { synthesizeFloors, type SyntheticFloorOptions } from './synthetic-floors.ts';
 
@@ -252,6 +253,8 @@ export function convertC3navBundle(
     else skip('redirect to a location that is not part of the model');
   }
 
+  const elevators = deriveElevators(raw.locations, levels, levelId, locationId);
+
   for (const [what, count] of skipped) warnings.push(`skipped ${count}× ${what}`);
 
   const hasSynthetic = floors.some((f) => f.synthetic);
@@ -266,6 +269,11 @@ export function convertC3navBundle(
       license: null,
       notes: [
         'Data license unknown: do not redistribute or commit this file.',
+        ...(elevators.length > 0
+          ? [
+              'Elevators are inferred from the public location list (elevator spaces at the same place on several floors) and are unconfirmed.',
+            ]
+          : []),
         ...(hasSynthetic
           ? [
               'Building, space and door geometry is restricted in c3nav. Floors flagged `synthetic` are approximations derived from public features; there are no walls.',
@@ -284,6 +292,7 @@ export function convertC3navBundle(
     ramps,
     stairs,
     pois,
+    elevators,
     aliases,
   };
   return { model, warnings };

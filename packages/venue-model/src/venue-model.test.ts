@@ -48,6 +48,7 @@ const minimalModel = (): VenueModel => ({
   ramps: [],
   stairs: [],
   pois: [{ id: 'p1', levelId: 'l0', spaceId: 's1', groups: [], position: [1, 1] }],
+  elevators: [],
   aliases: { 'hub-uuid': 'p1' },
 });
 

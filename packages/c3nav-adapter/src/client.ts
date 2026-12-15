@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { mapdataEndpoints, type MapdataEndpoint, type RawBundle } from './raw-schemas.ts';
+import {
+  mapdataEndpoints,
+  rawLocationSchema,
+  type MapdataEndpoint,
+  type RawBundle,
+  type RawLocation,
+} from './raw-schemas.ts';
 
 const USER_AGENT = 'event-map-venue-import/0.1';
 
@@ -67,13 +73,32 @@ export async function fetchMapdataEndpoint<K extends MapdataEndpoint>(
   return z.array(mapdataEndpoints[endpoint]).parse(json) as RawBundle[K];
 }
 
-export async function fetchRawBundle(options: FetchOptions): Promise<RawBundle> {
-  const entries = await Promise.all(
-    (Object.keys(mapdataEndpoints) as MapdataEndpoint[]).map(
-      async (endpoint) => [endpoint, await fetchMapdataEndpoint(endpoint, options)] as const,
-    ),
+/** The public location list (slim): titles, icons and representative points. */
+export async function fetchLocations(options: FetchOptions): Promise<RawLocation[]> {
+  const url = new URL('/api/v2/map/locations/', options.baseUrl);
+  const json = await fetchJson(
+    url.toString(),
+    {
+      'X-API-Key': options.apiKey ?? 'anonymous',
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json',
+    },
+    options.retries ?? 3,
+    options.timeoutMs ?? 120_000,
   );
-  return Object.fromEntries(entries) as RawBundle;
+  return z.array(rawLocationSchema).parse(json);
+}
+
+export async function fetchRawBundle(options: FetchOptions): Promise<RawBundle> {
+  const [entries, locations] = await Promise.all([
+    Promise.all(
+      (Object.keys(mapdataEndpoints) as MapdataEndpoint[]).map(
+        async (endpoint) => [endpoint, await fetchMapdataEndpoint(endpoint, options)] as const,
+      ),
+    ),
+    fetchLocations(options),
+  ]);
+  return { ...(Object.fromEntries(entries) as Omit<RawBundle, 'locations'>), locations };
 }
 
 export async function fetchSchedule(url: string, timeoutMs = 120_000): Promise<unknown> {

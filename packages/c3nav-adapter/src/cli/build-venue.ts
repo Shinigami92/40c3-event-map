@@ -15,6 +15,7 @@ import { renderLevelSvg } from '../preview-svg.ts';
 import {
   mapdataEndpoints,
   rawBundleMetaSchema,
+  rawLocationSchema,
   type MapdataEndpoint,
   type RawBundle,
 } from '../raw-schemas.ts';
@@ -34,7 +35,7 @@ const readJson = async (file: string): Promise<unknown> => {
 };
 
 const meta = rawBundleMetaSchema.parse(await readJson(paths.metaFile));
-const bundle = Object.fromEntries(
+const mapdata = Object.fromEntries(
   await Promise.all(
     (Object.keys(mapdataEndpoints) as MapdataEndpoint[]).map(async (endpoint) => [
       endpoint,
@@ -43,7 +44,16 @@ const bundle = Object.fromEntries(
         .parse(await readJson(join(paths.rawDir, `${endpoint}.json`))),
     ]),
   ),
-) as RawBundle;
+) as Omit<RawBundle, 'locations'>;
+// Older caches have no location list; elevators are then missing until the next fetch.
+const locations = await readFile(join(paths.rawDir, 'locations.json'), 'utf8').then(
+  (text) => z.array(rawLocationSchema).parse(JSON.parse(text)),
+  () => {
+    console.warn('warning: no locations.json in the cache; run venue:fetch to get elevators');
+    return [];
+  },
+);
+const bundle: RawBundle = { ...mapdata, locations };
 
 const { model, warnings } = convertC3navBundle(bundle, meta, {
   venueId: config.venueId,

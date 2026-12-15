@@ -1,6 +1,7 @@
-import { validateVenueModel } from '@event-map/venue-model';
+import { validateVenueModel, type VenueLevel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
 import { convertC3navBundle, isPlaceholderTitle } from './convert.ts';
+import { deriveElevators } from './elevators.ts';
 import type { RawBundle } from './raw-schemas.ts';
 import { clusterPoints, ringArea, samplePolyline, synthesizeFloors } from './synthetic-floors.ts';
 
@@ -79,6 +80,7 @@ const bundle = (): RawBundle => ({
     { slug: '0b7ab120-e62b-4315-a23c-90b70fd93696', target: 20 },
     { slug: 'gone', target: 999 },
   ],
+  locations: [],
 });
 
 const meta = { instance: 'https://39c3.c3nav.de', fetchedAt: '2026-12-15T12:00:00.000Z' };
@@ -179,5 +181,95 @@ describe('isPlaceholderTitle', () => {
     expect(isPlaceholderTitle('Area 51 Assembly')).toBe(false);
     expect(isPlaceholderTitle('SoS Stage H')).toBe(false);
     expect(isPlaceholderTitle(null)).toBe(false);
+  });
+});
+
+describe('deriveElevators', () => {
+  const levels: VenueLevel[] = [
+    {
+      id: 'L-1',
+      shortLabel: '-1',
+      name: '-1',
+      baseAltitude: 0,
+      defaultHeight: 4,
+      kind: 'floor',
+      order: 0,
+    },
+    {
+      id: 'L0',
+      shortLabel: '0',
+      name: '0',
+      baseAltitude: 5,
+      defaultHeight: 4,
+      kind: 'floor',
+      order: 1,
+    },
+    {
+      id: 'L01',
+      shortLabel: '0-1',
+      name: '0-1',
+      baseAltitude: 6,
+      defaultHeight: 4,
+      kind: 'intermediate',
+      order: 2,
+    },
+    {
+      id: 'L1',
+      shortLabel: '1',
+      name: '1',
+      baseAltitude: 9,
+      defaultHeight: 4,
+      kind: 'floor',
+      order: 3,
+    },
+  ];
+  const level = (id: number) => ({ 1: 'L-1', 2: 'L0', 3: 'L01', 4: 'L1' })[id] ?? `unknown-${id}`;
+  const space = (
+    id: number,
+    title: string,
+    point: [number, number, number],
+    icon = 'elevator',
+  ) => ({
+    locationtype: 'space',
+    id,
+    title,
+    effective_icon: icon,
+    point,
+  });
+
+  it('links elevator spaces at the same place across floors', () => {
+    const elevators = deriveElevators(
+      [
+        space(12, 'Main Elevator 1 (A01.1) (Level 1)', [4, 10, 20.3]),
+        space(10, 'Main Elevator 1 (A01) (Level -1)', [1, 10, 20]),
+        space(11, 'Main Elevator 1 (A01.1) (Level 0)', [2, 10.2, 20]),
+        // Only one floor on the map: goes somewhere else.
+        space(20, 'Garage Elevator (Level -1)', [1, 50, 50]),
+        // Not an elevator, or not placed.
+        space(30, 'Foyer', [2, 10, 20], 'floor'),
+        {
+          locationtype: 'space',
+          id: 31,
+          title: 'Hidden elevator',
+          effective_icon: 'elevator',
+          point: null,
+        },
+      ],
+      levels,
+      level,
+      (id) => `c3nav:${id}`,
+    );
+    expect(elevators).toEqual([
+      {
+        id: 'c3nav:elevator:10',
+        name: 'Main Elevator 1',
+        stops: [
+          { levelId: 'L-1', point: [10, 20], locationId: 'c3nav:10' },
+          { levelId: 'L0', point: [10.2, 20], locationId: 'c3nav:11' },
+          { levelId: 'L1', point: [10, 20.3], locationId: 'c3nav:12' },
+        ],
+        confirmed: false,
+      },
+    ]);
   });
 });

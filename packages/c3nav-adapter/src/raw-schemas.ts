@@ -100,8 +100,26 @@ export const mapdataEndpoints = {
 
 export type MapdataEndpoint = keyof typeof mapdataEndpoints;
 
+/**
+ * One entry of the public location list (`/api/v2/map/locations/`). It carries a
+ * representative point even for spaces whose geometry is restricted, which is how
+ * elevators can be placed.
+ */
+export const rawLocationSchema = z.object({
+  locationtype: z.string(),
+  id: z.number(),
+  title: z.string().nullish(),
+  effective_icon: z.string().nullish(),
+  /** `[level ID, x, y]`. */
+  point: z.tuple([z.number(), z.number(), z.number()]).nullish(),
+});
+export type RawLocation = z.infer<typeof rawLocationSchema>;
+
 export type RawBundle = {
   [K in MapdataEndpoint]: z.infer<(typeof mapdataEndpoints)[K]>[];
+} & {
+  /** Empty when the cache was fetched before the location list was added. */
+  locations: RawLocation[];
 };
 
 export const rawBundleMetaSchema = z.object({

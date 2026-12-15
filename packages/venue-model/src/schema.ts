@@ -101,6 +101,34 @@ export const poiSchema = z.object({
 });
 export type VenuePoi = z.infer<typeof poiSchema>;
 
+export const elevatorStopSchema = z.object({
+  /** A floor level (never an intermediate level). */
+  levelId: idSchema,
+  /** Representative point of the car on this level. */
+  point: point2DSchema,
+  /** The source location (space) of this stop, if any. */
+  locationId: idSchema.optional(),
+});
+export type VenueElevatorStop = z.infer<typeof elevatorStopSchema>;
+
+/**
+ * An elevator that connects floors (for step-free routes). Only those with at least two
+ * stops on known floors are listed.
+ */
+export const elevatorSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  /** Ordered from the lowest floor up. */
+  stops: z.array(elevatorStopSchema).min(2),
+  /**
+   * False when the elevator was derived from location names and representative points (for
+   * example "Main Elevator 1 (Level 0)") rather than from a routing graph or a confirmed
+   * source: whether it really runs, and where its doors are, is not verified.
+   */
+  confirmed: z.boolean(),
+});
+export type VenueElevator = z.infer<typeof elevatorSchema>;
+
 export const venueSourceSchema = z.object({
   kind: z.literal('c3nav'),
   instance: z.url(),
@@ -126,6 +154,8 @@ export const venueModelSchema = z.object({
   ramps: z.array(simplePolygonFeatureSchema),
   stairs: z.array(stairSchema),
   pois: z.array(poiSchema),
+  /** Absent in models built before elevators were added. */
+  elevators: z.array(elevatorSchema).default([]),
   /** Alternative identifiers (for example Hub UUIDs) → location ID (space, area or POI). */
   aliases: z.record(z.string(), idSchema),
 });

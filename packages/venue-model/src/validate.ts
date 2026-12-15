@@ -47,6 +47,27 @@ export function validateVenueModel(input: unknown): ValidationResult {
     }
   }
 
+  const floorAltitude = new Map(
+    model.levels.filter((l) => l.kind === 'floor').map((l) => [l.id, l.baseAltitude]),
+  );
+  for (const elevator of model.elevators) {
+    if (allIds.has(elevator.id)) errors.push(`elevator ${elevator.id}: duplicate id`);
+    allIds.add(elevator.id);
+    const levels = elevator.stops.map((stop) => stop.levelId);
+    for (const levelId of levels) {
+      if (!floorAltitude.has(levelId)) {
+        errors.push(`elevator ${elevator.id}: stop on unknown or non-floor level ${levelId}`);
+      }
+    }
+    if (new Set(levels).size !== levels.length) {
+      errors.push(`elevator ${elevator.id}: two stops on the same level`);
+    }
+    const altitudes = levels.map((id) => floorAltitude.get(id) ?? NaN);
+    if (altitudes.some((a, i) => i > 0 && !(a > altitudes[i - 1]!))) {
+      errors.push(`elevator ${elevator.id}: stops not ordered from the lowest floor up`);
+    }
+  }
+
   const spaceIds = new Set(model.spaces.map((space) => space.id));
   for (const feature of [...model.areas, ...model.pois]) {
     if (feature.spaceId !== undefined && !spaceIds.has(feature.spaceId)) {

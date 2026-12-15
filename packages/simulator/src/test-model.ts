@@ -74,5 +74,6 @@ export const testModel: VenueModel = {
     },
   ],
   pois: [],
+  elevators: [],
   aliases: {},
 };
