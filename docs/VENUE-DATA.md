@@ -155,7 +155,8 @@ Use the fixture for developing the renderer, simulator and schedule mapping only
    - an OBJ export of 40C3 (`rendermap obj --permissions 0`), or read access to its base mapdata;
    - the license and reuse terms for the data;
    - when the 40C3 map becomes public;
-   - whether 40C3 will have a georeference (projection), for alignment with OSM.
+   - whether 40C3 will have a georeference (projection), for alignment with OSM;
+   - the routing graph (`GraphNode`/`GraphEdge` in `mapdata/models/graph.py`, with waytypes such as stairs, escalators and elevators), so that routes can be computed on the device. It is not in the public mapdata API, and the public routing API is server-side, which would leak start and destination.
 3. **Fallback that works without permission:** OSM hall outlines extruded to approximate heights, levels added manually where they are known (B4 upper level, conference area A), plus the public c3nav layers (POIs, areas, obstacles, stairs) once the 40C3 instance opens. The two sources have to be aligned with manual control points if c3nav provides no projection.
 4. **The adapter can be developed now** against the public 39C3 instance: same API and schema, different building. Switch to 40C3 once it is accessible.
 

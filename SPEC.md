@@ -399,6 +399,38 @@ Manual override entries:
 
 Check the reuse terms for schedule content (abstracts, speaker names) before release. Always link to the official event pages.
 
+### Routing
+
+Added after the first spec: when a location is selected, the app can show a walking route from the user's own position to it.
+
+#### Privacy
+
+- Routes are computed on the device. Start and destination are never sent to our server, to c3nav or to any other service.
+- c3nav has a routing API, but it is server-side (`POST /api/v2/routing/route/` with origin and destination). It must not be used: it would reveal where the user is and where they are going.
+- Routing uses the own position only (manual for now; later any `PositionProvider`). Routes to friends are out of scope until the friends feature exists, and would then use only positions the friend shared, on the device.
+
+#### Routing graph
+
+- c3nav's own routing graph (`GraphNode`/`GraphEdge`) is not public. Ask the c3nav team for it together with the other data (see docs/VENUE-DATA.md).
+- Until then the app builds a navigation grid from the venue model: walkable = floor area minus obstacles, columns, holes and line obstacles, in 0.5 m cells per floor.
+- Floors are connected where staircases are: stair lines on an intermediate level are clustered into staircases, and each connects the floor it sits on with the next floor up.
+- A* (8 neighbours, no corner cutting) with line-of-sight smoothing. Start and destination snap to the nearest walkable cell within 15 m.
+- Climbing costs extra (6 m equivalent per metre of altitude), so routes prefer staying on one floor.
+- The time estimate assumes 1.2 m/s plus 4 s per metre climbed.
+
+#### Known limits with public data
+
+- No walls or doors: routes can cross walls. The UI labels such routes as approximate whenever the floors are synthetic.
+- No elevators or escalators in the graph (they have no usable geometry in the public data), so there is no step-free route option yet. Step-free routing is required before release if the data allows it.
+- Areas that are closed at certain times (backstage, sleeping areas) are not known to the router.
+
+#### UI
+
+- "Route here" on a location card and "route here" on an event. Without an own position, the app starts placement first and continues with the route afterwards.
+- The route is drawn on each floor it uses; the level buttons mark those floors. At a staircase an arrow points up or down, and a ring marks the arrival on the next floor.
+- A route panel shows the distance, the time estimate, the number of staircases and the steps ("Walk 65 m on Level 0", "Take the stairs up to Level 1", …). Tapping a step shows that part of the map.
+- The route updates when the own position changes and ends with ×.
+
 ---
 
 ## 7. Positioning Architecture
