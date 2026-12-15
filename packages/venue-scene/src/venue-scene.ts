@@ -37,6 +37,7 @@ export const palette = {
   areaSoon: 0xa78bfa,
   selected: 0xffd54f,
   self: 0x2b8cff,
+  route: 0x22d3ee,
   selfOutdated: 0x8a94a6,
   ramp: 0xc9a94b,
   hole: 0x3a3f4b,
@@ -94,6 +95,17 @@ export interface OwnPositionMarker {
 }
 
 /** A tapped spot on the floor of the active display level. */
+/** A route as drawn on the map: one polyline per floor, and the floor changes. */
+export interface RouteDisplay {
+  legs: { levelId: string; points: Point2D[] }[];
+  transitions: {
+    fromLevelId: string;
+    toLevelId: string;
+    point: Point2D;
+    direction: 'up' | 'down';
+  }[];
+}
+
 export interface FloorPick {
   levelId: string;
   point: Point2D;
@@ -135,6 +147,8 @@ export interface VenueScene {
   pickFloor(raycaster: Raycaster): FloorPick | null;
   /** Shows or hides the user's own position. */
   setOwnPosition(marker: OwnPositionMarker | null): void;
+  /** Shows a route (drawn on each floor it uses), or removes it. */
+  setRoute(route: RouteDisplay | null): void;
   dispose(): void;
 }
 
@@ -387,6 +401,11 @@ export function buildVenueScene(model: VenueModel): VenueScene {
   self.add(selfCircle, selfRing, selfBase, selfDot);
   let selfLevelId: string | null = null;
 
+  // Route: meshes per level, shown on the active level only (like pins).
+  const routeMaterial = new MeshBasicMaterial({ color: palette.route });
+  const routeObjects = new Map<string, Mesh[]>();
+  const ROUTE = { width: 1, layer: 0.09, thickness: 0.05 } as const;
+
   let activeId: string | null = null;
   let selected: string | null = null;
   let statuses = new Map<string, LocationStatus>();
@@ -398,6 +417,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       // Pins only on the active level, so that they never point at the wrong floor.
       if (p.pinMesh) p.pinMesh.visible = mode === 'active';
       if (selfLevelId === level.id) self.visible = mode === 'active';
+      for (const mesh of routeObjects.get(level.id) ?? []) mesh.visible = mode === 'active';
       for (const m of p.materials) {
         const baseOpacity = m.userData['baseOpacity'] as number;
         const opacity = mode === 'context' ? baseOpacity * CONTEXT_OPACITY : baseOpacity;
@@ -555,6 +575,58 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       return { levelId: active.id, point: [local.x, local.y], onFloor: false };
     },
 
+    setRoute(route) {
+      for (const meshes of routeObjects.values()) {
+        for (const mesh of meshes) {
+          mesh.removeFromParent();
+          mesh.geometry.dispose();
+        }
+      }
+      routeObjects.clear();
+      if (!route) return;
+      const add = (levelId: string, geometry: BufferGeometry | null, name: string) => {
+        const p = parts.get(levelId);
+        if (!p || !geometry) return;
+        const mesh = new Mesh(geometry, routeMaterial);
+        mesh.name = name;
+        mesh.visible = displayOf.get(levelId)?.id === activeId;
+        p.plan.add(mesh);
+        let list = routeObjects.get(levelId);
+        if (!list) routeObjects.set(levelId, (list = []));
+        list.push(mesh);
+      };
+      for (const leg of route.legs) {
+        // Boxes per segment plus round joints; all indexed, so they merge.
+        const pieces = [
+          ...extrudedLine(leg.points, ROUTE.width, ROUTE.layer, ROUTE.thickness),
+          ...leg.points.map((point) => {
+            const joint = new CircleGeometry(ROUTE.width / 2, 16);
+            joint.translate(point[0], point[1], ROUTE.layer + ROUTE.thickness + 0.001);
+            return joint;
+          }),
+        ];
+        const geometry = mergeAndDispose(
+          pieces.map((g) => {
+            const flat = g.toNonIndexed();
+            g.dispose();
+            return flat;
+          }),
+        );
+        add(leg.levelId, geometry, 'route');
+      }
+      for (const transition of route.transitions) {
+        // An arrow at the staircase on the floor you leave, pointing up or down.
+        const arrow = new ConeGeometry(1.2, 2.5, 20);
+        arrow.rotateX(transition.direction === 'up' ? Math.PI / 2 : -Math.PI / 2);
+        arrow.translate(transition.point[0], transition.point[1], 2.5);
+        add(transition.fromLevelId, arrow, 'route-stairs');
+        const arrival = new RingGeometry(1, 1.6, 32);
+        arrival.translate(transition.point[0], transition.point[1], ROUTE.layer + 0.01);
+        add(transition.toLevelId, arrival, 'route-arrival');
+      }
+      root.updateMatrixWorld(true);
+    },
+
     setOwnPosition(marker) {
       self.removeFromParent();
       selfLevelId = marker?.levelId ?? null;
@@ -584,6 +656,9 @@ export function buildVenueScene(model: VenueModel): VenueScene {
         p.pinMesh?.dispose();
       }
       for (const material of Object.values(selfMaterials)) material.dispose();
+      routeMaterial.dispose();
+      for (const meshes of routeObjects.values())
+        for (const mesh of meshes) mesh.geometry.dispose();
       root.clear();
     },
   };

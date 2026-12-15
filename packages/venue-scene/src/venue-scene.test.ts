@@ -195,4 +195,40 @@ describe('buildVenueScene', () => {
     scene.setOwnPosition(null);
     expect(scene.root.getObjectByName('own-position')).toBeUndefined();
   });
+
+  it('draws route legs on their floors and stair arrows, and removes them again', () => {
+    const scene = buildVenueScene(model());
+    scene.showLevel('L0');
+    scene.setRoute({
+      legs: [
+        {
+          levelId: 'L0',
+          points: [
+            [5, 5],
+            [30, 30],
+          ],
+        },
+        {
+          levelId: 'L1',
+          points: [
+            [30, 30],
+            [40, 40],
+          ],
+        },
+      ],
+      transitions: [{ fromLevelId: 'L0', toLevelId: 'L1', point: [30, 30], direction: 'up' }],
+    });
+    const names = (levelName: string) =>
+      scene.root
+        .getObjectByName(levelName)!
+        .children.map((c) => c.name)
+        .filter((n) => n.startsWith('route'));
+    expect(names('level:L0')).toEqual(['route', 'route-stairs']);
+    expect(names('level:L1')).toEqual(['route', 'route-arrival']);
+    expect(scene.root.getObjectByName('level:L1')!.getObjectByName('route')!.visible).toBe(false);
+    scene.showLevel('L1');
+    expect(scene.root.getObjectByName('level:L1')!.getObjectByName('route')!.visible).toBe(true);
+    scene.setRoute(null);
+    expect(names('level:L0')).toEqual([]);
+  });
 });
