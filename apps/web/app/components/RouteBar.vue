@@ -7,6 +7,8 @@ const props = defineProps<{
   levelName: (levelId: string) => string;
   /** The map has no walls and doors, so routes can cross them. */
   approximate: boolean;
+  /** Shown instead of the route, for example when a friend's position is gone. */
+  unavailable?: string | null;
 }>();
 defineEmits<{ close: []; step: [step: RouteStep] }>();
 
@@ -39,7 +41,7 @@ function describe(step: RouteStep, isLast: boolean): string {
       <span class="icon" aria-hidden="true">➜</span>
       <div class="summary">
         <strong>{{ targetName }}</strong>
-        <span v-if="result.ok" class="numbers">
+        <span v-if="result.ok && !unavailable" class="numbers">
           {{ meters(result.route.lengthMeters) }} · about {{ minutes }} min
           <template v-if="result.route.transitions.length">
             · {{ result.route.transitions.length }}× stairs
@@ -48,7 +50,8 @@ function describe(step: RouteStep, isLast: boolean): string {
       </div>
       <button class="close" aria-label="End route" @click="$emit('close')">×</button>
     </div>
-    <p v-if="!result.ok" class="error">{{ ERRORS[result.reason] }}</p>
+    <p v-if="unavailable" class="error">{{ unavailable }}</p>
+    <p v-else-if="!result.ok" class="error">{{ ERRORS[result.reason] }}</p>
     <template v-else>
       <details :open="steps.length > 1">
         <summary>Steps</summary>

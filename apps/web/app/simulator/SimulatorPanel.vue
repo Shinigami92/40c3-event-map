@@ -1,0 +1,372 @@
+<script setup lang="ts">
+import { PENDING_SCENARIOS, type AttendeeSnapshot } from '@event-map/simulator';
+import { computed, ref } from 'vue';
+import { SPEEDS, type SimulatorController } from './controller';
+
+const props = defineProps<{
+  sim: SimulatorController;
+  levelShort: (levelId: string) => string;
+}>();
+const emit = defineEmits<{ close: []; move: [id: string]; show: [id: string] }>();
+
+const chosenScenario = ref(props.sim.scenarioId.value);
+const chosenSeed = ref(props.sim.seed.value);
+const selectedId = ref<string | null>(null);
+
+const scenario = computed(() => props.sim.scenarios.find((s) => s.id === chosenScenario.value));
+const loaded = computed(() => props.sim.simulation.value !== null);
+const selected = computed(() => props.sim.attendees.value.find((a) => a.id === selectedId.value));
+
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+function state(a: AttendeeSnapshot): string {
+  if (!a.sharing) return 'not sharing';
+  if (!a.connected) return 'offline';
+  if (a.sensorLost) return 'no readings';
+  return 'sharing';
+}
+
+function act(fn: (simulation: NonNullable<SimulatorController['simulation']['value']>) => void) {
+  const simulation = props.sim.simulation.value;
+  if (!simulation) return;
+  fn(simulation);
+  props.sim.refresh();
+}
+</script>
+
+<template>
+  <section class="sim" aria-label="Simulator">
+    <header>
+      <strong>Simulator</strong>
+      <span class="tag">development only</span>
+      <button class="close" aria-label="Close simulator panel" @click="emit('close')">×</button>
+    </header>
+
+    <div class="row">
+      <select v-model="chosenScenario" aria-label="Scenario">
+        <option v-for="s in sim.scenarios" :key="s.id" :value="s.id">
+          {{ s.specNumber ? `${s.specNumber}. ` : '' }}{{ s.title }}
+        </option>
+      </select>
+      <label class="seed">seed <input v-model.number="chosenSeed" type="number" min="0" /></label>
+      <button class="primary" @click="sim.load(chosenScenario, chosenSeed)">Load</button>
+    </div>
+    <p v-if="scenario" class="muted">{{ scenario.description }}</p>
+
+    <div v-if="loaded" class="row">
+      <button :aria-pressed="sim.running.value" @click="sim.running.value = !sim.running.value">
+        {{ sim.running.value ? '⏸ Pause' : '▶ Run' }}
+      </button>
+      <button title="Restart this scenario with the same seed" @click="sim.reset()">⟲ Reset</button>
+      <span class="speeds" role="group" aria-label="Speed">
+        <button
+          v-for="s in SPEEDS"
+          :key="s"
+          :class="{ active: sim.speed.value === s }"
+          @click="sim.speed.value = s"
+        >
+          {{ s }}×
+        </button>
+      </span>
+      <span class="time">{{ clock(sim.elapsedSeconds.value) }}</span>
+      <button title="Remove all simulated friends" @click="sim.unload()">Stop</button>
+    </div>
+
+    <template v-if="loaded">
+      <div class="row between">
+        <strong class="small">Attendees ({{ sim.attendees.value.length }})</strong>
+        <button @click="sim.addWanderer()">+ Add</button>
+      </div>
+      <ul class="attendees">
+        <li v-for="a in sim.attendees.value" :key="a.id" :class="{ selected: a.id === selectedId }">
+          <button class="who" @click="selectedId = selectedId === a.id ? null : a.id">
+            <i
+              class="swatch"
+              :style="{ background: `#${a.color.toString(16).padStart(6, '0')}` }"
+            />
+            <span class="name">{{ a.name }}</span>
+            <span class="muted">
+              L{{ levelShort(a.truth.levelId) }} · {{ a.walking ? 'walking' : a.behavior }} ·
+              {{ state(a) }}
+              <template v-if="a.errorMeters !== null">
+                · err {{ a.errorMeters.toFixed(1) }} m</template
+              >
+            </span>
+          </button>
+        </li>
+      </ul>
+
+      <div v-if="selected" class="detail">
+        <dl>
+          <dt>True position</dt>
+          <dd>
+            Level {{ levelShort(selected.truth.levelId) }} ·
+            {{ selected.truth.point.map((v) => v.toFixed(1)).join(', ') }}
+          </dd>
+          <dt>Reported</dt>
+          <dd>
+            <template v-if="selected.reported">
+              ±{{ selected.reported.accuracyMeters }} m, error
+              {{ selected.errorMeters?.toFixed(1) ?? '–' }} m, drift
+              {{ selected.driftMeters.toFixed(1) }} m
+            </template>
+            <template v-else>none yet</template>
+          </dd>
+        </dl>
+        <div class="row">
+          <label
+            ><input
+              type="checkbox"
+              :checked="selected.connected"
+              @change="act((s) => s.setConnected(selected!.id, !selected!.connected))"
+            />
+            connected</label
+          >
+          <label
+            ><input
+              type="checkbox"
+              :checked="selected.sharing"
+              @change="act((s) => s.setSharing(selected!.id, !selected!.sharing))"
+            />
+            sharing</label
+          >
+          <label
+            >last known
+            <select
+              :value="selected.retentionMs === null ? 'off' : 'on'"
+              @change="
+                act((s) =>
+                  s.setRetention(
+                    selected!.id,
+                    ($event.target as HTMLSelectElement).value === 'off' ? null : 3_600_000,
+                  ),
+                )
+              "
+            >
+              <option value="on">1 h</option>
+              <option value="off">off</option>
+            </select></label
+          >
+        </div>
+        <label class="slider"
+          >speed {{ selected.speed.toFixed(1) }} m/s
+          <input
+            type="range"
+            min="0.3"
+            max="2.5"
+            step="0.1"
+            :value="selected.speed"
+            @change="
+              act((s) =>
+                s.setSpeed(selected!.id, Number(($event.target as HTMLInputElement).value)),
+              )
+            "
+        /></label>
+        <label class="slider"
+          >noise {{ selected.positioning.noiseMeters.toFixed(1) }} m
+          <input
+            type="range"
+            min="0"
+            max="10"
+            step="0.5"
+            :value="selected.positioning.noiseMeters"
+            @input="
+              act((s) =>
+                s.setPositioning(selected!.id, {
+                  noiseMeters: Number(($event.target as HTMLInputElement).value),
+                }),
+              )
+            "
+        /></label>
+        <label class="slider"
+          >drift {{ selected.positioning.driftMetersPerMinute }} m/min
+          <input
+            type="range"
+            min="0"
+            max="10"
+            step="1"
+            :value="selected.positioning.driftMetersPerMinute"
+            @input="
+              act((s) =>
+                s.setPositioning(selected!.id, {
+                  driftMetersPerMinute: Number(($event.target as HTMLInputElement).value),
+                }),
+              )
+            "
+        /></label>
+        <div class="row">
+          <button @click="act((s) => s.loseSensor(selected!.id, 20))">No readings 20 s</button>
+          <button @click="act((s) => s.resetDrift(selected!.id))">Correct drift</button>
+        </div>
+        <div class="row">
+          <button @click="emit('show', selected.id)">Show</button>
+          <button @click="emit('move', selected.id)">Move…</button>
+          <button
+            @click="
+              act((s) => s.setBehavior(selected!.id, { kind: 'wander', pauseSeconds: [10, 60] }))
+            "
+          >
+            Wander
+          </button>
+          <button class="danger" @click="act((s) => s.remove(selected!.id))">Remove</button>
+        </div>
+      </div>
+    </template>
+
+    <details class="muted">
+      <summary>Not simulated yet</summary>
+      <ul>
+        <li v-for="p in PENDING_SCENARIOS" :key="p.specNumber">
+          §8.5 no. {{ p.specNumber }}: {{ p.reason }}
+        </li>
+        <li>
+          Friend positions go straight into the friend list. Identities, encryption and the server
+          are not built yet, so they are not exercised (SPEC.md §8.3).
+        </li>
+      </ul>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.sim {
+  display: grid;
+  align-content: start;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  overflow-y: auto;
+  border-color: rgb(167 139 250 / 0.6) !important;
+}
+header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.tag {
+  font-size: 0.7rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: rgb(167 139 250 / 0.25);
+  color: #c4b5fd;
+}
+.close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.between {
+  justify-content: space-between;
+}
+button,
+select,
+input[type='number'] {
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.04);
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+select option {
+  background: #1c1f27;
+}
+.seed input {
+  width: 4rem;
+}
+.primary {
+  background: #a78bfa;
+  color: #10131a;
+  border-color: transparent;
+  font-weight: 600;
+}
+.danger {
+  color: #ff8a80;
+}
+.speeds {
+  display: inline-flex;
+  gap: 0.15rem;
+}
+.speeds .active {
+  background: rgb(167 139 250 / 0.35);
+}
+.time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.muted {
+  opacity: 0.7;
+  margin: 0;
+}
+.small {
+  font-size: 0.8rem;
+}
+.attendees {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+.who {
+  width: 100%;
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 0.15rem 0.2rem;
+}
+.selected .who {
+  background: rgb(255 255 255 / 0.08);
+}
+.name {
+  font-weight: 600;
+}
+.swatch {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  flex: none;
+}
+.detail {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.04);
+}
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.6rem;
+  margin: 0;
+}
+dt {
+  opacity: 0.7;
+}
+dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.slider {
+  display: grid;
+  gap: 0.1rem;
+}
+details ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+}
+</style>

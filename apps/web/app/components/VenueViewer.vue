@@ -7,6 +7,7 @@ import {
   type FloorPick,
   type OwnPositionMarker,
   type RouteDisplay,
+  type FriendMarker,
   type Pick,
   type VenueScene,
 } from '@event-map/venue-scene';
@@ -35,6 +36,7 @@ const props = defineProps<{
   markers: EventMarker[];
   ownPosition: OwnPositionMarker | null;
   route: RouteDisplay | null;
+  friends: FriendMarker[];
   /** Placement mode: taps set a position on the floor instead of selecting things. */
   placing: boolean;
 }>();
@@ -58,6 +60,9 @@ function requestRender() {
   if (frame || !renderer || !camera) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
+    // Person markers grow when zoomed out (1× up close, at most 6×).
+    const distance = controls ? camera!.position.distanceTo(controls.target) : 0;
+    venue?.setMarkerScale(Math.min(6, Math.max(1, distance / 50)));
     renderer!.render(scene, camera!);
   });
 }
@@ -107,6 +112,7 @@ function buildScene(model: VenueModel) {
   venue.setEventMarkers(props.markers);
   venue.setOwnPosition(props.ownPosition);
   venue.setRoute(props.route);
+  venue.setFriends(props.friends);
   venue.select(props.selectedId);
   resetView();
 }
@@ -210,6 +216,13 @@ watch(
   () => props.ownPosition,
   (marker) => {
     venue?.setOwnPosition(marker);
+    requestRender();
+  },
+);
+watch(
+  () => props.friends,
+  (friends) => {
+    venue?.setFriends(friends);
     requestRender();
   },
 );

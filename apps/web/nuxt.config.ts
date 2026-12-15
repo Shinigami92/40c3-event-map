@@ -1,5 +1,16 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+
+/**
+ * The development simulator (SPEC.md §8.6) is part of `nuxt dev` and, for testing a static
+ * build, of builds made with EVENT_MAP_SIMULATOR=1. Other builds do not contain it at all:
+ * `__SIMULATOR__` is false there and the bundler drops the code. Never deploy a simulator
+ * build to production.
+ */
+const simulatorInBuild = process.env['EVENT_MAP_SIMULATOR'] === '1';
+
 export default defineNuxtConfig({
+  $development: { vite: { define: { __SIMULATOR__: 'true' } } },
+  $production: { vite: { define: { __SIMULATOR__: JSON.stringify(simulatorInBuild) } } },
   compatibilityDate: '2026-12-15',
   // Client-only PWA: Three.js, sensors and local key storage all live in the browser.
   ssr: false,

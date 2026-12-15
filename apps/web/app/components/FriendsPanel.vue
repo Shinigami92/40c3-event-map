@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import type { FriendView } from '@event-map/positioning';
+
+const props = defineProps<{
+  friends: FriendView[];
+  levelName: (levelId: string) => string;
+  time: (at: number) => string;
+}>();
+defineEmits<{ select: [id: string]; close: [] }>();
+
+const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
+const sorted = computed(() =>
+  [...props.friends].sort(
+    (a, b) => order[a.status] - order[b.status] || a.profile.name.localeCompare(b.profile.name),
+  ),
+);
+</script>
+
+<template>
+  <section class="friends" aria-label="Friends">
+    <header>
+      <strong>Friends</strong>
+      <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
+      <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
+    </header>
+    <p v-if="!friends.length" class="muted empty">
+      No friends yet. Adding friends needs identities and the server, which are not built yet. In
+      development, load a scenario in the simulator.
+    </p>
+    <ul>
+      <li v-for="friend in sorted" :key="friend.profile.id">
+        <button :class="friend.status" @click="$emit('select', friend.profile.id)">
+          <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
+          <span class="text">
+            <span class="name">
+              {{ friend.profile.name }}
+              <span v-if="friend.profile.simulated" class="sim">simulated</span>
+            </span>
+            <span class="status">{{ friendStatusText(friend, { levelName, time }) }}</span>
+          </span>
+        </button>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.friends {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  overflow: hidden;
+}
+header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.muted {
+  opacity: 0.7;
+  font-size: 0.85rem;
+}
+.empty {
+  margin: 0;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+li button {
+  width: 100%;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0.35rem 0.25rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+li button:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  flex: none;
+}
+.last-known .swatch {
+  opacity: 0.45;
+}
+.hidden .swatch {
+  background: transparent !important;
+  border: 1px solid rgb(255 255 255 / 0.3);
+}
+.text {
+  display: grid;
+}
+.name {
+  font-weight: 600;
+}
+.status {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+.hidden .status,
+.last-known .status {
+  opacity: 0.55;
+}
+.sim {
+  font-size: 0.65rem;
+  font-weight: 500;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: rgb(167 139 250 / 0.25);
+  color: #c4b5fd;
+  vertical-align: 1px;
+}
+</style>
