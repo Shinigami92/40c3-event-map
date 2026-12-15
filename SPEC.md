@@ -520,6 +520,14 @@ Do not assume that iOS and Android provide identical capabilities.
 
 Do not assume that GPS or browser geolocation will provide useful indoor positioning.
 
+#### Dead reckoning from steps (implemented, in the follow view)
+
+- While the follow view is on, the accelerometer (`devicemotion`, acceleration including gravity) is used to count steps: the magnitude is smoothed (about 3 Hz), the gravity baseline removed, and each swing above 1 m/s² that falls back below the baseline is a step, at least 280 ms after the previous one. A single jolt is not a step: the first one only counts once a second follows within 2 s. Step length follows Weinberg (0.45 · swing^¼, clamped to 0.35–1 m).
+- Each step moves the own position one step length in the direction of the view (compass plus the user's correction), on the same floor. Map matching: a step into a wall, obstacle or off the floor keeps only the part along the wall (navigation grid); a position placed on an obstacle may walk off it.
+- The accuracy grows by 10 % of the distance walked. The position is labelled "moved by your steps" with the time since the user last set or confirmed it; it becomes "possibly outdated" 30 minutes after that fix, however recently the last step was. Confirming makes it a manual fix again; placing it again starts a new fix with the default accuracy.
+- Not detected: floor changes (no barometer in browsers), standing on escalators, or walking with the phone pointing elsewhere than the walking direction. The user moves the position by hand then. A "Steps" switch in the follow view turns walking off.
+- iOS asks for motion access from the tap that starts the follow view. Accelerometer samples are only used for counting and never stored or sent; only the resulting position is kept, as before.
+
 Excluded for the MVP:
 
 - Camera-based positioning (see "Camera and photography" in section 2).
@@ -556,7 +564,7 @@ Implementation decisions (manual positioning):
 
 - The user enters placement mode ("Set my position" / "Move"), picks the floor with the level buttons and taps the map. Taps outside the known floor outline are accepted near the level but flagged, because floor outlines may be approximate.
 - Accuracy is chosen by the user in steps between 2 m and 50 m (default 5 m) and drawn as a circle.
-- A manual position is labelled "set manually" everywhere it is shown, with its age. After 30 minutes without confirmation it is shown greyed out as "possibly outdated" and the user is asked to confirm or move it. Friends must see the same age and status once sharing exists.
+- A manual position is labelled "set manually" everywhere it is shown, with its age (a position moved by steps: "moved by your steps", with the age of the last manual fix). After 30 minutes without confirmation it is shown greyed out as "possibly outdated" and the user is asked to confirm or move it. Friends must see the same age and status once sharing exists.
 - The current manual position is kept in memory and in `sessionStorage` (current value only, no history), so a reload of the same tab keeps it and closing the tab forgets it. Stored positions older than two hours are discarded.
 
 ---

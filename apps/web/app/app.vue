@@ -15,10 +15,16 @@ import {
   type Point2D,
   type VenueModel,
 } from '@event-map/venue-model';
-import { angleDifference, isPossiblyOutdated, normalizeDegrees } from '@event-map/positioning';
+import {
+  angleDifference,
+  isPossiblyOutdated,
+  normalizeDegrees,
+  type Step,
+} from '@event-map/positioning';
 import {
   buildLandmarks,
   buildNavGrid,
+  constrainStep,
   findRoute,
   type NavGrid,
   type RouteResult,
@@ -86,10 +92,40 @@ const viewHeading = computed<number | null>(() => {
 });
 watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
 
+/*
+ * Walking moves the own marker (dead reckoning): each detected step goes one step length the
+ * way the view looks, sliding along walls, on the same floor. The accuracy grows by 10 % of
+ * the distance walked, because both step length and heading drift.
+ */
+const walkWithSteps = ref(true);
+const STEP_DRIFT = 0.1;
+const stepTracking = useStepTracking(onStep);
+
+function onStep(step: Step) {
+  const position = own.position.value;
+  const heading = viewHeading.value;
+  const venue = model.value;
+  if (!following.value || !walkWithSteps.value || !position || heading === null || !venue) return;
+  const rad = (heading * Math.PI) / 180;
+  const to: Point2D = [
+    position.point[0] + Math.sin(rad) * step.lengthMeters,
+    position.point[1] + Math.cos(rad) * step.lengthMeters,
+  ];
+  const point = constrainStep(
+    navigationGrid(venue),
+    floorIdOf(position.levelId),
+    position.point,
+    to,
+  );
+  own.walk(point, position.accuracyMeters + STEP_DRIFT * step.lengthMeters);
+}
+
 function startFollowing() {
   const position = own.position.value;
   if (!position) return;
-  deviceHeading.start(); // first: iOS only asks for permission within the tap
+  // First: iOS only asks for permission within the tap.
+  deviceHeading.start();
+  stepTracking.start();
   manualHeading.value = viewer.value?.cameraHeading() ?? 0;
   levelId.value = floorIdOf(position.levelId);
   following.value = true;
@@ -97,6 +133,7 @@ function startFollowing() {
 function stopFollowing() {
   following.value = false;
   deviceHeading.stop();
+  stepTracking.stop();
 }
 function onTurn(degrees: number) {
   if (deviceHeading.heading.value !== null) {
@@ -125,6 +162,7 @@ const followHint = computed(() => {
       return 'No compass here (it needs a phone and HTTPS). Drag sideways to turn, up or down to tilt.';
   }
 });
+const stepsAvailable = computed(() => stepTracking.status.value === 'active');
 const realNow = useRealTime();
 /** Placement mode: the next tap on the floor sets the user's position. */
 const placing = ref(false);
@@ -682,7 +720,10 @@ onMounted(async () => {
           >
             <template v-if="own.position.value">
               📍 Level {{ levelShort(own.position.value.levelId) }}
-              <span class="mode">{{ ownOutdated ? 'manual · old' : 'manual' }}</span>
+              <span class="mode">{{
+                (own.position.value.source === 'steps' ? 'steps' : 'manual') +
+                (ownOutdated ? ' · old' : '')
+              }}</span>
             </template>
             <template v-else>📍 Set my position</template>
           </button>
@@ -919,7 +960,15 @@ onMounted(async () => {
     </section>
 
     <div v-else-if="following" class="panel banner follow" role="status">
-      <span>{{ followHint }}</span>
+      <span>
+        {{ followHint }}
+        <template v-if="stepsAvailable && walkWithSteps">
+          Walking moves your marker; correct it with Move if it drifts.
+        </template>
+      </span>
+      <label v-if="stepsAvailable" class="steps-toggle" title="Move the marker when you walk"
+        ><input v-model="walkWithSteps" type="checkbox" /> Steps</label
+      >
       <button
         v-if="deviceHeading.status.value === 'active' && compassCorrection !== 0"
         title="Forget the dragged correction"
@@ -1141,6 +1190,13 @@ body,
 }
 .banner.follow {
   font-size: 0.85rem;
+}
+.steps-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  cursor: pointer;
 }
 .levels button:disabled {
   opacity: 0.4;

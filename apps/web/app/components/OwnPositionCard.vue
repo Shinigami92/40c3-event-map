@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  fixAgeMinutes,
   isPossiblyOutdated,
   MANUAL_ACCURACY,
   positionAgeMinutes,
@@ -19,7 +20,11 @@ defineEmits<{ move: []; confirm: []; clear: []; accuracy: [meters: number] }>();
 
 const STEPS = [2, 5, 10, 20, 50];
 const age = computed(() => {
-  const minutes = Math.floor(positionAgeMinutes(props.position, props.now));
+  const minutes = Math.floor(
+    props.position.source === 'steps'
+      ? fixAgeMinutes(props.position, props.now)
+      : positionAgeMinutes(props.position, props.now),
+  );
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
@@ -33,8 +38,14 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
   <section class="own">
     <h2>Your position</h2>
     <p class="source">
-      <span class="tag">set manually</span>
-      {{ age }}
+      <template v-if="position.source === 'steps'">
+        <span class="tag">moved by your steps</span>
+        since you set it {{ age }}
+      </template>
+      <template v-else>
+        <span class="tag">set manually</span>
+        {{ age }}
+      </template>
     </p>
     <dl>
       <dt>Level</dt>
@@ -52,7 +63,7 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         >
           −
         </button>
-        ± {{ position.accuracyMeters }} m
+        ± {{ Math.round(position.accuracyMeters) }} m
         <button
           :disabled="larger === undefined"
           aria-label="Less precise"
