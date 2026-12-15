@@ -163,22 +163,27 @@ impl Store {
     }
 
     pub async fn load(&self) -> Result<Snapshot, sqlx::Error> {
-        let identities =
-            sqlx::query("SELECT id, signing_key, encryption_key, sharing FROM identities")
-                .fetch_all(&self.pool)
-                .await?
-                .iter()
-                .map(|row| {
-                    Ok(IdentityRecord {
-                        id: row.try_get("id")?,
-                        keys: IdentityKeys {
-                            signing: key(row, "signing_key")?,
-                            encryption: key(row, "encryption_key")?,
-                        },
-                        sharing: row.try_get("sharing")?,
-                    })
-                })
-                .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        // Days as integers (date - date), so no date library is needed.
+        let identities = sqlx::query(
+            "SELECT id, signing_key, encryption_key, sharing,
+                 last_active_on - DATE '1970-01-01' AS active_on
+             FROM identities",
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(IdentityRecord {
+                id: row.try_get("id")?,
+                keys: IdentityKeys {
+                    signing: key(row, "signing_key")?,
+                    encryption: key(row, "encryption_key")?,
+                },
+                sharing: row.try_get("sharing")?,
+                active_on: row.try_get("active_on")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
         let friendships = sqlx::query("SELECT * FROM friendships")
             .fetch_all(&self.pool)
             .await?
@@ -216,16 +221,18 @@ async fn write_record(
 ) -> Result<(), sqlx::Error> {
     match record {
         Record::Identity(identity) => {
-            // Keys never change for an ID; only the sharing switch does.
+            // Keys never change for an ID; the sharing switch and the last day do.
             sqlx::query(
-                "INSERT INTO identities (id, signing_key, encryption_key, sharing)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (id) DO UPDATE SET sharing = EXCLUDED.sharing",
+                "INSERT INTO identities (id, signing_key, encryption_key, sharing, last_active_on)
+                 VALUES ($1, $2, $3, $4, DATE '1970-01-01' + $5::integer)
+                 ON CONFLICT (id) DO UPDATE SET
+                     sharing = EXCLUDED.sharing, last_active_on = EXCLUDED.last_active_on",
             )
             .bind(identity.id)
             .bind(identity.keys.signing.as_slice())
             .bind(identity.keys.encryption.as_slice())
             .bind(identity.sharing)
+            .bind(identity.active_on)
             .execute(&mut **tx)
             .await?;
         }

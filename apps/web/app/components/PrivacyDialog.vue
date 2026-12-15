@@ -72,8 +72,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <summary>What the server stores, and for how long</summary>
         <ul>
           <li>
-            Per person: the random ID, the public keys and whether sharing is on. Kept until you
-            delete your identity, or until all data is deleted after the event.
+            Per person: the random ID, the public keys, whether sharing is on and the day it last
+            signed in. Kept until you delete your identity, after 60 days without use, or until all
+            data is deleted after the event.
           </li>
           <li>
             Per friendship: who is friends with whom (by ID), whether each side checked the other's

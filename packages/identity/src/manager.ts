@@ -49,7 +49,8 @@ export class IdentityManager {
   /**
    * Makes sure the server knows this identity and this browser has a session: keeps a valid
    * session, signs in otherwise, and registers if the server does not know the identity
-   * (never registered, or forgotten: the server keeps identities in memory for now).
+   * (never registered, kept only in memory by a server without a database, or deleted
+   * after long inactivity; friendships are then gone).
    */
   async connect(): Promise<SessionState> {
     const identity = await this.#store.load();

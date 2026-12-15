@@ -33,12 +33,26 @@ pub enum DirtyKey {
     Friendship(Uuid, Uuid),
 }
 
-/// An identity as stored: public keys and the global sharing switch, nothing else.
+/// A calendar day (UTC) as days since 1970-01-01. Activity is kept per day, not to the
+/// second: enough to find abandoned identities, and less to learn from.
+pub type Day = i32;
+
+/// Today, in UTC.
+pub fn today() -> Day {
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
+    Day::try_from(days).unwrap_or(Day::MAX)
+}
+
+/// An identity as stored: public keys, the global sharing switch and the last day it
+/// signed in, nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdentityRecord {
     pub id: Uuid,
     pub keys: IdentityKeys,
     pub sharing: bool,
+    pub active_on: Day,
 }
 
 /// One friendship with both sides' verification and permissions. `a < b`.
@@ -252,6 +266,8 @@ struct IdentityState {
     /// Presence as announced to friends.
     online: bool,
     last_seen: Instant,
+    /// The last day the identity signed in or used a session.
+    active_on: Day,
 }
 
 #[derive(Default)]
@@ -329,6 +345,7 @@ impl Inner {
                     id,
                     keys: state.keys?,
                     sharing: state.sharing,
+                    active_on: state.active_on,
                 }))
             }
             DirtyKey::Friendship(a, b) => {
@@ -358,6 +375,36 @@ impl Inner {
 
     /// Removes a friendship with its verifications and permissions, and tells both sides
     /// what they can no longer see.
+    /// Records that the identity was used today; stored once per day.
+    fn touch(&mut self, id: Uuid, today: Day) {
+        if let Some(state) = self.identities.get_mut(&id)
+            && state.active_on < today
+        {
+            state.active_on = today;
+            self.mark(DirtyKey::Identity(id));
+        }
+    }
+
+    /// See `Hub::delete_identity`.
+    fn delete_identity(&mut self, id: Uuid) -> bool {
+        if !self.identities.contains_key(&id) {
+            return false;
+        }
+        for friend in self.friends_of(id) {
+            self.end_friendship(id, friend);
+        }
+        self.held
+            .retain(|&(sender, recipient), _| sender != id && recipient != id);
+        self.invitations
+            .retain(|_, invitation| invitation.inviter != id && invitation.redeemer != Some(id));
+        self.auth.retain(|_, session| session.identity_id != id);
+        self.redeem_buckets.remove(&id);
+        // Dropping the state drops its connections' outboxes, which closes the sockets.
+        self.identities.remove(&id);
+        self.mark(DirtyKey::Identity(id));
+        true
+    }
+
     fn end_friendship(&mut self, a: Uuid, b: Uuid) -> bool {
         let before = self.visibility(a, b);
         if self.friendships.remove(&pair(a, b)).is_none() {
@@ -552,6 +599,7 @@ impl Hub {
                     sharing: identity.sharing,
                     online: false,
                     last_seen: Instant::now(),
+                    active_on: identity.active_on,
                 },
             );
         }
@@ -652,6 +700,7 @@ impl Hub {
                 sharing: true,
                 online: false,
                 last_seen: Instant::now(),
+                active_on: today(),
             },
         );
         inner.mark(DirtyKey::Identity(id));
@@ -714,6 +763,7 @@ impl Hub {
         if !inner.identities.contains_key(&identity_id) {
             return None;
         }
+        inner.touch(identity_id, today());
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let now = Instant::now();
         inner.auth.insert(
@@ -736,7 +786,9 @@ impl Hub {
             return None;
         }
         session.idle_until = now + self.config.session_idle_timeout;
-        Some(session.identity_id)
+        let identity_id = session.identity_id;
+        inner.touch(identity_id, today());
+        Some(identity_id)
     }
 
     pub fn revoke_session(&self, token: &str) {
@@ -959,25 +1011,34 @@ impl Hub {
     /// are told at once, as when unfriended), held positions in both directions, open
     /// invitations, sign-in sessions and connections go, and so does its database row.
     pub fn delete_identity(&self, id: Uuid) -> bool {
+        self.lock().delete_identity(id)
+    }
+
+    /// Deletes identities that have not signed in for `after_days` days, as if their owners
+    /// had deleted them (SPEC.md §14). Connected identities count as active. Returns how
+    /// many were deleted.
+    pub fn delete_inactive(&self, today: Day, after_days: u32) -> usize {
+        let after = Day::try_from(after_days).unwrap_or(Day::MAX);
         let mut inner = self.lock();
-        if !inner.identities.contains_key(&id) {
-            return false;
+        let connected: Vec<Uuid> = inner
+            .identities
+            .iter()
+            .filter(|(_, state)| !state.sessions.is_empty())
+            .map(|(&id, _)| id)
+            .collect();
+        for id in connected {
+            inner.touch(id, today);
         }
-        for friend in inner.friends_of(id) {
-            inner.end_friendship(id, friend);
+        let inactive: Vec<Uuid> = inner
+            .identities
+            .iter()
+            .filter(|(_, state)| today.saturating_sub(state.active_on) >= after)
+            .map(|(&id, _)| id)
+            .collect();
+        for &id in &inactive {
+            inner.delete_identity(id);
         }
-        inner
-            .held
-            .retain(|&(sender, recipient), _| sender != id && recipient != id);
-        inner
-            .invitations
-            .retain(|_, invitation| invitation.inviter != id && invitation.redeemer != Some(id));
-        inner.auth.retain(|_, session| session.identity_id != id);
-        inner.redeem_buckets.remove(&id);
-        // Dropping the state drops its connections' outboxes, which closes the sockets.
-        inner.identities.remove(&id);
-        inner.mark(DirtyKey::Identity(id));
-        true
+        inactive.len()
     }
 
     /// The owner's settings for a friend.
@@ -1691,6 +1752,57 @@ mod tests {
         alice.drain();
         assert!(alice.rx.recv().await.is_none());
         assert!(!hub.delete_identity(alice.id));
+    }
+
+    #[tokio::test]
+    async fn identities_unused_for_too_long_are_deleted() {
+        let hub = Hub::new(Config::default());
+        let (a, b, c) = (
+            hub.create_identity(),
+            hub.create_identity(),
+            hub.create_identity(),
+        );
+        assert!(hub.befriend(a, b, true));
+        let mut bob = connect(&hub, b);
+        bob.drain();
+        let day = today();
+        assert_eq!(hub.delete_inactive(day + 59, 60), 0);
+        // Bob is connected, so he counts as active: Alice and Carol go.
+        assert_eq!(hub.delete_inactive(day + 60, 60), 2);
+        assert!(hub.friends(b).is_empty());
+        assert!(!hub.delete_identity(a));
+        assert!(!hub.delete_identity(c));
+        assert!(hub.delete_identity(b));
+    }
+
+    #[test]
+    fn signing_in_records_the_day_once() {
+        let keys = IdentityKeys {
+            signing: [1; 32],
+            encryption: [2; 32],
+        };
+        let id = Uuid::new_v4();
+        let long_ago = today() - 100;
+        let snapshot = Snapshot {
+            identities: vec![IdentityRecord {
+                id,
+                keys,
+                sharing: true,
+                active_on: long_ago,
+            }],
+            friendships: Vec::new(),
+        };
+        let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
+        let token = hub.issue_session(id).unwrap();
+        let records = hub.take_dirty();
+        assert!(matches!(
+            records[..],
+            [(_, Some(Record::Identity(IdentityRecord { active_on, .. })))] if active_on == today()
+        ));
+        // Same day again: nothing new to store.
+        assert_eq!(hub.authenticate(&token), Some(id));
+        assert_eq!(hub.dirty_count(), 0);
+        assert_eq!(hub.delete_inactive(today() + 59, 60), 0);
     }
 
     #[tokio::test]

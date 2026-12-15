@@ -44,13 +44,28 @@ pub fn router(hub: Arc<Hub>) -> Router {
     router.with_state(hub)
 }
 
-/// Runs the periodic cleanup (presence TTL, held-position expiry) until the task is dropped.
+/// Runs the periodic cleanup (presence TTL, held-position expiry, inactive identities)
+/// until the task is dropped.
 pub async fn sweep_loop(hub: Arc<Hub>) {
-    let mut interval = tokio::time::interval(hub.config().sweep_interval);
+    let config = hub.config();
+    let mut interval = tokio::time::interval(config.sweep_interval);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut inactive_checked: Option<tokio::time::Instant> = None;
     loop {
         interval.tick().await;
         hub.sweep();
+        let Some(days) = config.delete_inactive_after_days else {
+            continue;
+        };
+        if inactive_checked.is_some_and(|at| at.elapsed() < config.inactive_sweep_interval) {
+            continue;
+        }
+        inactive_checked = Some(tokio::time::Instant::now());
+        let deleted = hub.delete_inactive(hub::today(), days);
+        if deleted > 0 {
+            // A count only: which identities is nobody's business.
+            tracing::info!(deleted, days, "deleted identities unused for too long");
+        }
     }
 }
 

@@ -44,12 +44,12 @@ On iPhone, Safari may delete a website's data after some weeks without use, whic
 
 With a database (PostgreSQL), the server keeps two kinds of record:
 
-- **Identity**: the random ID, the public signing and encryption keys, the key version, whether you share at all (the global switch), and when the identity was created.
+- **Identity**: the random ID, the public signing and encryption keys, the key version, whether you share at all (the global switch), when the identity was created, and the day (not the time) it last signed in.
 - **Friendship**: the two IDs, whether each side verified the other's key (QR scan or safety number), each side's sharing settings (share my location, see theirs, only while I share, precise or approximate), and when the friendship was created and last changed.
 
 So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names, contact data, IP addresses, positions or location history.
 
-These records stay until you delete your identity, until the friendship ends (either side removes it), or until all data is deleted after the event. Removing a friendship deletes its record with both sides' settings.
+These records stay until you delete your identity, until the friendship ends (either side removes it), or until all data is deleted after the event. Removing a friendship deletes its record with both sides' settings. An identity that has not signed in for 60 days is deleted as if you had deleted it, with its friendships; the app signs in whenever it is opened. If you open it again later, it registers the same identity again, but you have to connect with your friends again.
 
 The server also holds, in **memory only** (gone when it restarts, never written to the database or logs):
 

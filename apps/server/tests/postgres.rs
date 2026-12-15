@@ -2,7 +2,7 @@
 //! (`pnpm db:up`, then `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`);
 //! each test works in its own schema, which it drops at the end.
 
-use event_map_server::hub::{IdentityKeys, Permissions};
+use event_map_server::hub::{self, IdentityKeys, Permissions};
 use event_map_server::protocol::LocationPrecision;
 use event_map_server::store::{self, Store};
 use event_map_server::{Config, Hub};
@@ -189,6 +189,34 @@ async fn deleting_an_identity_deletes_its_row_and_friendships() {
     let ids: Vec<Uuid> = snapshot.identities.iter().map(|i| i.id).collect();
     assert_eq!(ids.len(), 2);
     assert!(!ids.contains(&bob));
+    assert!(snapshot.friendships.is_empty());
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+async fn the_last_active_day_survives_a_restart_and_inactive_identities_go() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let (alice, bob) = (register(&hub, 1), register(&hub, 2));
+    hub.befriend(alice, bob, true);
+    store::flush(&hub, &store).await.unwrap();
+    let snapshot = store.load().await.unwrap();
+    assert!(
+        snapshot
+            .identities
+            .iter()
+            .all(|i| i.active_on == hub::today())
+    );
+    drop(hub);
+
+    // Sixty days later, after a restart, neither has signed in since.
+    let (hub, store) = db.start().await;
+    assert_eq!(hub.delete_inactive(hub::today() + 60, 60), 2);
+    store::flush(&hub, &store).await.unwrap();
+    let snapshot = store.load().await.unwrap();
+    assert!(snapshot.identities.is_empty());
     assert!(snapshot.friendships.is_empty());
     db.drop_schema().await;
 }

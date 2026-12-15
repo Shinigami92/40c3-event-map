@@ -21,8 +21,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()?;
-    let config = Config::from_env();
+    let config = Config::from_env()?;
     tracing::info!(origins = ?config.allowed_origins, "allowed WebSocket origins");
+    match config.delete_inactive_after_days {
+        Some(days) => tracing::info!(days, "identities unused this long are deleted"),
+        None => tracing::info!("unused identities are kept"),
+    }
     #[cfg(feature = "dev-auth")]
     tracing::warn!("dev-auth is enabled: anyone can create identities. Never deploy this build.");
 

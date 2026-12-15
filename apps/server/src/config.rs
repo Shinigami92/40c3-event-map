@@ -17,6 +17,11 @@ pub struct Config {
     pub max_retention: Duration,
     /// How often presence, held positions and sessions are cleaned up.
     pub sweep_interval: Duration,
+    /// Identities that have not signed in for this many days are deleted (SPEC.md §14).
+    /// None keeps them until all data is deleted after the event.
+    pub delete_inactive_after_days: Option<u32>,
+    /// How often to look for them.
+    pub inactive_sweep_interval: Duration,
     /// Lifetime of an authentication session; the client signs in again afterwards.
     pub session_lifetime: Duration,
     /// A session unused for this long expires early.
@@ -63,6 +68,8 @@ impl Default for Config {
             max_clock_skew: Duration::from_secs(5),
             max_retention: Duration::from_secs(7 * 24 * 60 * 60),
             sweep_interval: Duration::from_secs(1),
+            delete_inactive_after_days: Some(60),
+            inactive_sweep_interval: Duration::from_secs(60 * 60),
             session_lifetime: Duration::from_secs(24 * 60 * 60),
             session_idle_timeout: Duration::from_secs(2 * 60 * 60),
             challenge_lifetime: Duration::from_secs(60),
@@ -87,8 +94,9 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Reads `ALLOWED_ORIGINS` (comma-separated); everything else uses the defaults.
-    pub fn from_env() -> Self {
+    /// Reads `ALLOWED_ORIGINS` (comma-separated) and `DELETE_INACTIVE_AFTER_DAYS` (`0`:
+    /// never); everything else uses the defaults.
+    pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(origins) = std::env::var("ALLOWED_ORIGINS") {
             config.allowed_origins = origins
@@ -97,6 +105,12 @@ impl Config {
                 .filter(|origin| !origin.is_empty())
                 .collect();
         }
-        config
+        if let Ok(days) = std::env::var("DELETE_INACTIVE_AFTER_DAYS") {
+            let days: u32 = days.trim().parse().map_err(|_| {
+                format!("DELETE_INACTIVE_AFTER_DAYS must be a number of days: {days}")
+            })?;
+            config.delete_inactive_after_days = (days > 0).then_some(days);
+        }
+        Ok(config)
     }
 }
