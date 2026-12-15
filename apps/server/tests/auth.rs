@@ -603,3 +603,76 @@ async fn invitation_misuse_is_refused() {
     .await;
     assert_eq!(both.status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn permissions_and_the_global_switch() {
+    let (hub, app) = app();
+    let (alice, bob) = (Identity::new(40), Identity::new(41));
+    let (a, _) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+    assert!(hub.befriend(alice.id, bob.id, true));
+
+    let friends = as_user(&app, &a, "GET", "/friends", None).await.body;
+    assert_eq!(
+        friends[0]["permissions"],
+        json!({
+            "shareMyLocation": true,
+            "allowViewingTheirLocation": true,
+            "shareOnlyWhileActive": false,
+            "locationPrecision": "precise",
+        })
+    );
+
+    let changed = json!({
+        "shareMyLocation": true,
+        "allowViewingTheirLocation": false,
+        "shareOnlyWhileActive": true,
+        "locationPrecision": "approximate",
+    });
+    let path = format!("/friends/{}/permissions", bob.id);
+    let put = as_user(&app, &a, "PUT", &path, Some(changed.clone())).await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+    let friends = as_user(&app, &a, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["permissions"], changed);
+
+    // Not a friend, and a body with unknown fields.
+    let stranger = format!("/friends/{}/permissions", Uuid::new_v4());
+    assert_eq!(
+        as_user(&app, &a, "PUT", &stranger, Some(changed))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let sloppy = json!({ "shareMyLocation": true, "everything": true });
+    assert_eq!(
+        as_user(&app, &a, "PUT", &path, Some(sloppy)).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // The global switch.
+    assert_eq!(
+        as_user(&app, &a, "GET", "/sharing", None).await.body,
+        json!({ "active": true })
+    );
+    let stop = as_user(
+        &app,
+        &a,
+        "PUT",
+        "/sharing",
+        Some(json!({ "active": false })),
+    )
+    .await;
+    assert_eq!(stop.body, json!({ "active": false }));
+    assert_eq!(hub.sharing(alice.id), Some(false));
+    let forged = call_with(
+        &app,
+        "PUT",
+        "/sharing",
+        Some(json!({ "active": true })),
+        false,
+        ORIGIN,
+        Some(&a),
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert_eq!(hub.sharing(alice.id), Some(false));
+}

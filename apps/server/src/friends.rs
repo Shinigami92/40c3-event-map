@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use base64::Engine as _;
@@ -19,8 +19,8 @@ use uuid::Uuid;
 use crate::auth::{check_csrf, session_identity};
 use crate::hub::{Hub, IdentityKeys, InvitationError, InvitationSecret, InvitationView};
 use crate::protocol::{
-    ConfirmInvitation, FriendInfo, InvitationCreated, InvitationState, PublicIdentityBundle,
-    RedeemInvitation,
+    ConfirmInvitation, FriendInfo, FriendPermissions, InvitationCreated, InvitationState,
+    PublicIdentityBundle, RedeemInvitation, SharingState,
 };
 
 pub fn routes() -> Router<Arc<Hub>> {
@@ -32,6 +32,8 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/friends", get(list))
         .route("/friends/{id}", axum::routing::delete(remove))
         .route("/friends/{id}/verify", post(verify))
+        .route("/friends/{id}/permissions", put(set_permissions))
+        .route("/sharing", get(sharing).put(set_sharing))
 }
 
 fn bundle(id: Uuid, keys: &IdentityKeys) -> PublicIdentityBundle {
@@ -171,6 +173,7 @@ async fn list(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {
             identity: bundle(friend.id, &friend.keys),
             verified_by_me: friend.verified_by_me,
             verified_by_them: friend.verified_by_them,
+            permissions: friend.permissions,
         })
         .collect();
     Json(friends).into_response()
@@ -210,4 +213,50 @@ async fn remove(
         StatusCode::NOT_FOUND
     }
     .into_response()
+}
+
+/// Changing a permission takes effect at once: revoking stops delivery and deletes held
+/// positions of the relationship (SPEC.md §11, "Changing permissions").
+async fn set_permissions(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Path(id): Path<Uuid>,
+    Json(permissions): Json<FriendPermissions>,
+) -> Response {
+    let identity = match caller(&hub, &headers, &jar) {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    if hub.set_permissions(identity, id, permissions) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+    .into_response()
+}
+
+async fn sharing(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {
+    let identity = match session_identity(&hub, &jar) {
+        Ok(identity) => identity,
+        Err(status) => return status.into_response(),
+    };
+    match hub.sharing(identity) {
+        Some(active) => Json(SharingState { active }).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn set_sharing(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(state): Json<SharingState>,
+) -> Response {
+    let identity = match caller(&hub, &headers, &jar) {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    hub.set_sharing(identity, state.active);
+    Json(state).into_response()
 }

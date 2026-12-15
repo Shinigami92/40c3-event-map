@@ -8,6 +8,9 @@
 export type { ClientMessage } from './generated/ClientMessage.ts';
 export type { ConfirmInvitation } from './generated/ConfirmInvitation.ts';
 export type { FriendInfo } from './generated/FriendInfo.ts';
+export type { FriendPermissions } from './generated/FriendPermissions.ts';
+export type { LocationPrecision } from './generated/LocationPrecision.ts';
+export type { SharingState } from './generated/SharingState.ts';
 export type { InvitationCreated } from './generated/InvitationCreated.ts';
 export type { InvitationState } from './generated/InvitationState.ts';
 export type { PublicIdentityBundle } from './generated/PublicIdentityBundle.ts';

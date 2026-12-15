@@ -238,4 +238,54 @@ pub struct FriendInfo {
     pub identity: PublicIdentityBundle,
     pub verified_by_me: bool,
     pub verified_by_them: bool,
+    /// What the viewer allows for this friend.
+    pub permissions: FriendPermissions,
+}
+
+// ------------------------------------------------------------------------ permissions
+//
+// SPEC.md §11. Each side of a friendship sets its own direction; the relay checks both.
+
+/// How exactly the owner's position is shared. Reduced on the sender's device before
+/// encryption; the server only stores the choice (for the owner's other devices).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LocationPrecision {
+    /// The full estimated position and floor.
+    Precise,
+    /// Snapped to the room or area (or a coarse grid) on the correct floor.
+    Approximate,
+}
+
+/// `PUT /friends/{id}/permissions`: the owner's settings for one friend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct FriendPermissions {
+    /// The owner shares their location with the friend.
+    pub share_my_location: bool,
+    /// The owner wants to see the friend's location.
+    pub allow_viewing_their_location: bool,
+    /// Only while the owner actively shares: no last known position is held for this friend.
+    pub share_only_while_active: bool,
+    pub location_precision: LocationPrecision,
+}
+
+impl FriendPermissions {
+    /// The default for a new friendship (SPEC.md §11: sharing is active by default).
+    pub const DEFAULT: Self = Self {
+        share_my_location: true,
+        allow_viewing_their_location: true,
+        share_only_while_active: false,
+        location_precision: LocationPrecision::Precise,
+    };
+}
+
+/// `GET` and `PUT /sharing`: the global switch (SPEC.md §11, "global stop-sharing control").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct SharingState {
+    pub active: bool,
 }

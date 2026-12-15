@@ -17,26 +17,14 @@ use uuid::Uuid;
 
 use crate::config::Config;
 use crate::protocol::{
-    ClientMessage, EncryptedLocationEnvelope, PROTOCOL_VERSION, RejectCode, ServerMessage,
+    ClientMessage, EncryptedLocationEnvelope, FriendPermissions, PROTOCOL_VERSION, RejectCode,
+    ServerMessage,
 };
 
 pub type Outbox = mpsc::Sender<ServerMessage>;
 
 /// One direction of a friendship, as set by its owner (SPEC.md §11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Permissions {
-    /// The owner shares their location with the friend.
-    pub share: bool,
-    /// The owner allows viewing the friend's location.
-    pub view: bool,
-}
-
-impl Permissions {
-    pub const ALL: Self = Self {
-        share: true,
-        view: true,
-    };
-}
+pub type Permissions = FriendPermissions;
 
 const MAX_SIGNATURE_BYTES: usize = 512;
 
@@ -165,6 +153,8 @@ pub struct FriendRecord {
     pub keys: IdentityKeys,
     pub verified_by_me: bool,
     pub verified_by_them: bool,
+    /// The viewer's settings for this friend.
+    pub permissions: Permissions,
 }
 
 /// Crockford's base32 alphabet: no I, L, O or U, so codes are easy to read aloud and type.
@@ -267,11 +257,11 @@ impl Inner {
             && self
                 .permissions
                 .get(&(sender, recipient))
-                .is_some_and(|p| p.share)
+                .is_some_and(|p| p.share_my_location)
             && self
                 .permissions
                 .get(&(recipient, sender))
-                .is_some_and(|p| p.view)
+                .is_some_and(|p| p.allow_viewing_their_location)
     }
 
     /// Friends who may see this identity.
@@ -339,8 +329,8 @@ impl Inner {
         if let std::collections::hash_map::Entry::Vacant(entry) = self.friendships.entry(pair(a, b))
         {
             entry.insert(false);
-            self.permissions.insert((a, b), Permissions::ALL);
-            self.permissions.insert((b, a), Permissions::ALL);
+            self.permissions.insert((a, b), Permissions::DEFAULT);
+            self.permissions.insert((b, a), Permissions::DEFAULT);
         }
         if a_verified_b {
             self.verifications.insert((a, b));
@@ -566,6 +556,9 @@ impl Hub {
         let owner_was_visible = inner.may_see(owner, friend);
         let friend_was_visible = inner.may_see(friend, owner);
         inner.permissions.insert((owner, friend), permissions);
+        if permissions.share_only_while_active {
+            inner.held.remove(&(owner, friend));
+        }
         if owner_was_visible && !inner.may_see(owner, friend) {
             inner.held.remove(&(owner, friend));
             inner.send(
@@ -733,6 +726,11 @@ impl Hub {
                     keys: inner.identities.get(&friend)?.keys?,
                     verified_by_me: inner.verifications.contains(&(identity, friend)),
                     verified_by_them: inner.verifications.contains(&(friend, identity)),
+                    permissions: inner
+                        .permissions
+                        .get(&(identity, friend))
+                        .copied()
+                        .unwrap_or(Permissions::DEFAULT),
                 })
             })
             .collect()
@@ -761,6 +759,28 @@ impl Hub {
         }
         inner.announce_changes(identity, friend, before);
         true
+    }
+
+    /// The owner's settings for a friend.
+    pub fn permissions(&self, owner: Uuid, friend: Uuid) -> Option<Permissions> {
+        self.lock().permissions.get(&(owner, friend)).copied()
+    }
+
+    /// Whether the identity shares at all (the global switch).
+    pub fn sharing(&self, identity_id: Uuid) -> Option<bool> {
+        self.lock().identities.get(&identity_id).map(|s| s.sharing)
+    }
+
+    /// The global switch. Stopping deletes every held position of the identity and tells
+    /// the friends who could see it (SPEC.md §11).
+    pub fn set_sharing(&self, identity_id: Uuid, active: bool) {
+        if active {
+            if let Some(state) = self.lock().identities.get_mut(&identity_id) {
+                state.sharing = true;
+            }
+        } else {
+            self.stop_sharing(identity_id);
+        }
     }
 
     // ------------------------------------------------------------ connections
@@ -882,13 +902,11 @@ impl Hub {
         match message {
             ClientMessage::Heartbeat => Vec::new(),
             ClientMessage::StartSharing => {
-                if let Some(state) = self.lock().identities.get_mut(&identity_id) {
-                    state.sharing = true;
-                }
+                self.set_sharing(identity_id, true);
                 Vec::new()
             }
             ClientMessage::StopSharing => {
-                self.stop_sharing(identity_id);
+                self.set_sharing(identity_id, false);
                 Vec::new()
             }
             ClientMessage::Location { envelopes } => self.relay(identity_id, session_id, envelopes),
@@ -974,7 +992,14 @@ impl Hub {
             }
             session.sequences.insert(recipient, envelope.sequence);
 
-            match envelope.retain_until {
+            // "Only while active" for this recipient: like retention off.
+            let hold = envelope.retain_until.filter(|_| {
+                inner
+                    .permissions
+                    .get(&(identity_id, recipient))
+                    .is_some_and(|p| !p.share_only_while_active)
+            });
+            match hold {
                 Some(_) => {
                     // Within a session the sequence check already ordered the updates, so an
                     // equal timestamp (same millisecond) is the newer one. The timestamp only
@@ -1321,8 +1346,9 @@ mod tests {
             bob.id,
             alice.id,
             Permissions {
-                share: true,
-                view: false,
+                share_my_location: true,
+                allow_viewing_their_location: false,
+                ..Permissions::DEFAULT
             },
         );
         assert_eq!(hub.held_count(), 0);
@@ -1330,15 +1356,16 @@ mod tests {
         assert!(bob.locations().is_empty());
 
         // Alice stops sharing with Bob only.
-        hub.set_permissions(bob.id, alice.id, Permissions::ALL);
+        hub.set_permissions(bob.id, alice.id, Permissions::DEFAULT);
         send(&hub, &alice, vec![envelope(&alice, bob.id, 3)]);
         bob.drain();
         hub.set_permissions(
             alice.id,
             bob.id,
             Permissions {
-                share: false,
-                view: true,
+                share_my_location: false,
+                allow_viewing_their_location: true,
+                ..Permissions::DEFAULT
             },
         );
         assert_eq!(
@@ -1348,6 +1375,48 @@ mod tests {
             }]
         );
         assert_eq!(hub.held_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn only_while_active_holds_no_last_known_position() {
+        let (hub, alice, mut bob, _) = setup();
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
+        assert_eq!(hub.held_count(), 1);
+        let only_while_active = Permissions {
+            share_only_while_active: true,
+            ..Permissions::DEFAULT
+        };
+        // Switching it on deletes what is held, and later updates are not held.
+        hub.set_permissions(alice.id, bob.id, only_while_active);
+        assert_eq!(hub.held_count(), 0);
+        bob.drain();
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 2)]);
+        assert_eq!(bob.locations().len(), 1, "live delivery continues");
+        assert_eq!(hub.held_count(), 0);
+        assert_eq!(hub.permissions(alice.id, bob.id), Some(only_while_active));
+    }
+
+    #[tokio::test]
+    async fn global_stop_and_resume() {
+        let (hub, alice, mut bob, _) = setup();
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
+        bob.drain();
+        hub.set_sharing(alice.id, false);
+        assert_eq!(hub.sharing(alice.id), Some(false));
+        assert_eq!(hub.held_count(), 0);
+        assert_eq!(
+            bob.drain(),
+            vec![S::SharingStopped {
+                identity_id: alice.id
+            }]
+        );
+        assert_eq!(
+            codes(&send(&hub, &alice, vec![envelope(&alice, bob.id, 2)])),
+            vec![RejectCode::NotSharing]
+        );
+        hub.set_sharing(alice.id, true);
+        send(&hub, &alice, vec![envelope(&alice, bob.id, 3)]);
+        assert_eq!(bob.locations().len(), 1);
     }
 
     #[tokio::test]
@@ -1480,8 +1549,9 @@ mod tests {
             alice.id,
             bob.id,
             Permissions {
-                share: false,
-                view: true,
+                share_my_location: false,
+                allow_viewing_their_location: true,
+                ..Permissions::DEFAULT
             },
         );
         bob.drain();
