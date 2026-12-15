@@ -1,0 +1,85 @@
+import { generateIdentity } from '@event-map/crypto';
+import type { AuthClient } from './auth-client.ts';
+import type { IdentityStore, StoredIdentity } from './store.ts';
+
+/*
+ * The identity on this device and its server session (SPEC.md §9). There is no recovery: the
+ * user must acknowledge that before an identity is created.
+ */
+
+export type SessionState =
+  /** No identity on this device. */
+  | 'none'
+  /** An identity, signed in. */
+  | 'signed-in'
+  /** An identity, but the server cannot be reached; retry later. */
+  | 'offline'
+  /** The server refused this identity (for example its ID is taken by other keys). */
+  | 'rejected';
+
+export class IdentityManager {
+  readonly #store: IdentityStore;
+  readonly #auth: AuthClient;
+  readonly #now: () => number;
+
+  constructor(store: IdentityStore, auth: AuthClient, now: () => number = Date.now) {
+    this.#store = store;
+    this.#auth = auth;
+    this.#now = now;
+  }
+
+  load(): Promise<StoredIdentity | null> {
+    return this.#store.load();
+  }
+
+  /**
+   * Creates the identity, stores it on this device and registers it. `acknowledged` must be
+   * the user's explicit confirmation that a lost identity cannot be recovered.
+   */
+  async create(acknowledged: true): Promise<{ identity: StoredIdentity; state: SessionState }> {
+    if (acknowledged !== true) throw new Error('the no-recovery notice must be acknowledged');
+    if (await this.#store.load()) throw new Error('an identity exists on this device');
+    const keys = await generateIdentity();
+    // Stored before registering, so a network failure cannot lose the keys.
+    const identity: StoredIdentity = { ...keys, createdAt: this.#now(), registered: false };
+    await this.#store.save(identity);
+    return { identity, state: await this.connect() };
+  }
+
+  /**
+   * Makes sure the server knows this identity and this browser has a session: keeps a valid
+   * session, signs in otherwise, and registers if the server does not know the identity
+   * (never registered, or forgotten: the server keeps identities in memory for now).
+   */
+  async connect(): Promise<SessionState> {
+    const identity = await this.#store.load();
+    if (!identity) return 'none';
+    if ((await this.#auth.session()) === identity.identityId) return 'signed-in';
+    let result = identity.registered ? await this.#auth.login(identity) : 'unknown-identity';
+    if (result === 'unknown-identity') {
+      result = await this.#auth.register(identity);
+      if (result === 'ok' && !identity.registered) {
+        await this.#store.save({ ...identity, registered: true });
+      }
+    }
+    switch (result) {
+      case 'ok':
+        return 'signed-in';
+      case 'unreachable':
+        return 'offline';
+      default:
+        return 'rejected';
+    }
+  }
+
+  /** Ends the session on the server; the identity stays on this device. */
+  signOut(): Promise<void> {
+    return this.#auth.logout();
+  }
+
+  /** Deletes the identity from this device for good (after the user confirmed). */
+  async forget(): Promise<void> {
+    await this.#auth.logout();
+    await this.#store.clear();
+  }
+}

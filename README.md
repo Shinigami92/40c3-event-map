@@ -17,6 +17,8 @@ packages/positioning/    Position providers (manual placement for now), friend s
 packages/routing/        On-device routing: navigation grid, A*, step-free routes, elevators (opt-in)
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
 packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
+packages/crypto/         Identity keys, fingerprints, safety numbers, signed auth messages (docs/CRYPTOGRAPHY.md)
+packages/identity/       Identity on the device (IndexedDB), registration and sign-in
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 ```
 
@@ -69,7 +71,7 @@ Production builds (`pnpm --filter @event-map/web build`) contain no simulator co
 
 The server relays encrypted location envelopes between friends over `/ws` (SPEC.md §12–13). It never decrypts them, keeps them only in memory, and never logs them. It checks the authorization conditions of §11, message age, sequence numbers, sizes and a per-connection rate limit, holds the last known position per friend for the sender's retention, and announces presence with a 15 s TTL. The WebSocket handshake needs an allowed `Origin` (`ALLOWED_ORIGINS`, comma-separated, default `http://localhost:3040`) and a session cookie.
 
-Not there yet: the authentication protocol, invitations, key handling and PostgreSQL. They wait for the reviewed `docs/CRYPTOGRAPHY.md` (§9). Until then identities, friendships and sessions exist in memory only. For local development, `cargo run -p event-map-server --features dev-auth` adds `POST /dev/identities` (creates a synthetic identity and signs the browser in) and `POST /dev/friendships` (`{"a": id, "b": id}`). Anyone can use them, so never deploy a `dev-auth` build.
+Identities sign in by challenge-response with their Ed25519 key (`/auth/*`, `docs/CRYPTOGRAPHY.md`): the app creates the keys on the device (Friends panel), keeps them in IndexedDB and gets a `__Host-session` cookie. Not there yet: invitations, end-to-end encryption and PostgreSQL; the E2EE parts wait for the review of `docs/CRYPTOGRAPHY.md` (§9). Until then identities, friendships and sessions exist in memory only. For local development, `cargo run -p event-map-server --features dev-auth` adds `POST /dev/identities` (creates a synthetic identity and signs the browser in) and `POST /dev/friendships` (`{"a": id, "b": id}`). Anyone can use them, so never deploy a `dev-auth` build.
 
 The protocol types are defined once in `apps/server/src/protocol.rs`. `cargo test` writes the TypeScript versions to `packages/protocol/src/generated/`; commit them, CI fails when they are out of date.
 

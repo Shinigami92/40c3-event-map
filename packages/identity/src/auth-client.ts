@@ -1,0 +1,113 @@
+import {
+  base64url,
+  fromBase64url,
+  loginMessage,
+  publicIdentity,
+  registerMessage,
+  sign,
+  type IdentityKeys,
+} from '@event-map/crypto';
+import type { AuthChallenge, SessionInfo } from '@event-map/protocol';
+
+/*
+ * The client side of docs/CRYPTOGRAPHY.md, "Authentication": challenge, then a signed
+ * registration or sign-in. The session itself is an HttpOnly cookie the code never sees.
+ */
+
+export type AuthResult = 'ok' | 'unknown-identity' | 'id-taken' | 'rejected' | 'unreachable';
+
+export interface AuthClientOptions {
+  /** Base URL of the API, for example `/api`. */
+  baseUrl: string;
+  /** The origin the signatures are bound to: the page's own (`location.origin`). */
+  origin: string;
+  fetch?: typeof fetch;
+}
+
+export class AuthClient {
+  readonly #base: string;
+  readonly #origin: string;
+  readonly #fetch: typeof fetch;
+
+  constructor(options: AuthClientOptions) {
+    this.#base = options.baseUrl.replace(/\/$/, '');
+    this.#origin = options.origin;
+    this.#fetch = options.fetch ?? ((...args) => fetch(...args));
+  }
+
+  async #post(path: string, body?: unknown): Promise<Response | null> {
+    try {
+      return await this.#fetch(`${this.#base}${path}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        // The custom header is the CSRF protection the server insists on.
+        headers: { 'content-type': 'application/json', 'x-event-map': '1' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async #challenge(): Promise<{ id: string; nonce: Uint8Array } | null> {
+    const response = await this.#post('/auth/challenge');
+    if (!response?.ok) return null;
+    const body = (await response.json()) as AuthChallenge;
+    const nonce = fromBase64url(body.nonce);
+    return nonce.length === 32 ? { id: body.challengeId, nonce } : null;
+  }
+
+  /** The identity of the current session cookie, or null (none, expired, server down). */
+  async session(): Promise<string | null> {
+    try {
+      const response = await this.#fetch(`${this.#base}/auth/session`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return null;
+      return ((await response.json()) as SessionInfo).identityId;
+    } catch {
+      return null;
+    }
+  }
+
+  async register(keys: IdentityKeys): Promise<AuthResult> {
+    const challenge = await this.#challenge();
+    if (!challenge) return 'unreachable';
+    const identity = await publicIdentity(keys);
+    const signature = await sign(keys, registerMessage(this.#origin, challenge.nonce, identity));
+    const response = await this.#post('/auth/register', {
+      identityId: identity.identityId,
+      signingKey: base64url(identity.signingKey),
+      encryptionKey: base64url(identity.encryptionKey),
+      challengeId: challenge.id,
+      signature: base64url(signature),
+    });
+    return outcome(response, { 409: 'id-taken' });
+  }
+
+  async login(keys: IdentityKeys): Promise<AuthResult> {
+    const challenge = await this.#challenge();
+    if (!challenge) return 'unreachable';
+    const signature = await sign(
+      keys,
+      loginMessage(this.#origin, challenge.nonce, keys.identityId),
+    );
+    const response = await this.#post('/auth/login', {
+      identityId: keys.identityId,
+      challengeId: challenge.id,
+      signature: base64url(signature),
+    });
+    return outcome(response, { 401: 'unknown-identity' });
+  }
+
+  async logout(): Promise<void> {
+    await this.#post('/auth/logout');
+  }
+}
+
+function outcome(response: Response | null, special: Record<number, AuthResult>): AuthResult {
+  if (!response) return 'unreachable';
+  if (response.ok) return 'ok';
+  if (response.status >= 500 || response.status === 429) return 'unreachable';
+  return special[response.status] ?? 'rejected';
+}

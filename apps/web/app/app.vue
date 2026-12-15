@@ -72,6 +72,9 @@ const clock = useEventClock();
 // ---------------------------------------------------------------------------- own position
 
 const own = useManualPosition();
+// Signs the identity on this device in (or registers it) at start, not only when the friends
+// panel opens.
+useIdentity();
 
 // ---------------------------------------------------------------------------- follow view
 

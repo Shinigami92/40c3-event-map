@@ -200,6 +200,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@event-map/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@event-map/identity':
+        specifier: workspace:*
+        version: link:../../packages/identity
       '@event-map/positioning':
         specifier: workspace:*
         version: link:../../packages/positioning
@@ -256,6 +262,17 @@ importers:
       '@types/concaveman':
         specifier: ^1.1.6
         version: 1.1.6
+
+  packages/crypto: {}
+
+  packages/identity:
+    dependencies:
+      '@event-map/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@event-map/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/positioning:
     dependencies:

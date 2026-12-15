@@ -24,13 +24,13 @@ const sorted = computed(() =>
       <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
+    <IdentitySection />
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.
     </p>
     <p v-if="!friends.length" class="muted empty">
-      No friends yet. Adding friends needs identities and the server, which are not built yet. In
-      development, load a scenario in the simulator.
+      No friends yet. In development, load a scenario in the simulator to see simulated friends.
     </p>
     <ul>
       <li v-for="friend in sorted" :key="friend.profile.id">
