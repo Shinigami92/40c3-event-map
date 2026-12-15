@@ -232,6 +232,33 @@ const followHint = computed(() => {
       return 'No compass here (it needs a phone and HTTPS). Drag sideways to turn, up or down to tilt.';
   }
 });
+/** One line for the follow bar; `followHint` is the longer explanation. */
+const followStatus = computed(
+  () =>
+    ({
+      starting: 'Starting the compass…',
+      active: 'Following your direction',
+      denied: 'No compass access: drag to turn',
+    })[deviceHeading.status.value as string] ?? 'No compass: drag to turn',
+);
+const FOLLOW_TIP_KEY = 'event-map/follow-tip-hidden';
+/** The explanation above the follow bar: shown until closed once on this device. */
+const followTipOpen = ref(false);
+onMounted(() => {
+  try {
+    followTipOpen.value = window.localStorage.getItem(FOLLOW_TIP_KEY) !== '1';
+  } catch {
+    followTipOpen.value = true;
+  }
+});
+function closeFollowTip() {
+  followTipOpen.value = false;
+  try {
+    window.localStorage.setItem(FOLLOW_TIP_KEY, '1');
+  } catch {
+    // Nothing to remember it in.
+  }
+}
 const stepsAvailable = computed(() => stepTracking.status.value === 'active');
 const realNow = useRealTime();
 /** Placement mode: the next tap on the floor sets the user's position. */
@@ -1117,12 +1144,25 @@ onMounted(async () => {
     </section>
 
     <div v-else-if="following" class="panel banner follow" role="status">
-      <span>
-        {{ followHint }}
-        <template v-if="stepsAvailable && walkWithSteps">
-          Walking moves your marker; correct it with Move if it drifts.
-        </template>
-      </span>
+      <p v-if="followTipOpen" class="follow-tip">
+        <span>
+          {{ followHint }}
+          <template v-if="stepsAvailable && walkWithSteps">
+            Walking moves your marker; correct it with Move if it drifts.
+          </template>
+        </span>
+        <button class="dismiss" aria-label="Hide this tip" @click="closeFollowTip">×</button>
+      </p>
+      <span class="follow-status">{{ followStatus }}</span>
+      <button
+        v-if="!followTipOpen"
+        class="help"
+        aria-label="How the follow view works"
+        title="How the follow view works"
+        @click="followTipOpen = true"
+      >
+        ?
+      </button>
       <label v-if="stepsAvailable" class="steps-toggle" title="Move the marker when you walk"
         ><input v-model="walkWithSteps" type="checkbox" /> Steps</label
       >
@@ -1536,6 +1576,32 @@ body,
 }
 .banner.follow {
   font-size: 0.85rem;
+  flex-wrap: wrap;
+  row-gap: 0.4rem;
+}
+.follow-tip {
+  flex: 1 0 100%;
+  margin: 0;
+  display: flex;
+  align-items: start;
+  gap: 0.5rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  line-height: 1.35;
+}
+.banner .follow-tip .dismiss {
+  flex: none;
+  border: 0;
+  padding: 0 0.2rem;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+.follow-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .steps-toggle {
   display: flex;
