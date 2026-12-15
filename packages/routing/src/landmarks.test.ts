@@ -1,6 +1,12 @@
-import type { Point2D, Polygon } from '@event-map/venue-model';
+import type { Point2D, Polygon, VenueModel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
-import { landmarkNear, landmarksVia, type Landmark, type LandmarkIndex } from './landmarks.ts';
+import {
+  buildLandmarks,
+  landmarkNear,
+  landmarksVia,
+  type Landmark,
+  type LandmarkIndex,
+} from './landmarks.ts';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
   [
@@ -53,6 +59,43 @@ describe('landmarksVia', () => {
     );
     expect(names(landmarksVia(places, 'L0', path))).toEqual(['Middle']);
     expect(landmarksVia(places, 'other', path)).toEqual([]);
+  });
+});
+
+describe('buildLandmarks', () => {
+  it('does not name a hall without outline when the walk starts or ends inside it', () => {
+    const level = { shortLabel: '0', name: '0', baseAltitude: 0, defaultHeight: 4, order: 0 };
+    const area = (id: string, polygon: Polygon) => ({
+      id,
+      levelId: 'L0',
+      spaceId: 'hall',
+      groups: [],
+      polygon,
+    });
+    const model = {
+      levels: [{ id: 'L0', kind: 'floor', ...level }],
+      spaces: [{ id: 'hall', levelId: 'L0', name: 'Hall', outside: false }],
+      // The hall's public parts: two stands in opposite corners.
+      areas: [area('stand-a', rect(0, 0, 10, 10)), area('stand-b', rect(90, 30, 100, 40))],
+      labels: [
+        { locationId: 'hall', levelId: 'L0', point: [50, 20], text: 'Hall' },
+        { locationId: 'stand-a', levelId: 'L0', point: [5, 5], text: 'Stand A' },
+      ].map((l) => ({ ...l, minZoom: 0, maxZoom: 10, fontSize: 16 })),
+    } as unknown as VenueModel;
+    const places = buildLandmarks(model);
+    const through: Point2D[] = [
+      [50, 60],
+      [50, 20],
+      [50, -20],
+    ];
+    const fromInside: Point2D[] = [
+      [60, 25],
+      [50, 20],
+      [50, -20],
+    ];
+    expect(names(landmarksVia(places, 'L0', through))).toEqual(['Hall']);
+    expect(names(landmarksVia(places, 'L0', fromInside))).toEqual([]);
+    expect(names(landmarksVia(places, 'L0', [...fromInside].reverse()))).toEqual([]);
   });
 });
 
