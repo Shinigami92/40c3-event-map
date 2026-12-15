@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { FriendEntry, FriendStatus } from '@event-map/identity';
+import type { FriendPermissions } from '@event-map/protocol';
 
 /*
  * Friends connected through invitations, with their verification status, fingerprint and
@@ -41,6 +42,24 @@ async function act(action: () => Promise<void>) {
     removing.value = false;
   }
 }
+
+const saveFailed = ref(false);
+
+/** Saves one change at once; revoking takes effect on the server immediately. */
+async function update(entry: FriendEntry, change: Partial<FriendPermissions>) {
+  const current = entry.server?.permissions;
+  if (!current) return;
+  busy.value = true;
+  try {
+    saveFailed.value = !(await friendships.setPermissions(entry, { ...current, ...change }));
+  } finally {
+    busy.value = false;
+  }
+}
+
+const checked = (event: Event) => (event.target as HTMLInputElement).checked;
+const precision = (event: Event) =>
+  (event.target as HTMLSelectElement).value as FriendPermissions['locationPrecision'];
 
 onMounted(() => void friendships.refresh());
 </script>
@@ -85,6 +104,52 @@ onMounted(() => void friendships.refresh());
             <p class="muted small">Their key fingerprint</p>
             <p class="fingerprint">{{ details.fingerprint }}</p>
           </template>
+          <fieldset
+            v-if="entry.server && entry.status !== 'key-changed'"
+            class="permissions"
+            :disabled="busy"
+          >
+            <legend>Sharing with {{ entry.name }}</legend>
+            <label>
+              <input
+                type="checkbox"
+                :checked="entry.server.permissions.shareMyLocation"
+                @change="update(entry, { shareMyLocation: checked($event) })"
+              />
+              Share my location with {{ entry.name }}
+            </label>
+            <label class="indent">
+              Precision
+              <select
+                :value="entry.server.permissions.locationPrecision"
+                :disabled="!entry.server.permissions.shareMyLocation"
+                @change="update(entry, { locationPrecision: precision($event) })"
+              >
+                <option value="precise">Precise</option>
+                <option value="approximate" title="Only the room or area">Approximate</option>
+              </select>
+            </label>
+            <label class="indent">
+              <input
+                type="checkbox"
+                :checked="entry.server.permissions.shareOnlyWhileActive"
+                :disabled="!entry.server.permissions.shareMyLocation"
+                @change="update(entry, { shareOnlyWhileActive: checked($event) })"
+              />
+              Only while I share (no last known position)
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                :checked="entry.server.permissions.allowViewingTheirLocation"
+                @change="update(entry, { allowViewingTheirLocation: checked($event) })"
+              />
+              Show me where {{ entry.name }} is
+            </label>
+            <p v-if="saveFailed" class="danger small">
+              Not saved: the server could not be reached.
+            </p>
+          </fieldset>
           <p class="muted small">
             No positions are shared yet: that needs the reviewed encryption.
           </p>
@@ -190,6 +255,41 @@ p {
 }
 .danger {
   color: #ff8a8a;
+}
+.permissions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.4rem 0.5rem 0.5rem;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 6px;
+  align-self: stretch;
+}
+.permissions legend {
+  font-size: 0.75rem;
+  opacity: 0.75;
+  padding: 0 0.25rem;
+}
+.permissions label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+.permissions .indent {
+  padding-left: 1.4rem;
+}
+.permissions select {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 6px;
+  padding: 0.1rem 0.25rem;
 }
 .confirm {
   display: flex;

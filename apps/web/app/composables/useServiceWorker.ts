@@ -9,7 +9,17 @@ function setup() {
   let reloading = false;
 
   async function register() {
-    if (import.meta.dev || !('serviceWorker' in navigator)) return;
+    if (!('serviceWorker' in navigator)) return;
+    if (import.meta.dev) {
+      // A worker left by `pnpm preview:web` on the same port would keep serving that build.
+      const stale = await navigator.serviceWorker.getRegistrations();
+      if (stale.length) {
+        await Promise.all(stale.map((r) => r.unregister()));
+        for (const key of await caches.keys()) await caches.delete(key);
+        location.reload();
+      }
+      return;
+    }
     try {
       registration = await navigator.serviceWorker.register('/sw.js', {
         scope: '/',

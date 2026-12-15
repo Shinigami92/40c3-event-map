@@ -18,12 +18,17 @@ export function friendStatusText(
   options: { levelName: (levelId: string) => string; time: (at: number) => string },
 ): string {
   const position = friend.position;
+  if (friend.profile.hiddenByMe) return 'Hidden by you';
   if (friend.status === 'hidden' || !position) {
     if (!friend.sharing) return 'Not sharing their location';
     return friend.connected ? 'Connected, no position yet' : 'Offline';
   }
   const where = options.levelName(position.levelId);
-  if (friend.status === 'live') return `${where} · ±${Math.round(position.accuracyMeters)} m`;
+  // An approximate position stands for a room or area: no ± that suggests a spot.
+  const precision = position.approximate
+    ? 'approximate'
+    : `±${Math.round(position.accuracyMeters)} m`;
+  if (friend.status === 'live') return `${where} · ${precision}`;
   const when = `${options.time(position.timestamp)}, ${ageText(friend.ageMs ?? 0)}`;
   return friend.connected ? `${where} · no update since ${when}` : `${where} · last seen ${when}`;
 }

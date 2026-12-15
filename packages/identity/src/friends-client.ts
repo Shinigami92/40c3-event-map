@@ -1,5 +1,7 @@
 import type {
   FriendInfo,
+  FriendPermissions,
+  SharingState,
   InvitationCreated,
   InvitationState,
   RedeemInvitation,
@@ -90,5 +92,18 @@ export class FriendsClient {
 
   remove(friendId: string) {
     return this.#request<void>('DELETE', `/friends/${friendId}`);
+  }
+
+  setPermissions(friendId: string, permissions: FriendPermissions) {
+    return this.#request<void>('PUT', `/friends/${friendId}/permissions`, permissions);
+  }
+
+  /** The global sharing switch (SPEC.md §11). */
+  sharing() {
+    return this.#request<SharingState>('GET', '/sharing');
+  }
+
+  setSharing(active: boolean) {
+    return this.#request<SharingState>('PUT', '/sharing', { active });
   }
 }

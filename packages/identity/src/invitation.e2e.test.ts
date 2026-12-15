@@ -127,3 +127,30 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
     expect(await b.pins.all()).toEqual([]);
   });
 });
+
+describe.skipIf(!SERVER)('permissions against the real server', () => {
+  it('stores per-friend permissions and the global switch', async () => {
+    const { a, b, flowA, flowB } = await people();
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+    await flowB.redeem(invite(shown.qrText), true);
+    await flowA.poll();
+    await flowA.confirm('Bob');
+    await flowB.confirm('Alice');
+
+    const permissions = {
+      shareMyLocation: false,
+      allowViewingTheirLocation: true,
+      shareOnlyWhileActive: true,
+      locationPrecision: 'approximate' as const,
+    };
+    expect((await a.client.setPermissions(b.id, permissions)).ok).toBe(true);
+    const friends = await a.client.friends();
+    if (!friends.ok) throw new Error(friends.error);
+    expect(friends.value[0]?.permissions).toEqual(permissions);
+
+    expect(await a.client.sharing()).toEqual({ ok: true, value: { active: true } });
+    expect((await a.client.setSharing(false)).ok).toBe(true);
+    expect(await a.client.sharing()).toEqual({ ok: true, value: { active: false } });
+  });
+});

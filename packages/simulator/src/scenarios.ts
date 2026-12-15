@@ -342,6 +342,35 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: 'permissions',
+    title: 'Different permissions',
+    specNumber: 4,
+    description:
+      'Otter shares precisely. Pixel shares only approximately (room or area) and keeps no last known position. Nibble shares, but you hide Nibble. At 1:00 Otter stops sharing with you alone; at 1:45 you show Nibble again.',
+    build(world, random) {
+      const [otter, pixel, nibble] = Array.from({ length: 3 }, (_, i) =>
+        syntheticAttendee(i, world.randomPlace(random, largestFloor(world)), wander([5, 30])),
+      );
+      pixel!.permissions = { precision: 'approximate', onlyWhileActive: true };
+      nibble!.permissions = { viewing: false };
+      return {
+        attendees: [otter!, pixel!, nibble!],
+        timeline: [
+          {
+            atSeconds: 60,
+            attendeeId: 'sim-0',
+            action: { kind: 'permissions', permissions: { sharesWithMe: false } },
+          },
+          {
+            atSeconds: 105,
+            attendeeId: 'sim-2',
+            action: { kind: 'permissions', permissions: { viewing: true } },
+          },
+        ],
+      };
+    },
+  },
+  {
     id: 'network-trouble',
     title: 'Network trouble (§8.4)',
     description:
@@ -370,7 +399,6 @@ export const scenarios: Scenario[] = [
 
 /** SPEC.md §8.5 entries that need parts that do not exist yet. */
 export const PENDING_SCENARIOS = [
-  { specNumber: 4, reason: 'directional permissions need friendships and the server' },
   { specNumber: 7, reason: 'simulated attendees do not take elevators yet' },
   { specNumber: 11, reason: 'linked devices need identities' },
   { specNumber: 12, reason: 'invitations need identities and the server' },

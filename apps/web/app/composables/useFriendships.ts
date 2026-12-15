@@ -1,4 +1,5 @@
 import { fingerprint, formatFingerprint, safetyNumber } from '@event-map/crypto';
+import type { FriendPermissions } from '@event-map/protocol';
 import {
   FriendsClient,
   IndexedDbPinStore,
@@ -73,6 +74,13 @@ function setup() {
     await refresh();
   }
 
+  /** Saves one friend's permissions; revoking takes effect on the server at once. */
+  async function setPermissions(entry: FriendEntry, permissions: FriendPermissions) {
+    const result = await client.setPermissions(entry.identityId, permissions);
+    await refresh();
+    return result.ok;
+  }
+
   async function remove(entry: FriendEntry) {
     if (entry.server) await client.remove(entry.identityId);
     await pins.remove(entry.identityId);
@@ -89,7 +97,18 @@ function setup() {
   }
 
   void refresh();
-  return { entries, loaded, refresh, newFlow, details, markVerified, remove, removeAll };
+  return {
+    client,
+    entries,
+    loaded,
+    refresh,
+    newFlow,
+    details,
+    markVerified,
+    setPermissions,
+    remove,
+    removeAll,
+  };
 }
 
 let shared: ReturnType<typeof setup> | null = null;

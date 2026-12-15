@@ -23,6 +23,8 @@ export interface Position {
    * so the age that matters is the age of that fix, not of the last step.
    */
   fixedAt?: number;
+  /** Reduced on the sender's device to a room, area or grid cell (SPEC.md §11). */
+  approximate?: boolean;
 }
 
 export type PositionListener = (position: Position | null) => void;

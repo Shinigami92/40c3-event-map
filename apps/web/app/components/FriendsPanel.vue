@@ -27,6 +27,7 @@ const sorted = computed(() =>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
     <IdentitySection @add-friend="$emit('addFriend')" />
+    <SharingSection />
     <ConnectedFriends />
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}

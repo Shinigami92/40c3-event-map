@@ -1,5 +1,7 @@
 import {
   MAX_MESSAGE_AGE_MS,
+  createApproximator,
+  type Approximator,
   type FeedConnectionState,
   type FriendEvent,
   type FriendProfile,
@@ -74,7 +76,29 @@ export interface AttendeeSpec {
   sharing?: boolean;
   /** How long friends keep the last known position; null = off. Default 1 hour. */
   retentionMs?: number | null;
+  permissions?: Partial<SimPermissions>;
 }
+
+/**
+ * The two directions between an attendee and this device (SPEC.md §11). The attendee sets
+ * `sharesWithMe`, `precision` and `onlyWhileActive`; this device sets `viewing`.
+ */
+export interface SimPermissions {
+  sharesWithMe: boolean;
+  /** Approximate positions are reduced on the attendee's device, before sending. */
+  precision: 'precise' | 'approximate';
+  /** No last known position for this device. */
+  onlyWhileActive: boolean;
+  /** This device wants to see the attendee. */
+  viewing: boolean;
+}
+
+export const DEFAULT_PERMISSIONS: SimPermissions = {
+  sharesWithMe: true,
+  precision: 'precise',
+  onlyWhileActive: false,
+  viewing: true,
+};
 
 export type TimelineAction =
   /** The attendee's device loses or regains network. */
@@ -82,6 +106,7 @@ export type TimelineAction =
   | { kind: 'online' }
   | { kind: 'start-sharing' }
   | { kind: 'stop-sharing' }
+  | { kind: 'permissions'; permissions: Partial<SimPermissions> }
   | { kind: 'sensor-loss'; seconds: number }
   | { kind: 'positioning'; settings: Partial<PositioningSettings> }
   /** A sudden correction: the accumulated drift disappears at once. */
@@ -124,6 +149,7 @@ export interface AttendeeSnapshot {
   network: NetworkConditions;
   sharing: boolean;
   retentionMs: number | null;
+  permissions: SimPermissions;
   sensorLost: boolean;
   positioning: PositioningSettings;
 }
@@ -188,6 +214,7 @@ interface Attendee {
   reported: Position | null;
   sharing: boolean;
   retentionMs: number | null;
+  permissions: SimPermissions;
 }
 
 /** What the server knows about a sender. Memory only: lost when the server restarts. */
@@ -267,6 +294,7 @@ export class Simulation {
   #lastConnectionState: ConnectionState | null = null;
   #outgoingListeners = new Set<(attendeeId: string, event: OutgoingEvent) => void>();
   #deviceNetworkListeners = new Set<(attendeeId: string | null, online: boolean) => void>();
+  #approximator: Approximator | null = null;
 
   constructor(options: SimulationOptions) {
     this.world = options.world;
@@ -294,11 +322,12 @@ export class Simulation {
 
   /** Synthetic identities for the friend list. */
   profiles(): FriendProfile[] {
-    return [...this.#attendees.values()].map(({ spec }) => ({
+    return [...this.#attendees.values()].map(({ spec, permissions }) => ({
       id: spec.id,
       name: spec.name,
       color: spec.color,
       simulated: true,
+      hiddenByMe: !permissions.viewing,
     }));
   }
 
@@ -388,6 +417,7 @@ export class Simulation {
       network: { ...a.client.uplink.conditions },
       sharing: a.sharing,
       retentionMs: a.retentionMs,
+      permissions: { ...a.permissions },
       sensorLost: a.sensorLostUntil > this.#elapsedMs,
       positioning: { ...a.positioning },
     }));
@@ -440,6 +470,7 @@ export class Simulation {
       reported: null,
       sharing: spec.sharing ?? true,
       retentionMs: spec.retentionMs === undefined ? DEFAULT_RETENTION_MS : spec.retentionMs,
+      permissions: { ...DEFAULT_PERMISSIONS, ...spec.permissions },
     };
     this.#attendees.set(spec.id, attendee);
     this.#emitRoster();
@@ -504,6 +535,28 @@ export class Simulation {
       // Unsent positions are discarded; SPEC.md §11: stopping deletes the held position.
       this.#inFlight = this.#inFlight.filter((m) => !(m.hop === 'send' && m.attendeeId === id));
       this.#sendUp(a, { kind: 'stopped', friendId: id });
+    }
+  }
+
+  /**
+   * Changes take effect at once (SPEC.md §11): when this device may no longer see the
+   * attendee, the server deletes the held position and tells this device to forget it.
+   * With the external transport, only the parts the sender's device applies take effect.
+   */
+  setPermissions(id: string, change: Partial<SimPermissions>): void {
+    const a = this.#attendees.get(id);
+    if (!a) return;
+    const before = this.#visible(a);
+    const viewing = a.permissions.viewing;
+    a.permissions = { ...a.permissions, ...change };
+    if (a.permissions.viewing !== viewing) this.#emitRoster();
+    const after = this.#visible(a);
+    const sender = this.#server.get(id);
+    if (sender && (a.permissions.onlyWhileActive || (before && !after))) sender.held = null;
+    if (before && !after) {
+      this.#forward({ kind: 'stopped', friendId: id }, true);
+    } else if (!before && after && sender?.present) {
+      this.#forward({ kind: 'presence', friendId: id, connected: true });
     }
   }
 
@@ -600,6 +653,8 @@ export class Simulation {
         return this.setSharing(id, true);
       case 'stop-sharing':
         return this.setSharing(id, false);
+      case 'permissions':
+        return this.setPermissions(id, action.permissions);
       case 'sensor-loss':
         return this.loseSensor(id, action.seconds);
       case 'positioning':
@@ -769,9 +824,19 @@ export class Simulation {
     }
   }
 
-  /** From the server to this device, if it has a session (authorization condition 6). */
-  #forward(event: FriendEvent) {
+  /** Both directions allow it (SPEC.md §11; the server checks this). */
+  #visible(a: Attendee): boolean {
+    return a.permissions.sharesWithMe && a.permissions.viewing;
+  }
+
+  /**
+   * From the server to this device, if it has a session (authorization condition 6) and the
+   * permissions allow it. `always` is for telling this device to forget a position.
+   */
+  #forward(event: FriendEvent, always = false) {
     if (!this.#viewer.connected) return;
+    const a = this.#attendees.get(event.friendId);
+    if (!always && a && !this.#visible(a)) return;
     const arrivals = this.#viewer.downlink.schedule(this.#elapsedMs);
     this.#stats.duplicated += arrivals.length - 1;
     for (const at of arrivals) {
@@ -897,6 +962,12 @@ export class Simulation {
     };
     a.reported = position;
     if (!a.sharing) return;
+    // Reduced on the device, before it leaves (SPEC.md §11, "Location precision").
+    const shared =
+      a.permissions.precision === 'approximate'
+        ? (this.#approximator ??= createApproximator(this.world.model))(position)
+        : position;
+    const retain = a.retentionMs !== null && !a.permissions.onlyWhileActive;
     this.#enqueue({
       at: t + p.delayMs,
       hop: 'send',
@@ -904,8 +975,8 @@ export class Simulation {
       event: {
         kind: 'position',
         friendId: a.spec.id,
-        position,
-        retainUntil: a.retentionMs === null ? null : position.timestamp + a.retentionMs,
+        position: shared,
+        retainUntil: retain ? position.timestamp + a.retentionMs! : null,
       },
     });
   }

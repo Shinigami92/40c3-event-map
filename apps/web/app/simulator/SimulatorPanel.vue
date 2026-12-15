@@ -53,6 +53,8 @@ const connectionText = computed(() => {
 
 function state(a: AttendeeSnapshot): string {
   if (!a.sharing) return 'not sharing';
+  if (!a.permissions.sharesWithMe) return 'not sharing with me';
+  if (!a.permissions.viewing) return 'hidden by me';
   if (!a.online) return 'offline';
   if (!a.connected) return 'reconnecting';
   if (a.sensorLost) return 'no readings';
@@ -288,6 +290,63 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
               <option value="on">1 h</option>
               <option value="off">off</option>
             </select></label
+          >
+        </div>
+        <div class="row">
+          <label v-if="!real" title="The attendee shares with this device"
+            ><input
+              type="checkbox"
+              :checked="selected.permissions.sharesWithMe"
+              @change="
+                act((s) =>
+                  s.setPermissions(selected!.id, {
+                    sharesWithMe: !selected!.permissions.sharesWithMe,
+                  }),
+                )
+              "
+            />
+            shares with me</label
+          >
+          <label v-if="!real" title="This device shows the attendee"
+            ><input
+              type="checkbox"
+              :checked="selected.permissions.viewing"
+              @change="
+                act((s) =>
+                  s.setPermissions(selected!.id, { viewing: !selected!.permissions.viewing }),
+                )
+              "
+            />
+            I view</label
+          >
+          <label
+            ><input
+              type="checkbox"
+              :checked="selected.permissions.precision === 'approximate'"
+              @change="
+                act((s) =>
+                  s.setPermissions(selected!.id, {
+                    precision:
+                      selected!.permissions.precision === 'approximate' ? 'precise' : 'approximate',
+                  }),
+                )
+              "
+            />
+            approximate</label
+          >
+          <label title="No last known position for this device"
+            ><input
+              type="checkbox"
+              :checked="selected.permissions.onlyWhileActive"
+              @change="
+                act((s) =>
+                  s.setPermissions(selected!.id, {
+                    onlyWhileActive: !selected!.permissions.onlyWhileActive,
+                  }),
+                )
+              "
+            />
+            only while active</label
           >
         </div>
         <label class="slider"

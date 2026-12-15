@@ -15,6 +15,12 @@ const server = (id: string, verifiedByThem: boolean, signingKey = `sign-${id}`):
   identity: { identityId: id, signingKey, encryptionKey: `enc-${id}` },
   verifiedByMe: false,
   verifiedByThem,
+  permissions: {
+    shareMyLocation: true,
+    allowViewingTheirLocation: true,
+    shareOnlyWhileActive: false,
+    locationPrecision: 'precise',
+  },
 });
 
 describe('reconcile', () => {

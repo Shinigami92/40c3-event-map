@@ -19,6 +19,8 @@ export interface FriendProfile {
   /** Marker colour (0xRRGGBB), assigned on this device. */
   color: number;
   simulated: boolean;
+  /** This device chose not to see the friend (SPEC.md §11): nothing arrives, by request. */
+  hiddenByMe?: boolean;
 }
 
 /** The feed's connection to the server, as this device sees it. */

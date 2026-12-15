@@ -191,6 +191,42 @@ describe('Simulation', () => {
     ]);
   });
 
+  it('applies directional permissions at once', () => {
+    const sim = createScenario({ world, scenarioId: 'permissions', seed: 4, startTime: START });
+    const store = new FriendStore();
+    store.setFriends(sim.profiles());
+    const events: FriendEvent[] = [];
+    sim.onEvent((event) => {
+      events.push(event);
+      store.apply(event, sim.now);
+    });
+    const status = (id: string) => store.view(sim.now).find((f) => f.profile.id === id)!.status;
+    sim.advance(10_000);
+    expect([status('sim-0'), status('sim-1'), status('sim-2')]).toEqual(['live', 'live', 'hidden']);
+    expect(events.some((e) => e.friendId === 'sim-2')).toBe(false);
+
+    // Approximate: reduced before sending, and never retained.
+    const pixel = events.filter((e) => e.kind === 'position' && e.friendId === 'sim-1');
+    expect(pixel.length).toBeGreaterThan(0);
+    for (const e of pixel) {
+      expect(e).toMatchObject({ retainUntil: null, position: { approximate: true } });
+    }
+    const truth = sim.snapshot().find((a) => a.id === 'sim-1')!.reported!;
+    const shared = store.view(sim.now).find((f) => f.profile.id === 'sim-1')!.position!;
+    expect(shared.point).not.toEqual(truth.point);
+    expect(shared.levelId).toBe(truth.levelId);
+
+    sim.advance(51_000); // 1:01: Otter stopped sharing with this device
+    expect(status('sim-0')).toBe('hidden');
+    expect(events.filter((e) => e.friendId === 'sim-0').at(-1)).toEqual({
+      kind: 'stopped',
+      friendId: 'sim-0',
+    });
+    sim.advance(50_000); // 1:51: Nibble shown again
+    expect(status('sim-2')).toBe('live');
+    expect(status('sim-0')).toBe('hidden');
+  });
+
   it('resyncs presence and held positions when this device reconnects', () => {
     const sim = new Simulation({
       world,

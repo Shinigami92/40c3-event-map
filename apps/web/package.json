@@ -15,6 +15,7 @@
     "@event-map/crypto": "workspace:*",
     "@event-map/identity": "workspace:*",
     "@event-map/positioning": "workspace:*",
+    "@event-map/protocol": "workspace:*",
     "@event-map/routing": "workspace:*",
     "@event-map/schedule": "workspace:*",
     "@event-map/simulator": "workspace:*",
