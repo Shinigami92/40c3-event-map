@@ -1,17 +1,19 @@
-//! In-memory relay state: sessions, presence, friendships, permissions and held positions.
+//! Relay state: sessions, presence, friendships, permissions and held positions.
 //!
-//! Location data stays here only as ciphertext, in memory, and is never logged
-//! (SPEC.md §12–15). A restart loses presence and held positions by design (§13).
-//! Identities, friendships and permissions move to PostgreSQL later (§14).
+//! Memory is authoritative while the server runs. Location data stays here only as
+//! ciphertext and is never logged (SPEC.md §12–15); a restart loses presence, held
+//! positions, sessions and invitations by design (§13). Identities and friendships (with
+//! verifications and permissions) are also written to PostgreSQL (`store`, §14): changes
+//! mark their record dirty, and the store's writer copies the current state.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -22,6 +24,56 @@ use crate::protocol::{
 };
 
 pub type Outbox = mpsc::Sender<ServerMessage>;
+
+/// A durable record that changed since it was last written to the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DirtyKey {
+    Identity(Uuid),
+    /// The unordered pair, smaller ID first.
+    Friendship(Uuid, Uuid),
+}
+
+/// An identity as stored: public keys and the global sharing switch, nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdentityRecord {
+    pub id: Uuid,
+    pub keys: IdentityKeys,
+    pub sharing: bool,
+}
+
+/// One friendship with both sides' verification and permissions. `a < b`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FriendshipRecord {
+    pub a: Uuid,
+    pub b: Uuid,
+    pub a_verified_b: bool,
+    pub b_verified_a: bool,
+    /// What `a` allows for `b`.
+    pub a_permissions: Permissions,
+    /// What `b` allows for `a`.
+    pub b_permissions: Permissions,
+}
+
+/// The state a dirty key must have in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Record {
+    Identity(IdentityRecord),
+    Friendship(FriendshipRecord),
+    /// The friendship ended: delete it.
+    NoFriendship(Uuid, Uuid),
+}
+
+/// Durable state loaded at startup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub identities: Vec<IdentityRecord>,
+    pub friendships: Vec<FriendshipRecord>,
+}
+
+struct Persistence {
+    dirty: HashSet<DirtyKey>,
+    notify: Arc<Notify>,
+}
 
 /// One direction of a friendship, as set by its owner (SPEC.md §11).
 pub type Permissions = FriendPermissions;
@@ -220,6 +272,8 @@ struct Inner {
     permissions: HashMap<(Uuid, Uuid), Permissions>,
     /// (sender, recipient) → the held last known position.
     held: HashMap<(Uuid, Uuid), EncryptedLocationEnvelope>,
+    /// None without a database.
+    persistence: Option<Persistence>,
 }
 
 pub struct Hub {
@@ -248,6 +302,56 @@ fn is_base64url(value: &str) -> bool {
 }
 
 impl Inner {
+    fn mark(&mut self, key: DirtyKey) {
+        if let Some(persistence) = &mut self.persistence {
+            persistence.dirty.insert(key);
+            persistence.notify.notify_one();
+        }
+    }
+
+    fn mark_friendship(&mut self, a: Uuid, b: Uuid) {
+        let (a, b) = pair(a, b);
+        self.mark(DirtyKey::Friendship(a, b));
+    }
+
+    /// The current state of a key, or None when it is not stored at all (identities
+    /// without keys, from `dev-auth` and tests, and their friendships).
+    fn record(&self, key: DirtyKey) -> Option<Record> {
+        let registered = |id: &Uuid| self.identities.get(id).and_then(|s| s.keys).is_some();
+        match key {
+            DirtyKey::Identity(id) => {
+                let state = self.identities.get(&id)?;
+                Some(Record::Identity(IdentityRecord {
+                    id,
+                    keys: state.keys?,
+                    sharing: state.sharing,
+                }))
+            }
+            DirtyKey::Friendship(a, b) => {
+                if !registered(&a) || !registered(&b) {
+                    return None;
+                }
+                if !self.friendships.contains_key(&(a, b)) {
+                    return Some(Record::NoFriendship(a, b));
+                }
+                let permissions = |owner, friend| {
+                    self.permissions
+                        .get(&(owner, friend))
+                        .copied()
+                        .unwrap_or(Permissions::DEFAULT)
+                };
+                Some(Record::Friendship(FriendshipRecord {
+                    a,
+                    b,
+                    a_verified_b: self.verifications.contains(&(a, b)),
+                    b_verified_a: self.verifications.contains(&(b, a)),
+                    a_permissions: permissions(a, b),
+                    b_permissions: permissions(b, a),
+                }))
+            }
+        }
+    }
+
     /// Authorization conditions 1–3 of SPEC.md §11 (4–6 are checked by the caller).
     fn may_see(&self, sender: Uuid, recipient: Uuid) -> bool {
         self.friendships
@@ -340,6 +444,7 @@ impl Inner {
         }
         let verified = self.verifications.contains(&(a, b)) && self.verifications.contains(&(b, a));
         self.friendships.insert(pair(a, b), verified);
+        self.mark_friendship(a, b);
         self.announce_changes(a, b, before);
         true
     }
@@ -399,11 +504,88 @@ impl Inner {
 }
 
 impl Hub {
+    /// Memory only: everything is lost when the server stops.
     pub fn new(config: Config) -> Self {
         Self {
             config,
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    /// Starts from the stored state and records changes for the store's writer, which
+    /// waits on the returned signal.
+    pub fn with_snapshot(config: Config, snapshot: Snapshot) -> (Self, Arc<Notify>) {
+        let notify = Arc::new(Notify::new());
+        let mut inner = Inner {
+            persistence: Some(Persistence {
+                dirty: HashSet::new(),
+                notify: Arc::clone(&notify),
+            }),
+            ..Inner::default()
+        };
+        for identity in snapshot.identities {
+            inner.identities.insert(
+                identity.id,
+                IdentityState {
+                    keys: Some(identity.keys),
+                    sessions: HashMap::new(),
+                    sharing: identity.sharing,
+                    online: false,
+                    last_seen: Instant::now(),
+                },
+            );
+        }
+        for f in snapshot.friendships {
+            if !inner.identities.contains_key(&f.a) || !inner.identities.contains_key(&f.b) {
+                continue;
+            }
+            let key = pair(f.a, f.b);
+            inner
+                .friendships
+                .insert(key, f.a_verified_b && f.b_verified_a);
+            if f.a_verified_b {
+                inner.verifications.insert((f.a, f.b));
+            }
+            if f.b_verified_a {
+                inner.verifications.insert((f.b, f.a));
+            }
+            inner.permissions.insert((f.a, f.b), f.a_permissions);
+            inner.permissions.insert((f.b, f.a), f.b_permissions);
+        }
+        let hub = Self {
+            config,
+            inner: Mutex::new(inner),
+        };
+        (hub, notify)
+    }
+
+    /// Takes the changed records, identities first (friendships refer to them).
+    pub fn take_dirty(&self) -> Vec<(DirtyKey, Option<Record>)> {
+        let mut inner = self.lock();
+        let Some(persistence) = &mut inner.persistence else {
+            return Vec::new();
+        };
+        let mut keys: Vec<DirtyKey> = persistence.dirty.drain().collect();
+        keys.sort_by_key(|key| matches!(key, DirtyKey::Friendship(..)));
+        keys.into_iter()
+            .map(|key| (key, inner.record(key)))
+            .collect()
+    }
+
+    /// Puts keys back after a failed write; the writer tries again.
+    pub fn mark_dirty(&self, keys: impl IntoIterator<Item = DirtyKey>) {
+        let mut inner = self.lock();
+        for key in keys {
+            inner.mark(key);
+        }
+    }
+
+    /// Changes not yet written to the database.
+    pub fn dirty_count(&self) -> usize {
+        self.lock()
+            .persistence
+            .as_ref()
+            .map_or(0, |p| p.dirty.len())
     }
 
     pub fn config(&self) -> &Config {
@@ -430,8 +612,8 @@ impl Hub {
 
     /// Creates the identity unless it exists. Returns false if it existed already.
     ///
-    /// Identities will live in PostgreSQL and survive restarts; until then development
-    /// clients recreate theirs with this after a server restart.
+    /// Identities without keys are never stored, so development clients recreate theirs
+    /// with this after a server restart.
     pub fn ensure_identity(&self, id: Uuid) -> bool {
         self.insert_identity(id, None)
     }
@@ -452,6 +634,7 @@ impl Hub {
                 last_seen: Instant::now(),
             },
         );
+        inner.mark(DirtyKey::Identity(id));
         true
     }
 
@@ -556,6 +739,7 @@ impl Hub {
         let owner_was_visible = inner.may_see(owner, friend);
         let friend_was_visible = inner.may_see(friend, owner);
         inner.permissions.insert((owner, friend), permissions);
+        inner.mark_friendship(owner, friend);
         if permissions.share_only_while_active {
             inner.held.remove(&(owner, friend));
         }
@@ -757,6 +941,7 @@ impl Hub {
             inner.permissions.remove(&(a, b));
             inner.verifications.remove(&(a, b));
         }
+        inner.mark_friendship(identity, friend);
         inner.announce_changes(identity, friend, before);
         true
     }
@@ -775,8 +960,10 @@ impl Hub {
     /// the friends who could see it (SPEC.md §11).
     pub fn set_sharing(&self, identity_id: Uuid, active: bool) {
         if active {
-            if let Some(state) = self.lock().identities.get_mut(&identity_id) {
+            let mut inner = self.lock();
+            if let Some(state) = inner.identities.get_mut(&identity_id) {
                 state.sharing = true;
+                inner.mark(DirtyKey::Identity(identity_id));
             }
         } else {
             self.stop_sharing(identity_id);
@@ -919,6 +1106,7 @@ impl Hub {
             return;
         };
         state.sharing = false;
+        inner.mark(DirtyKey::Identity(identity_id));
         inner.held.retain(|&(sender, _), _| sender != identity_id);
         for viewer in inner.viewers(identity_id) {
             inner.send(viewer, &ServerMessage::SharingStopped { identity_id });
@@ -1560,6 +1748,73 @@ mod tests {
         send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
         assert!(bob.locations().is_empty());
         assert!(!hub.ensure_identity(alice.id));
+    }
+
+    #[test]
+    fn changes_become_records_that_restore_the_same_state() {
+        let keys = |seed| IdentityKeys {
+            signing: [seed; 32],
+            encryption: [seed; 32],
+        };
+        let (hub, _notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let (a, b, dev) = (Uuid::new_v4(), Uuid::new_v4(), hub.create_identity());
+        hub.register_identity(a, keys(1)).unwrap();
+        hub.register_identity(b, keys(2)).unwrap();
+        hub.befriend(a, b, true);
+        hub.befriend(a, dev, true);
+        let approximate = Permissions {
+            location_precision: crate::protocol::LocationPrecision::Approximate,
+            ..Permissions::DEFAULT
+        };
+        hub.set_permissions(b, a, approximate);
+        hub.set_sharing(a, false);
+
+        let records: Vec<Record> = hub
+            .take_dirty()
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
+        assert_eq!(hub.dirty_count(), 0);
+        // Identities first; nothing for the identity without keys or its friendship.
+        assert!(matches!(records[0], Record::Identity(_)));
+        assert_eq!(records.len(), 3);
+        let snapshot = Snapshot {
+            identities: records
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Identity(i) => Some(*i),
+                    _ => None,
+                })
+                .collect(),
+            friendships: records
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Friendship(f) => Some(*f),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let (restored, _) = Hub::with_snapshot(Config::default(), snapshot);
+        assert_eq!(
+            restored.friends(a),
+            hub.friends(a)
+                .into_iter()
+                .filter(|f| f.id == b)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(restored.permissions(b, a), Some(approximate));
+        assert_eq!(restored.sharing(a), Some(false));
+
+        hub.unfriend(a, b);
+        let (p, q) = pair(a, b);
+        assert_eq!(
+            hub.take_dirty(),
+            vec![(DirtyKey::Friendship(p, q), Some(Record::NoFriendship(p, q)))]
+        );
+        // Without a database nothing is collected.
+        let plain = Hub::new(Config::default());
+        plain.create_identity();
+        assert!(plain.take_dirty().is_empty());
     }
 
     #[test]

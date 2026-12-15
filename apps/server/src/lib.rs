@@ -2,14 +2,16 @@
 //!
 //! The relay (`/ws`) works on ciphertext only. Identities register and sign in by
 //! challenge-response (`auth`, docs/CRYPTOGRAPHY.md) and become friends through invitations
-//! (`friends`). Identities and friendships exist only in memory for now; for local
-//! development the `dev-auth` feature adds shortcuts.
+//! (`friends`). With `DATABASE_URL`, identities and friendships are kept in PostgreSQL
+//! (`store`); without it, in memory only. For local development the `dev-auth` feature adds
+//! shortcuts.
 
 pub mod auth;
 pub mod config;
 pub mod friends;
 pub mod hub;
 pub mod protocol;
+pub mod store;
 mod ws;
 
 use std::sync::Arc;

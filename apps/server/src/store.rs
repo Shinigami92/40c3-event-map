@@ -1,0 +1,253 @@
+//! PostgreSQL persistence for identities and friendships (SPEC.md §14).
+//!
+//! Memory stays authoritative while the server runs, so a revocation takes effect at once
+//! even when the database is slow or down. Every change marks its record dirty in the hub;
+//! one writer copies the current state of dirty records, in one transaction per batch,
+//! retries after a failure and flushes on shutdown. A crash can lose the last moments of
+//! changes; it never stores more than the hub had.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
+use sqlx::{Postgres, Row, Transaction};
+use tokio::sync::{Mutex, Notify};
+use tokio::task::JoinHandle;
+
+use crate::hub::{
+    FriendshipRecord, Hub, IdentityKeys, IdentityRecord, Permissions, Record, Snapshot,
+};
+use crate::protocol::LocationPrecision;
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+#[derive(Clone)]
+pub struct Store {
+    pool: PgPool,
+    /// Held from taking dirty records until they are written, so batches never overtake
+    /// each other and shutdown can wait for a write in progress.
+    writing: Arc<Mutex<()>>,
+}
+
+fn precision_text(precision: LocationPrecision) -> &'static str {
+    match precision {
+        LocationPrecision::Precise => "precise",
+        LocationPrecision::Approximate => "approximate",
+    }
+}
+
+fn precision_from(text: &str) -> LocationPrecision {
+    if text == "approximate" {
+        LocationPrecision::Approximate
+    } else {
+        LocationPrecision::Precise
+    }
+}
+
+fn key(row: &PgRow, column: &str) -> Result<[u8; 32], sqlx::Error> {
+    let bytes: Vec<u8> = row.try_get(column)?;
+    bytes.try_into().map_err(|_| sqlx::Error::ColumnDecode {
+        index: column.to_owned(),
+        source: "expected 32 bytes".into(),
+    })
+}
+
+fn permissions(row: &PgRow, side: &str) -> Result<Permissions, sqlx::Error> {
+    let precision: String = row.try_get(format!("{side}_precision").as_str())?;
+    Ok(Permissions {
+        share_my_location: row.try_get(format!("{side}_shares").as_str())?,
+        allow_viewing_their_location: row.try_get(format!("{side}_views").as_str())?,
+        share_only_while_active: row.try_get(format!("{side}_only_while_active").as_str())?,
+        location_precision: precision_from(&precision),
+    })
+}
+
+impl Store {
+    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(url)
+            .await?;
+        Ok(Self::from_pool(pool))
+    }
+
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self {
+            pool,
+            writing: Arc::new(Mutex::new(())),
+        }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
+        MIGRATOR.run(&self.pool).await
+    }
+
+    pub async fn load(&self) -> Result<Snapshot, sqlx::Error> {
+        let identities =
+            sqlx::query("SELECT id, signing_key, encryption_key, sharing FROM identities")
+                .fetch_all(&self.pool)
+                .await?
+                .iter()
+                .map(|row| {
+                    Ok(IdentityRecord {
+                        id: row.try_get("id")?,
+                        keys: IdentityKeys {
+                            signing: key(row, "signing_key")?,
+                            encryption: key(row, "encryption_key")?,
+                        },
+                        sharing: row.try_get("sharing")?,
+                    })
+                })
+                .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        let friendships = sqlx::query("SELECT * FROM friendships")
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(FriendshipRecord {
+                    a: row.try_get("identity_a")?,
+                    b: row.try_get("identity_b")?,
+                    a_verified_b: row.try_get("a_verified_b")?,
+                    b_verified_a: row.try_get("b_verified_a")?,
+                    a_permissions: permissions(row, "a")?,
+                    b_permissions: permissions(row, "b")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        Ok(Snapshot {
+            identities,
+            friendships,
+        })
+    }
+
+    /// Writes the records in one transaction: all or nothing.
+    pub async fn write(&self, records: &[Record]) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        for record in records {
+            write_record(&mut tx, record).await?;
+        }
+        tx.commit().await
+    }
+}
+
+async fn write_record(
+    tx: &mut Transaction<'_, Postgres>,
+    record: &Record,
+) -> Result<(), sqlx::Error> {
+    match record {
+        Record::Identity(identity) => {
+            // Keys never change for an ID; only the sharing switch does.
+            sqlx::query(
+                "INSERT INTO identities (id, signing_key, encryption_key, sharing)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (id) DO UPDATE SET sharing = EXCLUDED.sharing",
+            )
+            .bind(identity.id)
+            .bind(identity.keys.signing.as_slice())
+            .bind(identity.keys.encryption.as_slice())
+            .bind(identity.sharing)
+            .execute(&mut **tx)
+            .await?;
+        }
+        Record::Friendship(f) => {
+            let (pa, pb) = (&f.a_permissions, &f.b_permissions);
+            sqlx::query(
+                "INSERT INTO friendships (identity_a, identity_b, a_verified_b, b_verified_a,
+                     a_shares, a_views, a_only_while_active, a_precision,
+                     b_shares, b_views, b_only_while_active, b_precision)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 ON CONFLICT (identity_a, identity_b) DO UPDATE SET
+                     a_verified_b = EXCLUDED.a_verified_b, b_verified_a = EXCLUDED.b_verified_a,
+                     a_shares = EXCLUDED.a_shares, a_views = EXCLUDED.a_views,
+                     a_only_while_active = EXCLUDED.a_only_while_active,
+                     a_precision = EXCLUDED.a_precision,
+                     b_shares = EXCLUDED.b_shares, b_views = EXCLUDED.b_views,
+                     b_only_while_active = EXCLUDED.b_only_while_active,
+                     b_precision = EXCLUDED.b_precision,
+                     updated_at = now()",
+            )
+            .bind(f.a)
+            .bind(f.b)
+            .bind(f.a_verified_b)
+            .bind(f.b_verified_a)
+            .bind(pa.share_my_location)
+            .bind(pa.allow_viewing_their_location)
+            .bind(pa.share_only_while_active)
+            .bind(precision_text(pa.location_precision))
+            .bind(pb.share_my_location)
+            .bind(pb.allow_viewing_their_location)
+            .bind(pb.share_only_while_active)
+            .bind(precision_text(pb.location_precision))
+            .execute(&mut **tx)
+            .await?;
+        }
+        Record::NoFriendship(a, b) => {
+            sqlx::query("DELETE FROM friendships WHERE identity_a = $1 AND identity_b = $2")
+                .bind(a)
+                .bind(b)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes what is dirty now. On failure the keys are dirty again.
+pub async fn flush(hub: &Hub, store: &Store) -> Result<usize, sqlx::Error> {
+    let _writing = store.writing.lock().await;
+    flush_locked(hub, store).await
+}
+
+async fn flush_locked(hub: &Hub, store: &Store) -> Result<usize, sqlx::Error> {
+    let batch = hub.take_dirty();
+    if batch.is_empty() {
+        return Ok(0);
+    }
+    let records: Vec<Record> = batch.iter().filter_map(|(_, record)| *record).collect();
+    match store.write(&records).await {
+        Ok(()) => Ok(records.len()),
+        Err(error) => {
+            hub.mark_dirty(batch.into_iter().map(|(key, _)| key));
+            Err(error)
+        }
+    }
+}
+
+/// The writer: runs until the task is dropped.
+pub async fn persist_loop(hub: Arc<Hub>, store: Store, notify: Arc<Notify>) {
+    let mut backoff = Duration::from_millis(500);
+    loop {
+        notify.notified().await;
+        while let Err(error) = flush(&hub, &store).await {
+            tracing::error!(%error, pending = hub.dirty_count(), "database write failed; retrying");
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(30));
+        }
+        backoff = Duration::from_millis(500);
+    }
+}
+
+/// On shutdown: stops the writer between batches, then writes what is left, trying for up
+/// to `limit`.
+pub async fn flush_before_exit(hub: &Hub, store: &Store, writer: JoinHandle<()>, limit: Duration) {
+    let _writing = store.writing.lock().await;
+    writer.abort();
+    let result = tokio::time::timeout(limit, async {
+        while let Err(error) = flush_locked(hub, store).await {
+            tracing::error!(%error, "database write failed during shutdown; retrying");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await;
+    if result.is_err() {
+        tracing::error!(
+            pending = hub.dirty_count(),
+            "changes could not be saved before exit"
+        );
+    }
+}

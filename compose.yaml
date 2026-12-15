@@ -1,0 +1,20 @@
+# Local development database only. Production uses its own credentials, never these.
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: event_map
+      POSTGRES_PASSWORD: event_map
+      POSTGRES_DB: event_map
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -U, event_map]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  postgres:

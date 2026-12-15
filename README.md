@@ -26,7 +26,7 @@ events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 =
 
 - Node.js ≥ 24 (uses native TypeScript type stripping) and pnpm
 - Rust stable
-- Docker (later, for PostgreSQL)
+- Docker (for the local PostgreSQL; optional)
 
 ## Getting started
 
@@ -46,6 +46,14 @@ pnpm schedule:build --event 39c3
 
 pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
+```
+
+Without `DATABASE_URL` the server keeps everything in memory and forgets identities and friendships when it stops. To keep them, start the local PostgreSQL (`compose.yaml`, port 5432 on localhost only, development credentials) and point the server at it:
+
+```sh
+pnpm db:up
+DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map cargo run -p event-map-server
+pnpm db:down            # stops it; the data stays in the Docker volume
 ```
 
 ### On a phone
@@ -77,7 +85,9 @@ Production builds (`pnpm --filter @event-map/web build`) contain no simulator co
 
 The server relays encrypted location envelopes between friends over `/ws` (SPEC.md §12–13). It never decrypts them, keeps them only in memory, and never logs them. It checks the authorization conditions of §11, message age, sequence numbers, sizes and a per-connection rate limit, holds the last known position per friend for the sender's retention, and announces presence with a 15 s TTL. The WebSocket handshake needs an allowed `Origin` (`ALLOWED_ORIGINS`, comma-separated, default `http://localhost:3040`) and a session cookie.
 
-Identities sign in by challenge-response with their Ed25519 key (`/auth/*`, `docs/CRYPTOGRAPHY.md`): the app creates the keys on the device (Friends panel), keeps them in IndexedDB and gets a `__Host-session` cookie. Friends connect through invitations (`/invitations`, `/friends`): a QR code scanned in both directions, or a link or short code followed by comparing a safety number. Each side chooses per friend whether to share (precisely or only the room or area, with or without a last known position) and whether to see them, and can stop sharing with everyone at once (`/friends/{id}/permissions`, `/sharing`); the server enforces it. Not there yet: end-to-end encryption (so no positions between real friends) and PostgreSQL; the E2EE parts wait for the review of `docs/CRYPTOGRAPHY.md` (§9). Until then identities, friendships and sessions exist in memory only. For local development, `cargo run -p event-map-server --features dev-auth` adds `POST /dev/identities` (creates a synthetic identity and signs the browser in) and `POST /dev/friendships` (`{"a": id, "b": id}`). Anyone can use them, so never deploy a `dev-auth` build.
+Identities sign in by challenge-response with their Ed25519 key (`/auth/*`, `docs/CRYPTOGRAPHY.md`): the app creates the keys on the device (Friends panel), keeps them in IndexedDB and gets a `__Host-session` cookie. Friends connect through invitations (`/invitations`, `/friends`): a QR code scanned in both directions, or a link or short code followed by comparing a safety number. Each side chooses per friend whether to share (precisely or only the room or area, with or without a last known position) and whether to see them, and can stop sharing with everyone at once (`/friends/{id}/permissions`, `/sharing`); the server enforces it. Not there yet: end-to-end encryption, so no positions between real friends; it waits for the review of `docs/CRYPTOGRAPHY.md` (§9).
+
+With `DATABASE_URL`, identities (ID, public keys, the sharing switch) and friendships (verifications and both sides' permissions) are kept in PostgreSQL (`apps/server/src/store.rs`, migrations in `apps/server/migrations/`, SPEC.md §14). Memory stays authoritative while the server runs, so revoking takes effect at once even if the database is slow; a single writer copies each change right after it happens, retries when the database is unreachable and flushes on shutdown, so a crash can lose only the last moments of changes. Sessions, invitations, presence and held positions stay in memory: after a restart the app signs in again by itself, and open invitations have to be created again. The server applies the migrations at startup; set `RUN_MIGRATIONS=false` when a separate database owner applies them and the server's role may only read and write rows. Identities without keys (`dev-auth`) are never stored. For local development, `cargo run -p event-map-server --features dev-auth` adds `POST /dev/identities` (creates a synthetic identity and signs the browser in) and `POST /dev/friendships` (`{"a": id, "b": id}`). Anyone can use them, so never deploy a `dev-auth` build.
 
 The protocol types are defined once in `apps/server/src/protocol.rs`. `cargo test` writes the TypeScript versions to `packages/protocol/src/generated/`; commit them, CI fails when they are out of date.
 
@@ -89,6 +99,8 @@ pnpm test:server   # simulator through the real server (needs Rust)
 cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --features dev-auth
 ```
+
+The PostgreSQL tests (`apps/server/tests/postgres.rs`) skip without `DATABASE_URL`; with `pnpm db:up` running, prefix `cargo test` with `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`. Each test uses its own schema and drops it. CI runs them against a PostgreSQL service.
 
 ## Data licensing
 

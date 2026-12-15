@@ -1,0 +1,174 @@
+//! Persistence against a real PostgreSQL (SPEC.md §14). Runs when `DATABASE_URL` is set
+//! (`pnpm db:up`, then `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`);
+//! each test works in its own schema, which it drops at the end.
+
+use event_map_server::hub::{IdentityKeys, Permissions};
+use event_map_server::protocol::LocationPrecision;
+use event_map_server::store::{self, Store};
+use event_map_server::{Config, Hub};
+use sqlx::AssertSqlSafe;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use uuid::Uuid;
+
+struct TestDb {
+    admin: sqlx::PgPool,
+    options: PgConnectOptions,
+    schema: String,
+}
+
+impl TestDb {
+    async fn new() -> Option<Self> {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            assert!(
+                std::env::var_os("REQUIRE_DATABASE").is_none(),
+                "REQUIRE_DATABASE is set, but DATABASE_URL is not"
+            );
+            eprintln!("DATABASE_URL is not set: skipping");
+            return None;
+        };
+        let options: PgConnectOptions = url.parse().expect("DATABASE_URL");
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await
+            .expect("connect to DATABASE_URL");
+        let schema = format!("test_{}", Uuid::new_v4().simple());
+        // The name is generated from a UUID, never from input.
+        sqlx::raw_sql(AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let options = options.options([("search_path", schema.as_str())]);
+        Some(Self {
+            admin,
+            options,
+            schema,
+        })
+    }
+
+    async fn store(&self) -> Store {
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(self.options.clone())
+            .await
+            .unwrap();
+        Store::from_pool(pool)
+    }
+
+    /// Like a server start: migrate and load.
+    async fn start(&self) -> (Hub, Store) {
+        let store = self.store().await;
+        store.migrate().await.unwrap();
+        let snapshot = store.load().await.unwrap();
+        let (hub, _notify) = Hub::with_snapshot(Config::default(), snapshot);
+        (hub, store)
+    }
+
+    async fn drop_schema(self) {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "DROP SCHEMA {} CASCADE",
+            self.schema
+        )))
+        .execute(&self.admin)
+        .await
+        .unwrap();
+    }
+}
+
+fn keys(seed: u8) -> IdentityKeys {
+    IdentityKeys {
+        signing: [seed; 32],
+        encryption: [seed.wrapping_add(1); 32],
+    }
+}
+
+fn register(hub: &Hub, seed: u8) -> Uuid {
+    let id = Uuid::new_v4();
+    hub.register_identity(id, keys(seed)).unwrap();
+    id
+}
+
+#[tokio::test]
+async fn identities_friendships_and_permissions_survive_a_restart() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let (alice, bob, carol) = (register(&hub, 1), register(&hub, 2), register(&hub, 3));
+    assert!(hub.befriend(alice, bob, true));
+    assert!(hub.befriend(alice, carol, false));
+    assert!(hub.verify_friend(carol, alice));
+    let alice_for_bob = Permissions {
+        share_my_location: false,
+        location_precision: LocationPrecision::Approximate,
+        ..Permissions::DEFAULT
+    };
+    assert!(hub.set_permissions(alice, bob, alice_for_bob));
+    hub.set_sharing(bob, false);
+    assert_eq!(store::flush(&hub, &store).await.unwrap(), 5);
+    assert_eq!(hub.dirty_count(), 0);
+    drop(hub);
+
+    let (hub, store) = db.start().await;
+    assert_eq!(hub.identity_keys(alice), Some(keys(1)));
+    assert_eq!(hub.sharing(bob), Some(false));
+    assert_eq!(hub.sharing(alice), Some(true));
+    let friends = hub.friends(alice);
+    let bob_record = friends.iter().find(|f| f.id == bob).unwrap();
+    assert_eq!(bob_record.permissions, alice_for_bob);
+    assert!(bob_record.verified_by_me && bob_record.verified_by_them);
+    let carol_record = friends.iter().find(|f| f.id == carol).unwrap();
+    assert!(!carol_record.verified_by_me && carol_record.verified_by_them);
+    assert_eq!(
+        hub.permissions(bob, alice),
+        Some(Permissions::DEFAULT),
+        "each direction is its own"
+    );
+
+    // Ending a friendship deletes its row, with both sides' settings.
+    assert!(hub.unfriend(bob, alice));
+    store::flush(&hub, &store).await.unwrap();
+    let (hub, _store) = db.start().await;
+    assert!(hub.friends(alice).iter().all(|f| f.id != bob));
+    assert_eq!(hub.friends(alice).len(), 1);
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+async fn a_failed_write_is_kept_and_retried() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let alice = register(&hub, 1);
+    let bob = register(&hub, 2);
+    hub.befriend(alice, bob, true);
+    // The database goes away: the changes stay dirty.
+    store.pool().close().await;
+    assert!(store::flush(&hub, &store).await.is_err());
+    assert_eq!(hub.dirty_count(), 3);
+    // And they are written once it is back.
+    let store = db.store().await;
+    assert_eq!(store::flush(&hub, &store).await.unwrap(), 3);
+    let snapshot = store.load().await.unwrap();
+    assert_eq!(snapshot.identities.len(), 2);
+    assert_eq!(snapshot.friendships.len(), 1);
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+async fn identities_without_keys_are_not_stored() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let (dev, other) = (hub.create_identity(), register(&hub, 1));
+    hub.befriend(dev, other, true);
+    assert_eq!(store::flush(&hub, &store).await.unwrap(), 1);
+    let snapshot = store.load().await.unwrap();
+    assert_eq!(snapshot.identities.len(), 1);
+    assert!(snapshot.friendships.is_empty());
+    // Migrating again changes nothing.
+    store.migrate().await.unwrap();
+    db.drop_schema().await;
+}

@@ -25,6 +25,22 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: event_map
+          POSTGRES_PASSWORD: event_map
+          POSTGRES_DB: event_map
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U event_map" --health-interval 2s --health-timeout 2s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://event_map:event_map@127.0.0.1:5432/event_map
+      # The PostgreSQL tests fail instead of skipping when the database is missing.
+      REQUIRE_DATABASE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

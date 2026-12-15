@@ -13,6 +13,8 @@
     "dev:web": "pnpm --filter @event-map/web run dev",
     "dev:web:phone": "pnpm --filter @event-map/web run dev:phone",
     "preview:web": "node scripts/serve-static.ts",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:down": "docker compose down",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "test:server": "node scripts/test-real-server.ts",
