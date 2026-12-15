@@ -104,6 +104,7 @@ At CCC events, photographing or filming people without consent is not acceptable
 13. Link and short-code friend invitations, with in-person safety-number verification.
 14. Linking additional devices (for example iPhone and Mac) to the same identity.
 15. Event schedule on the map: locations show their current, upcoming and daily events (see section 6).
+16. Last known position: friends see where someone was last, with the time, for a period the sender chooses (end-to-end encrypted, see section 11).
 
 ### Explicitly out of scope for 40C3
 
@@ -725,6 +726,8 @@ On first launch:
 
 A display name and an avatar are optional. They are visible only to accepted friends and must never be required. Avatars are chosen from presets or generated (for example from the key fingerprint). No photo uploads. Users can also assign a local label to each friend, which never leaves their device.
 
+The server knows an identity only by its random ID and public keys. Display name and avatar are **never stored on the server in plaintext**. After a friendship is established, each client sends its profile end-to-end encrypted to that friend (same encryption as location messages). The server keeps only the latest encrypted profile per friend pair, so that the friend's other devices and later reconnects receive it, and deletes it when the friendship ends.
+
 ### Local key storage
 
 - Never upload private keys or send private key material to the backend.
@@ -939,6 +942,8 @@ The server may relay a location message from a sender to a recipient only if **a
 
 If any condition fails, the recipient receives no location information.
 
+A held last known position (see below) is delivered under conditions 1–3 only, checked again at delivery time, and only until its `retainUntil` time. Conditions 4–6 do not apply to it: its purpose is to remain visible after the sender's session has ended.
+
 Enforce this on the backend, not only in the frontend. Never rely on client-side filtering for authorization. The server must not accept arbitrary recipient lists supplied by a client without checking each recipient against these conditions, even though the client encrypts only for authorized recipients.
 
 ### Location precision
@@ -959,6 +964,23 @@ Permission changes must take effect immediately. Revoking a permission must imme
 The UI must clearly communicate whether the user is currently sharing their location and with whom.
 
 Provide an obvious global stop-sharing control.
+
+### Last known position
+
+Friends can see where someone was last, with the time, even after that person closed the app or lost connection (for example "last seen 14:32, Hall H").
+
+Why the server does not store positions in plaintext, even under a random ID: a pseudonym does not anonymize a location trace. A few points of place and time identify most people (a speaker is on stage during their talk; an assembly member keeps returning to a public assembly). One linked pseudonym would reveal that person's whole stored movement, and a breached or seized server would expose everyone. So the server holds only ciphertext it cannot read.
+
+Rules:
+
+- **Encrypted:** the server keeps the **last** location envelope per sender and recipient, as sent (encrypted for that recipient, with that recipient's precision). Each new update replaces it: no history.
+- **Sender's choice of retention:** off, 1 hour (default), or until the end of the event. The sender's client writes the resulting `retainUntil` time into the signed envelope. The server deletes the envelope at that time, and recipients discard any position past it, so neither a server nor a recipient can extend it.
+- **Deleted immediately** when the sender uses the global stop-sharing control, when either side revokes sharing or viewing, and when the friendship is removed or its key changes unexpectedly.
+- **Memory only:** held envelopes live in server memory, never in PostgreSQL, logs or backups. A server restart loses them, by design.
+- **Multiple devices:** the latest envelope from any of the sender's devices wins.
+- Recipients display a held position as last known, with its time and age, never as current (see section 16).
+
+The server still learns what it already sees from live relaying (that A sent something to B, and when), and in addition holds that timing until the retention ends. Document this in `docs/PRIVACY.md`.
 
 ---
 
@@ -1055,6 +1077,8 @@ interface EncryptedLocationEnvelope {
   sessionId: string;
   sequence: number;
   timestamp: number;
+  /** End of the sender's last-known retention, or null when it is off. Signed. */
+  retainUntil: number | null;
   ciphertext: string;
   signature: string;
 }
@@ -1066,7 +1090,7 @@ Rules:
 
 - Version the protocol from the first release.
 - Never silently downgrade encryption or accept unversioned messages.
-- Reject invalid signatures, stale messages and non-increasing sequence numbers.
+- Reject invalid signatures, stale messages and non-increasing sequence numbers. A held last known position is exempt from the freshness check but not from the others, and is rejected once `retainUntil` has passed.
 - TLS remains mandatory; E2EE does not replace transport encryption.
 
 ### Multiple recipients
@@ -1123,6 +1147,7 @@ Suggested initial parameters:
 | Stale position threshold |    15 seconds |
 | Max accepted message age |    15 seconds |
 | Invitation lifetime      |     5 minutes |
+| Last known retention     | off / 1 h (default) / until the event ends |
 
 These are initial tuning values, not immutable requirements.
 
@@ -1130,9 +1155,9 @@ Avoid unnecessary updates when a user is stationary.
 
 Do not persist location history.
 
-Use ephemeral in-memory state for current presence and message delivery.
+Use ephemeral in-memory state for current presence, message delivery and held last known positions.
 
-When an attendee disconnects or stops sharing, their position should disappear after the configured expiration period.
+When an attendee disconnects, friends see the live position turn into a last known position (with its time) if the sender's retention is on; otherwise it disappears after the presence TTL. When an attendee stops sharing, their position disappears immediately, including the held last known position.
 
 Missing heartbeats mean loss of presence. Never assume a suspended client is still sharing.
 
@@ -1148,9 +1173,10 @@ Lifecycle:
 - On connect: authenticate, then synchronize friend presence.
 - On a permission change: invalidate the affected routing state immediately.
 - On disconnect: mark presence as potentially stale.
-- On TTL expiry: remove presence and any held ciphertext.
+- On presence TTL expiry: remove presence. Held last known positions follow their own `retainUntil`.
+- On `retainUntil`: delete the held envelope.
 
-A server restart must never restore old presence or location messages.
+A server restart must never restore old presence or location messages. Held last known positions are lost on restart.
 
 Presence, sessions and sequence numbers are tracked per device. A linked device uses its own session ID, so its sequence numbers are independent of the identity's other devices.
 
@@ -1172,10 +1198,16 @@ Potential entities:
 - Public-key fingerprint.
 - Creation timestamp.
 - Relevant key and protocol version information.
-- Optional display name.
-- Optional avatar (a preset or generated identifier, never an uploaded image).
 
-No email, phone number, real-name or password fields.
+No email, phone number, real-name, password, display-name or avatar fields. Display name and avatar travel end-to-end encrypted between friends (section 9).
+
+### Encrypted friend profile
+
+- Sender identity and recipient identity.
+- Ciphertext and signature (display name and avatar choice, encrypted for the recipient).
+- Update timestamp.
+
+Only the latest per pair. Deleted when the friendship ends.
 
 ### Friendship
 
@@ -1231,7 +1263,7 @@ Do not persist:
 - Email addresses.
 - Telephone numbers.
 
-Presence and encrypted messages should be ephemeral.
+Presence, encrypted location messages and held last known positions are ephemeral (memory only), never in PostgreSQL.
 
 Define appropriate cleanup behavior for expired invitations, sessions, and friendships.
 
@@ -1312,7 +1344,7 @@ Document at least the following threats:
 - Device compromise or theft.
 - Browser storage loss or eviction.
 - Malicious dependencies (supply chain).
-- Metadata exposure.
+- Metadata exposure, including re-identification of a random ID from timing and social-graph metadata.
 - Accidental production exposure of development features.
 - Device-linking phishing: tricking a user into scanning an attacker's linking QR code, which would hand over the identity keys.
 - A lost or stolen linked device, which cannot be revoked individually in the MVP.
@@ -1341,6 +1373,8 @@ E2EE protects location content from the application server, but does not hide al
 - When location sharing is active.
 - What happens when the app is backgrounded or suspended.
 - That the server relays encrypted location messages but cannot decrypt them.
+- That the server only knows a random ID per person, never a name.
+- The last known position: who sees it, how long it is kept (the user's setting), and that the server holds it encrypted, in memory only.
 - That network metadata (IP addresses, timing, who talks to whom) remains visible to the server and infrastructure providers.
 - That recipients can remember or record positions they have already received.
 - That account recovery is impossible.
@@ -1371,7 +1405,7 @@ Provide fast access to:
 
 - Friend list.
 - QR invitation.
-- Sharing permissions.
+- Sharing permissions, including how long friends see the last known position (off, 1 hour, until the event ends).
 - Manual positioning.
 - Settings.
 
@@ -1385,7 +1419,7 @@ Show:
 - Connection status.
 - Whether location sharing is active.
 
-Do not imply that a stale position is current.
+Do not imply that a stale position is current. A last known position shows its time and age ("last seen 14:32, 25 min ago") and uses a distinct, muted marker.
 
 ### Friend details
 
