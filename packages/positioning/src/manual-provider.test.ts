@@ -59,6 +59,36 @@ describe('ManualPositionProvider', () => {
     expect(isPossiblyOutdated(provider.getCurrentPosition()!, time.now())).toBe(false);
   });
 
+  it('moves by steps, keeping the fix time, until the user confirms or places again', () => {
+    const time = clock();
+    const storage = new MemoryStorage();
+    const provider = new ManualPositionProvider({ now: time.now, storage });
+    provider.set('L0', [10, 20], 3);
+    time.advance(20);
+    const walked = provider.walk([12, 21], 4.2)!;
+    expect(walked).toMatchObject({
+      levelId: 'L0',
+      point: [12, 21],
+      accuracyMeters: 4.2,
+      source: 'steps',
+      fixedAt: 1_000_000,
+    });
+    time.advance(15);
+    provider.walk([13, 21], 4.5);
+    // 35 min since the fix, though the last step was just now.
+    expect(isPossiblyOutdated(provider.getCurrentPosition()!, time.now())).toBe(true);
+    expect(JSON.parse(storage.data.get('event-map:manual-position')!).source).toBe('steps');
+
+    const confirmed = provider.confirm()!;
+    expect(confirmed.source).toBe('manual');
+    expect(confirmed).not.toHaveProperty('fixedAt');
+    expect(isPossiblyOutdated(confirmed, time.now())).toBe(false);
+
+    provider.walk([14, 21], 9);
+    expect(provider.set('L1', [0, 0]).accuracyMeters).toBe(MANUAL_ACCURACY.default);
+    expect(new ManualPositionProvider().walk([1, 1], 5)).toBeNull();
+  });
+
   it('stores only the current position and restores it after a reload', async () => {
     const storage = new MemoryStorage();
     const time = clock();

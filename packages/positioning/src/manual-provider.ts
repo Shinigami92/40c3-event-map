@@ -74,8 +74,11 @@ export class ManualPositionProvider implements PositionProvider {
     const position: Position = {
       levelId,
       point: [point[0], point[1]],
+      // After walking, the accuracy has grown with the distance; a new fix starts afresh.
       accuracyMeters: clampAccuracy(
-        accuracyMeters ?? this.#position?.accuracyMeters ?? MANUAL_ACCURACY.default,
+        accuracyMeters ??
+          (this.#position?.source === 'steps' ? undefined : this.#position?.accuracyMeters) ??
+          MANUAL_ACCURACY.default,
       ),
       timestamp: this.#now(),
       source: 'manual',
@@ -84,18 +87,47 @@ export class ManualPositionProvider implements PositionProvider {
     return position;
   }
 
-  /** Changes how sure the user is, without moving the position. */
-  setAccuracy(accuracyMeters: number): Position | null {
-    if (!this.#position) return null;
-    const position = { ...this.#position, accuracyMeters: clampAccuracy(accuracyMeters) };
+  /**
+   * Moves the position after the user walked (dead reckoning), on the same level. The
+   * position then counts as estimated from steps; its fix time stays that of the last
+   * manual placement or confirmation.
+   */
+  walk(point: Point2D, accuracyMeters: number): Position | null {
+    const previous = this.#position;
+    if (!previous || !isPoint(point)) return null;
+    const position: Position = {
+      levelId: previous.levelId,
+      point: [point[0], point[1]],
+      accuracyMeters: Math.min(MANUAL_ACCURACY.max, Math.max(MANUAL_ACCURACY.min, accuracyMeters)),
+      timestamp: this.#now(),
+      source: 'steps',
+      fixedAt: previous.fixedAt ?? previous.timestamp,
+    };
     this.#emit(position);
     return position;
   }
 
-  /** The user confirms they are still here; refreshes the timestamp. */
+  /** Changes how sure the user is, without moving the position. */
+  setAccuracy(accuracyMeters: number): Position | null {
+    if (!this.#position) return null;
+    const position: Position = {
+      ...this.#position,
+      accuracyMeters: clampAccuracy(accuracyMeters),
+    };
+    this.#emit(position);
+    return position;
+  }
+
+  /** The user confirms they are still here; refreshes the timestamp (a new fix). */
   confirm(): Position | null {
     if (!this.#position) return null;
-    const position = { ...this.#position, timestamp: this.#now() };
+    const { fixedAt: _, ...rest } = this.#position;
+    const position: Position = {
+      ...rest,
+      accuracyMeters: clampAccuracy(rest.accuracyMeters),
+      timestamp: this.#now(),
+      source: 'manual',
+    };
     this.#emit(position);
     return position;
   }
@@ -135,7 +167,8 @@ export class ManualPositionProvider implements PositionProvider {
         isPoint(value.point) &&
         typeof value.accuracyMeters === 'number' &&
         typeof value.timestamp === 'number' &&
-        value.source === 'manual' &&
+        (value.source === 'manual' || value.source === 'steps') &&
+        (value.fixedAt === undefined || typeof value.fixedAt === 'number') &&
         this.#now() - value.timestamp <= this.#maxStoredAgeMs;
       if (valid) return value as Position;
     } catch {

@@ -1,7 +1,10 @@
 import type { Point2D } from '@event-map/venue-model';
 
-/** Where a position estimate comes from. The UI must always show this to the user. */
-export type PositionSource = 'manual' | 'sensor' | 'simulated';
+/**
+ * Where a position estimate comes from. The UI must always show this to the user.
+ * `steps`: set manually, then moved by counting the user's steps (dead reckoning).
+ */
+export type PositionSource = 'manual' | 'steps' | 'sensor' | 'simulated';
 
 /**
  * A position estimate in venue coordinates (SPEC.md §7). Never exact: `accuracyMeters`
@@ -15,6 +18,11 @@ export interface Position {
   /** When this estimate was made (ms since epoch). */
   timestamp: number;
   source: PositionSource;
+  /**
+   * For `steps`: when the user last set or confirmed the position. Dead reckoning drifts,
+   * so the age that matters is the age of that fix, not of the last step.
+   */
+  fixedAt?: number;
 }
 
 export type PositionListener = (position: Position | null) => void;
@@ -41,8 +49,14 @@ export function positionAgeMinutes(position: Position, now: number): number {
   return Math.max(0, (now - position.timestamp) / 60_000);
 }
 
+/** Minutes since the user last set or confirmed the position themselves. */
+export function fixAgeMinutes(position: Position, now: number): number {
+  return Math.max(0, (now - (position.fixedAt ?? position.timestamp)) / 60_000);
+}
+
 export function isPossiblyOutdated(position: Position, now: number): boolean {
   return (
-    position.source === 'manual' && positionAgeMinutes(position, now) >= MANUAL_REVIEW_AFTER_MINUTES
+    (position.source === 'manual' || position.source === 'steps') &&
+    fixAgeMinutes(position, now) >= MANUAL_REVIEW_AFTER_MINUTES
   );
 }
