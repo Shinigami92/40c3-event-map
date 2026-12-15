@@ -88,10 +88,8 @@ function setup() {
   }
 
   /** Ends every friendship on the server (before the identity is deleted). */
-  async function removeAll() {
-    for (const entry of entries.value) {
-      if (entry.server) await client.remove(entry.identityId);
-    }
+  /** Forgets the pinned friends on this device (after the identity was deleted). */
+  async function forgetLocal() {
     await pins.clear();
     entries.value = [];
   }
@@ -107,7 +105,7 @@ function setup() {
     markVerified,
     setPermissions,
     remove,
-    removeAll,
+    forgetLocal,
   };
 }
 

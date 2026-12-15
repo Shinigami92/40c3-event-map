@@ -77,7 +77,26 @@ export class IdentityManager {
     return this.#auth.logout();
   }
 
-  /** Deletes the identity from this device for good (after the user confirmed). */
+  /**
+   * Deletes the identity everywhere (after the user confirmed): first on the server, which
+   * ends the friendships and removes the public keys, then the keys on this device. Keeps
+   * everything when the server cannot be reached, so the user can try again.
+   */
+  async delete(): Promise<'deleted' | 'unreachable' | 'rejected'> {
+    const identity = await this.#store.load();
+    if (!identity) return 'deleted';
+    // Signs in first; an identity the server forgot (no database) is registered again,
+    // which costs nothing and makes the deletion uniform.
+    const state = await this.connect();
+    if (state === 'offline') return 'unreachable';
+    if (state !== 'signed-in') return 'rejected';
+    const result = await this.#auth.deleteIdentity();
+    if (result !== 'ok') return result;
+    await this.#store.clear();
+    return 'deleted';
+  }
+
+  /** Deletes the identity from this device only; the server keeps its public keys. */
   async forget(): Promise<void> {
     await this.#auth.logout();
     await this.#store.clear();

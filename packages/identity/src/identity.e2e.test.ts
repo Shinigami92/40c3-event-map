@@ -50,6 +50,18 @@ describe.skipIf(!SERVER)('identity against the real server', () => {
     expect(await auth.session()).toBeNull();
   });
 
+  it('deletes the identity on the server', async () => {
+    const store = new MemoryIdentityStore();
+    const auth = client();
+    const manager = new IdentityManager(store, auth);
+    const { identity } = await manager.create(true);
+    expect(await manager.delete()).toBe('deleted');
+    expect(await store.load()).toBeNull();
+    expect(await auth.session()).toBeNull();
+    // The keys no longer sign in: the server forgot them.
+    expect(await client().login(identity)).toBe('unknown-identity');
+  });
+
   it('cannot sign in as someone else or take their ID', async () => {
     const victim = new MemoryIdentityStore();
     const { identity } = await new IdentityManager(victim, client()).create(true);

@@ -12,6 +12,9 @@ const emit = defineEmits<{ addFriend: [] }>();
 const confirming = ref(false);
 const acknowledged = ref(false);
 const deleting = ref(false);
+const deleteBusy = ref(false);
+/** Why deleting on the server failed, if it did. */
+const deleteFailed = ref<'unreachable' | 'rejected' | null>(null);
 const showFingerprint = ref(false);
 
 async function create() {
@@ -21,11 +24,32 @@ async function create() {
   acknowledged.value = false;
 }
 
-async function forget() {
-  // End the friendships first: afterwards nobody could ever remove them.
-  await friendships.removeAll();
-  await identity.forget();
+function cancelDelete() {
   deleting.value = false;
+  deleteFailed.value = null;
+}
+
+/** On the server first (friendships, keys, sessions), then on this device. */
+async function deleteEverywhere() {
+  deleteBusy.value = true;
+  try {
+    const result = await identity.deleteEverywhere();
+    if (result === 'deleted') {
+      await friendships.forgetLocal();
+      cancelDelete();
+    } else {
+      deleteFailed.value = result;
+    }
+  } finally {
+    deleteBusy.value = false;
+  }
+}
+
+/** When the server cannot help: this device only. */
+async function forgetHere() {
+  await friendships.forgetLocal();
+  await identity.forget();
+  cancelDelete();
 }
 </script>
 
@@ -132,12 +156,35 @@ async function forget() {
       </template>
       <div v-else class="confirm">
         <p>
-          This deletes your identity for good and ends all your friendships. You cannot get it back.
+          This deletes your identity for good, on this device and on the server, and ends all your
+          friendships. You cannot get it back.
         </p>
-        <div class="actions">
-          <button class="danger" @click="forget">Delete for good</button>
-          <button @click="deleting = false">Cancel</button>
+        <div v-if="!deleteFailed" class="actions">
+          <button class="danger" :disabled="deleteBusy" @click="deleteEverywhere">
+            {{ deleteBusy ? 'Deleting…' : 'Delete for good' }}
+          </button>
+          <button :disabled="deleteBusy" @click="cancelDelete">Cancel</button>
         </div>
+        <template v-else>
+          <p class="warn">
+            {{
+              deleteFailed === 'unreachable'
+                ? 'The server cannot be reached, so nothing was deleted. Try again when you are online.'
+                : 'The server did not accept this identity, so it could not delete it there.'
+            }}
+          </p>
+          <p class="muted">
+            Deleting only on this device leaves your public keys and friendships on the server until
+            the event data is deleted; your friends keep you in their list.
+          </p>
+          <div class="actions">
+            <button class="primary" :disabled="deleteBusy" @click="deleteEverywhere">
+              Try again
+            </button>
+            <button class="danger" @click="forgetHere">Delete on this device only</button>
+            <button @click="cancelDelete">Cancel</button>
+          </div>
+        </template>
       </div>
     </template>
   </section>
@@ -196,6 +243,7 @@ label {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 button {

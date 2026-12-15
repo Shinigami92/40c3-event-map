@@ -1310,7 +1310,7 @@ Presence, encrypted location messages and held last known positions are ephemera
 
 Define appropriate cleanup behavior for expired invitations, sessions, and friendships.
 
-Implementation status: PostgreSQL holds two tables (`apps/server/migrations/`). `identities`: ID, public signing and encryption keys, key version, the global sharing switch and the creation time; the fingerprint is derived from the keys, not stored. `friendships`: one row per unordered pair (smaller ID first, enforced), with each side's key verification and permissions (share, view, only while active, precision) and creation and update times, so ending a friendship deletes all of it at once. Memory stays authoritative while the server runs: each change marks its record, and one writer writes the current state of marked records in a transaction, retries while the database is unreachable and flushes on shutdown. Invitations, sessions, presence and held positions stay in memory (invitations last minutes and a restart only cancels them; clients sign in again by themselves), so their cleanup is the existing sweep. Not yet: encrypted friend profiles, devices and encrypted client state (they need the reviewed cryptography), and deleting identities (by their owner, or after the event per the shutdown procedure).
+Implementation status: PostgreSQL holds two tables (`apps/server/migrations/`). `identities`: ID, public signing and encryption keys, key version, the global sharing switch and the creation time; the fingerprint is derived from the keys, not stored. `friendships`: one row per unordered pair (smaller ID first, enforced), with each side's key verification and permissions (share, view, only while active, precision) and creation and update times, so ending a friendship deletes all of it at once. Memory stays authoritative while the server runs: each change marks its record, and one writer writes the current state of marked records in a transaction, retries while the database is unreachable and flushes on shutdown. Invitations, sessions, presence and held positions stay in memory (invitations last minutes and a restart only cancels them; clients sign in again by themselves), so their cleanup is the existing sweep. Deleting: an identity's owner deletes it with `DELETE /auth/identity` (Friends → Delete identity): its friendships end at once (friends are told, as when unfriended), its held positions, invitations, sessions and connections go, and its row is deleted with its friendships. The app deletes on the server first and then on the device; when the server cannot be reached it deletes nothing and offers to retry, or to delete on the device only. After the event, `event-map-server delete-all-data --yes` deletes every identity and friendship. A running server holds a PostgreSQL advisory lock, so that command (and a second server on the same tables) refuses to run while it does. Not yet: encrypted friend profiles, devices and encrypted client state (they need the reviewed cryptography), and deleting identities that were abandoned without being deleted (until the event data is deleted).
 
 ---
 
@@ -1677,6 +1677,8 @@ Provide a documented shutdown procedure:
 9. Keep the public source repository available.
 
 Production user data and public source code must remain separate.
+
+Implementation status: step 6 is `event-map-server delete-all-data --yes` with the server stopped (README, "Event shutdown"); invitations, sessions and held positions are memory only and end with the server. The other steps are operational and not automated yet.
 
 ---
 

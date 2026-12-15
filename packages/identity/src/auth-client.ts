@@ -35,10 +35,14 @@ export class AuthClient {
     this.#fetch = options.fetch ?? ((...args) => fetch(...args));
   }
 
-  async #post(path: string, body?: unknown): Promise<Response | null> {
+  #post(path: string, body?: unknown): Promise<Response | null> {
+    return this.#send('POST', path, body);
+  }
+
+  async #send(method: string, path: string, body?: unknown): Promise<Response | null> {
     try {
       return await this.#fetch(`${this.#base}${path}`, {
-        method: 'POST',
+        method,
         credentials: 'same-origin',
         // The custom header is the CSRF protection the server insists on.
         headers: { 'content-type': 'application/json', 'x-event-map': '1' },
@@ -102,6 +106,15 @@ export class AuthClient {
 
   async logout(): Promise<void> {
     await this.#post('/auth/logout');
+  }
+
+  /**
+   * Deletes the signed-in identity on the server for good: friendships, settings and
+   * sessions go with it. `rejected` means there was no session.
+   */
+  async deleteIdentity(): Promise<'ok' | 'rejected' | 'unreachable'> {
+    const result = outcome(await this.#send('DELETE', '/auth/identity'), {});
+    return result === 'ok' || result === 'unreachable' ? result : 'rejected';
   }
 }
 

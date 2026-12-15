@@ -67,6 +67,17 @@ function setup() {
     }
   }
 
+  /** Deletes the identity on the server, then on this device. */
+  async function deleteEverywhere() {
+    const result = await manager.delete();
+    if (result === 'deleted') {
+      await describe();
+      state.value = 'none';
+    }
+    return result;
+  }
+
+  /** Deletes the identity on this device only. */
   async function forget() {
     await manager.forget();
     await describe();
@@ -81,6 +92,7 @@ function setup() {
     me: computed(() => me.value),
     retry: connect,
     create,
+    deleteEverywhere,
     forget,
   };
 }

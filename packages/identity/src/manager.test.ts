@@ -26,6 +26,13 @@ function fakeAuth() {
     logout: async () => {
       session = null;
     },
+    deleteIdentity: async () => {
+      if (!state.up) return 'unreachable';
+      if (!session) return 'rejected';
+      registered.delete(session);
+      session = null;
+      return 'ok';
+    },
   };
   return {
     auth: auth as unknown as AuthClient,
@@ -76,5 +83,29 @@ describe('IdentityManager', () => {
     await manager.forget();
     expect(await store.load()).toBeNull();
     expect(await manager.connect()).toBe('none');
+  });
+});
+
+describe('IdentityManager.delete', () => {
+  it('deletes on the server first, then on the device', async () => {
+    const server = fakeAuth();
+    const store = new MemoryIdentityStore();
+    const manager = new IdentityManager(store, server.auth);
+    const { identity } = await manager.create(true);
+    expect(await manager.delete()).toBe('deleted');
+    expect(server.registered.has(identity.identityId)).toBe(false);
+    expect(await store.load()).toBeNull();
+  });
+
+  it('keeps the keys when the server cannot be reached', async () => {
+    const server = fakeAuth();
+    const store = new MemoryIdentityStore();
+    const manager = new IdentityManager(store, server.auth);
+    await manager.create(true);
+    server.state.up = false;
+    expect(await manager.delete()).toBe('unreachable');
+    expect(await store.load()).not.toBeNull();
+    server.state.up = true;
+    expect(await manager.delete()).toBe('deleted');
   });
 });
