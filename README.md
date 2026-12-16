@@ -121,6 +121,16 @@ DATABASE_URL=… event-map-server delete-all-data --yes
 
 It refuses while a server is running on the database, which would otherwise write its memory back. Sessions, invitations, presence and held positions live only in the server's memory and are gone once it stops. Remove database backups made before the deletion as well.
 
+## License
+
+Copyright (C) 2026 Shinigami92 and the Event Map contributors.
+
+Event Map is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+The AGPL also covers use over a network: whoever runs a modified version for others must offer them its source code. The app links to its source in the welcome screen; a deployment of a changed version must point that link to its own source (`NUXT_PUBLIC_SOURCE_URL` when building the app).
+
+The license covers the code. The data the app shows has its own terms, below.
+
 ## Data licensing
 
 The c3nav map data and schedule content have no stated license. Downloaded and generated data lives only in gitignored paths (`.cache/`, `apps/web/public/generated/`) and must never be committed or deployed publicly without permission. Building the web app currently copies `public/generated/` into the build output, so do not deploy a local build.

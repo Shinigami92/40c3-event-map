@@ -35,8 +35,12 @@ export default defineNuxtConfig({
   // No inline import map: every inline script needs a hash in the Content Security Policy
   // (modules/security-headers.ts), and this one is not needed.
   experimental: { entryImportMap: false },
-  // Which event's generated venue and schedule to load (`NUXT_PUBLIC_EVENT_ID=40c3`).
-  runtimeConfig: { public: { eventId: '39c3' } },
+  // Which event's generated venue and schedule to load (`NUXT_PUBLIC_EVENT_ID=40c3`), and
+  // where the source code of this build is (AGPL section 13; `NUXT_PUBLIC_SOURCE_URL` for a
+  // changed version). Both are fixed at build time: the app is static.
+  runtimeConfig: {
+    public: { eventId: '39c3', sourceUrl: 'https://github.com/Shinigami92/40c3-event-map' },
+  },
   app: {
     head: {
       title: 'Event Map',

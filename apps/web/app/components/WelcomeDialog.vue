@@ -17,6 +17,7 @@ defineProps<{ eventName: string }>();
 const emit = defineEmits<{ close: []; setPosition: []; createIdentity: [] }>();
 const privacy = usePrivacyScreen();
 const install = useInstall();
+const sourceUrl = useRuntimeConfig().public.sourceUrl;
 const identity = useIdentity();
 /** The installed app without an identity: the install page sent people here to create it. */
 const identityNext = computed(() => install.standalone.value && identity.state.value === 'none');
@@ -151,6 +152,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
           <button class="ui-button" @click="emit('close')">Look around first</button>
         </div>
+
+        <p class="license muted">
+          Free software under the AGPL-3.0-or-later.
+          <a :href="sourceUrl" target="_blank" rel="noopener">Source code</a>
+        </p>
       </template>
     </section>
   </div>
@@ -203,6 +209,12 @@ p {
 }
 .install {
   align-self: flex-start;
+}
+.license {
+  font-size: 0.8rem;
+}
+.license a {
+  color: inherit;
 }
 .next {
   display: flex;
