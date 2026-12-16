@@ -1,3 +1,4 @@
+import { strictPoint, strictSignature } from './ed25519.ts';
 import { base64url, buffer, concat, context, sha256, sha512, uuidBytes } from './encoding.ts';
 
 /*
@@ -146,11 +147,17 @@ export async function sign(keys: IdentityKeys, message: Uint8Array): Promise<Uin
   );
 }
 
+/**
+ * Strict Ed25519 verification, the same on every engine and on the server: small-order or
+ * non-canonical keys and nonces and a non-canonical S are refused before Web Crypto sees
+ * them (`ed25519.ts`).
+ */
 export async function verify(
   signingKey: Uint8Array,
   message: Uint8Array,
   signature: Uint8Array,
 ): Promise<boolean> {
+  if (!strictPoint(signingKey) || !strictSignature(signature)) return false;
   const key = await crypto.subtle.importKey('raw', buffer(signingKey), { name: 'Ed25519' }, false, [
     'verify',
   ]);

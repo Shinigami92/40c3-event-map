@@ -50,7 +50,21 @@ Before the first end-to-end code is written, check (review question Q2):
 
 Pin the exact version and review the library's diff on every upgrade.
 
-Browser support: Web Crypto Ed25519 and X25519 are available in current Safari (iOS), Chrome/Android and Firefox. The app checks for them at start and explains that the browser is too old instead of falling back to weaker primitives. Ed25519 verification strictness differs between browsers; negative test vectors (non-canonical `S`, small-order keys) are to be added to `packages/crypto/test-vectors/v1.json` (review question C10).
+Browser support: Web Crypto Ed25519 and X25519 are available in current Safari (iOS), Chrome/Android and Firefox. The app checks for them at start and explains that the browser is too old instead of falling back to weaker primitives.
+
+### Signature verification
+
+Ed25519 verification is not the same everywhere. Measured with the negative vectors in `packages/crypto/test-vectors/v1.json` (`ed25519Negative`, derived by `ed25519-negative.ts`) in December 2026:
+
+| Vector                                          | Server (`verify_strict`) | Node 26 | Chrome 159  | Safari 27.2 (WebKit) |
+| ----------------------------------------------- | ------------------------ | ------- | ----------- | -------------------- |
+| `S + L` instead of `S` (malleable)              | rejects                  | rejects | rejects     | rejects              |
+| mixed-order `R` (passes only with the cofactor) | rejects                  | rejects | rejects     | rejects              |
+| identity point as key, `S = 0`                  | rejects                  | rejects | **accepts** | **accepts**          |
+| key of order 8, `S = 0`                         | rejects                  | rejects | **accepts** | **accepts**          |
+| identity key encoded as `y = p + 1`, `S = 0`    | rejects                  | rejects | **accepts** | rejects              |
+
+A small-order key "verifies" a signature for any message, so whoever registers one could sign anything as it. The client therefore checks before Web Crypto (`packages/crypto/src/ed25519.ts`): the key and `R` must be canonical (`y < p`) and not one of the eight small-order points (the same list as libsodium's), and `S < L`. Every client then accepts exactly what the server accepts, whatever the engine. The client also never pins a friend whose signing key fails this check; the server refuses such keys at registration already, since registration is signed with the key. A non-canonical encoding of a point of large order would need its discrete logarithm to sign with, so no vector can exist for it; the client refuses it anyway.
 
 ### Encoding rules
 
@@ -459,7 +473,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C7  | low      | Development payload could reach production                                                      | Code: done                                                                          |
 | C8  | low      | `sessionId` is assigned by the server                                                           | Code: done                                                                          |
 | C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: done                                                                          |
-| C10 | question | Ed25519 strictness differs between browsers                                                     | Code: open (negative test vectors)                                                  |
+| C10 | question | Ed25519 strictness differs between browsers                                                     | Code: done (negative vectors, strict client checks)                                 |
 
 The full review text is not kept in the repository; this table and the changes above are its record.
 

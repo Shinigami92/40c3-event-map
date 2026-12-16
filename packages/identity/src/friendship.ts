@@ -5,6 +5,7 @@ import {
   invitationCommitment,
   responseCommitment,
   sha256,
+  strictPoint,
   type PublicIdentity,
 } from '@event-map/crypto';
 import type {
@@ -31,7 +32,9 @@ export function decodeBundle(bundle: PublicIdentityBundle): PublicIdentity | nul
   try {
     const signingKey = fromBase64url(bundle.signingKey);
     const encryptionKey = fromBase64url(bundle.encryptionKey);
-    if (signingKey.length !== 32 || encryptionKey.length !== 32) return null;
+    // A small-order signing key verifies any signature: never pin one. The server refuses
+    // them at registration, so this only matters if it is bypassed.
+    if (!strictPoint(signingKey) || encryptionKey.length !== 32) return null;
     return { identityId: bundle.identityId, signingKey, encryptionKey };
   } catch {
     return null;

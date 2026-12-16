@@ -161,6 +161,33 @@ fn app_with(config: Config) -> (Arc<Hub>, Router) {
     (Arc::clone(&hub), event_map_server::router(hub))
 }
 
+/// Signatures that lenient Ed25519 implementations accept (Chromium and WebKit do for the
+/// small-order keys); `verify` must refuse every one (docs/CRYPTOGRAPHY.md, "Signature
+/// verification").
+#[test]
+fn shared_negative_vectors_fail() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../packages/crypto/test-vectors/v1.json"
+    ))
+    .unwrap();
+    let cases = vectors["ed25519Negative"]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 5);
+    let bytes = |v: &Value| URL_SAFE_NO_PAD.decode(v.as_str().unwrap()).unwrap();
+    for case in cases {
+        let message: Vec<u8> = (0..case["message"].as_str().unwrap().len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&case["message"].as_str().unwrap()[i..i + 2], 16).unwrap())
+            .collect();
+        let key: [u8; 32] = bytes(&case["signingKey"]).try_into().unwrap();
+        let signature: [u8; 64] = bytes(&case["signature"]).try_into().unwrap();
+        assert!(
+            !verify(&key, &message, &signature),
+            "{}",
+            case["description"]
+        );
+    }
+}
+
 #[test]
 fn shared_test_vectors_verify() {
     let vectors: Value = serde_json::from_str(include_str!(

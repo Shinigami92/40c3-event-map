@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   base64url,
@@ -14,6 +16,8 @@ import {
   responseCommitment,
   safetyNumber,
   sign,
+  strictPoint,
+  strictSignature,
   uuidBytes,
   verify,
 } from './index.ts';
@@ -27,6 +31,10 @@ const vectors = JSON.parse(
   safetyNumber: string;
   auth: Record<string, string>;
   invitation: Record<string, string>;
+  ed25519Negative: {
+    smallOrderEncodings: string[];
+    cases: { description: string; signingKey: string; message: string; signature: string }[];
+  };
 };
 const fromHex = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
@@ -92,6 +100,46 @@ describe('test vectors (shared with apps/server)', () => {
     // Ed25519 is deterministic: the same key and message give the same signature.
     expect(base64url(await sign(keys, register))).toBe(vectors.auth['registerSignature']);
     expect(base64url(await sign(keys, login))).toBe(vectors.auth['loginSignature']);
+  });
+});
+
+describe('strict Ed25519 (docs/CRYPTOGRAPHY.md, "Signature verification")', () => {
+  const { cases, smallOrderEncodings } = vectors.ed25519Negative;
+
+  it('rejects every negative vector', async () => {
+    for (const { description, signingKey, message, signature } of cases) {
+      const result = await verify(
+        fromBase64url(signingKey),
+        fromHex(message),
+        fromBase64url(signature),
+      );
+      expect(result, description).toBe(false);
+    }
+  });
+
+  it('refuses small-order and non-canonical points, with either sign bit', () => {
+    for (const encoding of smallOrderEncodings) {
+      for (const sign of [0, 0x80]) {
+        const bytes = fromHex(encoding);
+        bytes[31]! |= sign;
+        expect(strictPoint(bytes), encoding).toBe(false);
+      }
+    }
+    expect(strictPoint(fromBase64url(vectors.alice['signingKey']!))).toBe(true);
+  });
+
+  it('accepts real signatures and refuses S ≥ L', async () => {
+    const real = fromBase64url(vectors.auth['loginSignature']!);
+    expect(strictSignature(real)).toBe(true);
+    expect(strictSignature(fromBase64url(cases[0]!.signature))).toBe(false);
+  });
+
+  it('come from the generator in test-vectors/', () => {
+    const script = fileURLToPath(new URL('../test-vectors/ed25519-negative.ts', import.meta.url));
+    const output = execFileSync(process.execPath, [script], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    expect(JSON.parse(output.toString())).toEqual({ smallOrderEncodings, cases });
   });
 });
 
