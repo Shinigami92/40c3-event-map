@@ -883,10 +883,10 @@ Key verification must work in **both** directions. If only B scans A, then A rec
 1. User A opens the friend invitation screen.
 2. The application creates a short-lived invitation on the server.
 3. User A displays a QR code containing the invitation token and A's public-key fingerprint.
-4. User B scans A's QR code. B's client fetches A's public keys, checks them against the scanned fingerprint and pins them.
-5. User B's client displays a response QR code containing B's public-key fingerprint and a reference to the invitation.
-6. User A scans B's response QR code. A's client fetches B's public keys, checks them against the scanned fingerprint and pins them.
-7. Both users confirm the connection.
+4. User B scans A's QR code. B's client fetches A's public keys and checks them against the scanned fingerprint.
+5. User B accepts: B's client pins A's keys and confirms. Only then does the server reveal B to A; redeeming alone tells the inviter nothing about who opened the code or link.
+6. User B's client displays a response QR code containing B's public-key fingerprint and a reference to the invitation.
+7. User A scans B's response QR code. A's client fetches B's public keys, checks them against the scanned fingerprint, pins them and confirms.
 8. The friendship becomes active, and sharing follows the default and per-friend permissions.
 
 ### Link and short-code invitations
@@ -923,7 +923,7 @@ Implementation status: built as in `docs/CRYPTOGRAPHY.md` ("Friend connections")
 - Never put private keys, persistent account secrets or a permanent account identifier in invitation URLs or QR codes.
 - Users can regenerate an invitation at any time.
 
-Scanning a QR code must never by itself establish a friendship or grant location access, and no location may be exposed during the invitation process.
+Scanning a QR code must never by itself establish a friendship or grant location access, and no location may be exposed during the invitation process. Opening an invitation link must not act by itself either: anyone can make a phone open a link (a chat message, another website), so the app redeems it only after the user taps Continue.
 
 ### Key verification
 

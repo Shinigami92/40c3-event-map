@@ -468,21 +468,13 @@ async fn qr_invitation_verified_in_both_directions() {
     .await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
 
-    // Alice now sees Bob's keys (to check against his response QR).
-    let seen = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
-    assert_eq!(seen.body["peer"]["identityId"], json!(bob.id));
-    assert_eq!(
-        seen.body["peer"]["encryptionKey"],
-        json!(b64(&bob.encryption))
-    );
-
-    // A third person learns nothing about it.
-    let carol = signed_in(&app, &Identity::new(12)).await;
-    let nosy = as_user(&app, &carol, "GET", &format!("/invitations/{id}"), None).await;
-    assert_eq!(nosy.status, StatusCode::NOT_FOUND);
-
+    // Redeeming alone tells Alice nothing about Bob: opening a link must not reveal the
+    // opener (SPEC.md §10). She cannot confirm yet either.
+    let unseen = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(unseen.status, StatusCode::OK);
+    assert_eq!(unseen.body["peer"], Value::Null);
     let confirm = json!({ "keyVerified": true });
-    let first = as_user(
+    let early = as_user(
         &app,
         &a,
         "POST",
@@ -490,18 +482,40 @@ async fn qr_invitation_verified_in_both_directions() {
         Some(confirm.clone()),
     )
     .await;
+    assert_ne!(early.status, StatusCode::OK);
+
+    // A third person learns nothing about it.
+    let carol = signed_in(&app, &Identity::new(12)).await;
+    let nosy = as_user(&app, &carol, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(nosy.status, StatusCode::NOT_FOUND);
+
+    // Bob accepts first; only then does Alice see his keys (to check against his response QR).
+    let first = as_user(
+        &app,
+        &b,
+        "POST",
+        &format!("/invitations/{id}/confirm"),
+        Some(confirm.clone()),
+    )
+    .await;
     assert_eq!(first.body["completed"], json!(false));
     assert!(
-        as_user(&app, &a, "GET", "/friends", None)
+        as_user(&app, &b, "GET", "/friends", None)
             .await
             .body
             .as_array()
             .unwrap()
             .is_empty()
     );
+    let seen = as_user(&app, &a, "GET", &format!("/invitations/{id}"), None).await;
+    assert_eq!(seen.body["peer"]["identityId"], json!(bob.id));
+    assert_eq!(
+        seen.body["peer"]["encryptionKey"],
+        json!(b64(&bob.encryption))
+    );
     let second = as_user(
         &app,
-        &b,
+        &a,
         "POST",
         &format!("/invitations/{id}/confirm"),
         Some(confirm),
@@ -535,10 +549,11 @@ async fn short_code_friendship_stays_unverified_until_both_compare() {
     )
     .await;
     assert_eq!(redeemed.status, StatusCode::OK, "{:?}", redeemed.body);
+    // The redeemer accepts first; the inviter sees them only then.
     let confirm = json!({ "keyVerified": false });
     as_user(
         &app,
-        &a,
+        &b,
         "POST",
         &format!("/invitations/{id}/confirm"),
         Some(confirm.clone()),
@@ -546,7 +561,7 @@ async fn short_code_friendship_stays_unverified_until_both_compare() {
     .await;
     as_user(
         &app,
-        &b,
+        &a,
         "POST",
         &format!("/invitations/{id}/confirm"),
         Some(confirm),

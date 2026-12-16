@@ -190,16 +190,16 @@ The other side recomputes it from the bundle the server returns and the token or
 ### QR invitation (verified in both directions)
 
 1. A creates an invitation and shows a QR code with `https://<origin>/#i=<token>.<invitationCommitmentA>`.
-2. B scans it **in the app** and redeems the token. The server returns A's public bundle. B checks it against `invitationCommitmentA` and aborts on a mismatch. B pins A.
-3. B shows a response QR code with `https://<origin>/#r=<invitationId>.<responseCommitmentB>`.
-4. A scans it. A's client fetches B's bundle for that invitation, checks it against `responseCommitmentB`, pins B.
-5. Both confirm. The friendship becomes active and **verified**.
+2. B scans it **in the app** and redeems the token. The server returns A's public bundle. B checks it against `invitationCommitmentA` and aborts on a mismatch.
+3. B accepts: B pins A and confirms. Only now does the server show B's bundle to A, so redeeming alone tells the inviter nothing about who opened a code or link. An opened link is redeemed only after the user taps Continue, because anyone can make a phone open a link.
+4. B shows a response QR code with `https://<origin>/#r=<invitationId>.<responseCommitmentB>`.
+5. A scans it. A's client fetches B's bundle for that invitation, checks it against `responseCommitmentB`, pins B and confirms. The friendship becomes active and **verified**.
 
 Each side pinned the other's key from something it saw on the other's screen, so the server could not have substituted either key. The server marks the friendship key-verified when both clients report it (SPEC.md §11, condition 1); this flag only gates relaying. The actual protection is on the clients: they never encrypt to or accept messages from a key that is not pinned and verified.
 
 This holds only if the QR code really came from the friend's own screen. The scanner also reads a forwarded screenshot, which travelled through the same untrusted channel as a link. The scanner therefore says "scan only from your friend's own phone, in person". **(Option)** The inviter's QR code changes every 30 seconds and the response must come within that window, which makes forwarding impractical.
 
-Scanning never establishes a friendship by itself; both users confirm. No position is exchanged before.
+Scanning never establishes a friendship by itself; both users confirm, the invitee first. No position is exchanged before.
 
 ### Link or short code (unverified until checked)
 

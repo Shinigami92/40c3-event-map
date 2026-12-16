@@ -561,7 +561,11 @@ impl Inner {
             return None;
         }
         let peer = if viewer == invitation.inviter {
-            invitation.redeemer
+            // The inviter learns who redeemed only once they accepted: opening a link must not
+            // reveal the opener's identity to whoever sent it (SPEC.md §10).
+            invitation
+                .redeemer
+                .filter(|redeemer| invitation.confirmations.contains_key(redeemer))
         } else if invitation.redeemer == Some(viewer) {
             Some(invitation.inviter)
         } else {

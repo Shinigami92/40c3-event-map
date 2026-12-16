@@ -61,19 +61,17 @@ async function verifiedFriends() {
   if (shown.step !== 'inviting') throw new Error(shown.step);
   const joined = await flowB.redeem(invite(shown.qrText), true);
   if (joined.step !== 'joined') throw new Error(joined.step);
+  await flowB.confirm('Alice');
   await flowA.scanResponse(parseLink(joined.responseText!)!);
   await flowA.confirm('Bob');
-  await flowB.confirm('Alice');
   return people_;
 }
 
-/** Invites `inviter` → `invitee` again by short code; returns both joined states. */
+/** Invites `inviter` → `invitee` again by short code; returns the invitee's joined state. */
 async function reinvite(flowInviter: InvitationFlow, flowInvitee: InvitationFlow) {
   const shown = await flowInviter.invite();
   if (shown.step !== 'inviting') throw new Error(shown.step);
-  const invitee = await flowInvitee.redeemCode(shown.code);
-  const inviter = await flowInviter.poll();
-  return { shown, invitee, inviter };
+  return { shown, invitee: await flowInvitee.redeemCode(shown.code) };
 }
 
 const pinOf = async (me: Person, other: Person) =>
@@ -92,13 +90,16 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
     expect(joined.verified).toBe(true);
     expect(joined.peer.identity.identityId).toBe(a.id);
 
+    // Alice learns nothing about Bob until he accepts (SPEC.md §10).
+    expect(await flowA.poll()).toMatchObject({ step: 'inviting' });
+    expect(await flowB.confirm('Alice')).toMatchObject({ step: 'waiting' });
+
     // Alice scans Bob's response code.
     const scanned = await flowA.scanResponse(parseLink(joined.responseText!)!);
     expect(scanned).toMatchObject({ step: 'joined', verified: true });
 
-    expect(await flowA.confirm('Bob')).toMatchObject({ step: 'waiting' });
-    expect(await flowB.confirm('Alice')).toMatchObject({ step: 'done' });
-    expect(await flowA.poll()).toMatchObject({ step: 'done' });
+    expect(await flowA.confirm('Bob')).toMatchObject({ step: 'done' });
+    expect(await flowB.poll()).toMatchObject({ step: 'done' });
 
     for (const [me, other] of [
       [a, b],
@@ -119,9 +120,10 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
       step: 'joined',
       verified: false,
     });
+    expect(await flowA.poll()).toMatchObject({ step: 'inviting' });
+    await flowB.confirm('Alice');
     expect(await flowA.poll()).toMatchObject({ step: 'joined', verified: false });
     await flowA.confirm('Bob');
-    await flowB.confirm('Alice');
     const friends = await a.client.friends();
     if (!friends.ok) throw new Error(friends.error);
     expect(reconcile(friends.value, await a.pins.all(), Date.now())[0]?.status).toBe('unverified');
@@ -162,8 +164,8 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
     const shown = await flowA.invite();
     if (shown.step !== 'inviting') throw new Error(shown.step);
     await flowB.redeem(invite(shown.qrText), true);
+    await flowB.confirm('Alice');
     await flowA.poll();
-    await flowA.confirm('Bob');
     await flowB.cancel();
     expect(await flowA.poll()).toEqual({ step: 'failed', reason: 'declined' });
     expect(await b.pins.all()).toEqual([]);
@@ -185,12 +187,13 @@ describe.skipIf(!SERVER)('re-adding a friend (docs/CRYPTOGRAPHY.md)', () => {
     expect((await b.client.remove(a.id)).ok).toBe(true);
 
     const [flowA, flowB] = [flow(a), flow(b)];
-    const { invitee, inviter } = await reinvite(flowA, flowB);
+    const { invitee } = await reinvite(flowA, flowB);
     // A typed code verifies nothing, but these keys were verified before.
     expect(invitee).toMatchObject({ step: 'joined', verified: true, previousName: 'Alice' });
+    await flowB.confirm('');
+    const inviter = await flowA.poll();
     expect(inviter).toMatchObject({ step: 'joined', verified: true, previousName: 'Bob' });
     await flowA.confirm('');
-    await flowB.confirm('');
 
     expect(await pinOf(a, b)).toMatchObject({
       name: 'Bob',
@@ -229,6 +232,7 @@ describe.skipIf(!SERVER)('re-adding a friend (docs/CRYPTOGRAPHY.md)', () => {
     if (again.step !== 'inviting') throw new Error(again.step);
     await b.pins.clear();
     await flowB.redeemCode(again.code);
+    await flowB.confirm('Alice');
     expect(await flowA.poll()).toEqual({ step: 'failed', reason: 'key-changed' });
   });
 
@@ -250,9 +254,9 @@ describe.skipIf(!SERVER)('permissions against the real server', () => {
     const shown = await flowA.invite();
     if (shown.step !== 'inviting') throw new Error(shown.step);
     await flowB.redeem(invite(shown.qrText), true);
+    await flowB.confirm('Alice');
     await flowA.poll();
     await flowA.confirm('Bob');
-    await flowB.confirm('Alice');
 
     const permissions = {
       shareMyLocation: false,

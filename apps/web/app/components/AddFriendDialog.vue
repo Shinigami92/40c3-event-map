@@ -110,14 +110,25 @@ const timer = setInterval(() => {
 }, 1000);
 onBeforeUnmount(() => clearInterval(timer));
 
-// Opened through a link: redeem it once the identity is ready.
+// Opened through a link: redeem it only when the user taps Continue. Anyone can make a phone
+// open a link (a chat message, another website); opening one must not act by itself.
 const openedHandled = ref(false);
-watchEffect(() => {
+const askOpened = computed(
+  () =>
+    props.opened?.kind === 'invite' &&
+    !openedHandled.value &&
+    state.value.step === 'idle' &&
+    identity.state.value === 'signed-in',
+);
+function continueOpened() {
   const link = props.opened;
-  if (!link || openedHandled.value || identity.state.value !== 'signed-in') return;
   openedHandled.value = true;
-  if (link.kind === 'invite') void run((f) => f.redeem(link, false));
-});
+  if (link?.kind === 'invite') void run((f) => f.redeem(link, false));
+}
+function ignoreOpened() {
+  openedHandled.value = true;
+  emit('close');
+}
 
 const secondsLeft = computed(() =>
   state.value.step === 'inviting'
@@ -169,6 +180,20 @@ const failures: Record<FlowFailure, string> = {
 
       <QrScanner v-else-if="scanning" @scan="onScan" @close="scanning = false" />
 
+      <template v-else-if="askOpened">
+        <p><strong>You opened an invitation link.</strong></p>
+        <p>
+          Continue only if you know who sent it and want to connect. They learn who you are only
+          when you add them.
+        </p>
+        <div class="choices">
+          <button class="ui-button primary" :disabled="busy" @click="continueOpened">
+            Continue
+          </button>
+          <button class="ui-button" @click="ignoreOpened">Ignore</button>
+        </div>
+      </template>
+
       <template v-else-if="state.step === 'idle'">
         <p>Best in person: you show a code, your friend scans it, then the other way round.</p>
         <div class="choices">
@@ -213,12 +238,17 @@ const failures: Record<FlowFailure, string> = {
       </template>
 
       <template v-else-if="state.step === 'joined' || state.step === 'waiting'">
-        <template v-if="state.role === 'invitee'">
+        <!-- The inviter learns who the invitee is only once they accept: the response code
+             comes after "Add friend". -->
+        <template v-if="state.role === 'invitee' && state.step === 'waiting'">
           <QrCode v-if="state.responseText" :text="state.responseText" label="Your response code" />
           <p>Let your friend scan this, so their phone can check your key too.</p>
         </template>
+        <p v-else-if="state.role === 'invitee'">
+          <strong>Add them to accept.</strong> Your friend sees who you are only after that.
+        </p>
         <template v-else-if="!state.verified">
-          <p><strong>Someone used your invitation.</strong></p>
+          <p><strong>Someone accepted your invitation.</strong></p>
           <p>Scan the code on their screen to verify them.</p>
           <div class="choices">
             <button class="ui-button primary" @click="scanning = true">Scan their code</button>
