@@ -112,16 +112,49 @@ async function store(name: string, mode: IDBTransactionMode) {
   return (await open()).transaction(name, mode).objectStore(name);
 }
 
+/**
+ * The identity as IndexedDB holds it. Safari on iOS stores X25519 `CryptoKey`s but reads
+ * them back as `null`, which empties the whole record (iOS 18.7, Safari 27.2; Ed25519 and
+ * the desktop engines are fine). So the encryption key pair is kept as the private key's
+ * JWK, which holds the public key too, and imported again on load. The keys are
+ * extractable anyway (docs/CRYPTOGRAPHY.md, "Storage on the device").
+ */
+export type StoredRecord = Omit<StoredIdentity, 'encryption'> & {
+  /** Records written before the JWK form: the key pair itself. */
+  encryption?: CryptoKeyPair;
+  encryptionJwk?: JsonWebKey;
+};
+
+export async function toRecord(identity: StoredIdentity): Promise<StoredRecord> {
+  const { encryption, ...rest } = identity;
+  return { ...rest, encryptionJwk: await crypto.subtle.exportKey('jwk', encryption.privateKey) };
+}
+
+export async function fromRecord(record: StoredRecord): Promise<StoredIdentity> {
+  const { encryption, encryptionJwk, ...rest } = record;
+  if (encryptionJwk) {
+    const { d: _private, ...publicJwk } = encryptionJwk;
+    const [privateKey, publicKey] = await Promise.all([
+      crypto.subtle.importKey('jwk', encryptionJwk, { name: 'X25519' }, true, ['deriveBits']),
+      crypto.subtle.importKey('jwk', { ...publicJwk, key_ops: [] }, { name: 'X25519' }, true, []),
+    ]);
+    return { ...rest, encryption: { privateKey, publicKey } };
+  }
+  if (encryption) return { ...rest, encryption };
+  throw new Error('the stored identity has no encryption key');
+}
+
 /** Browser storage. Ask for persistent storage too (`navigator.storage.persist()`). */
 export class IndexedDbIdentityStore implements IdentityStore {
   async load(): Promise<StoredIdentity | null> {
-    return (
-      ((await request((await store(IDENTITY, 'readonly')).get(KEY))) as StoredIdentity) ?? null
-    );
+    const record = (await request((await store(IDENTITY, 'readonly')).get(KEY))) as
+      StoredRecord | null | undefined;
+    return record ? fromRecord(record) : null;
   }
 
   async save(identity: StoredIdentity): Promise<void> {
-    await request((await store(IDENTITY, 'readwrite')).put(identity, KEY));
+    const record = await toRecord(identity);
+    await request((await store(IDENTITY, 'readwrite')).put(record, KEY));
   }
 
   async clear(): Promise<void> {

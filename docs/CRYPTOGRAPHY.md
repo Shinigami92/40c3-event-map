@@ -78,7 +78,7 @@ Pinning the fingerprint pins the ID and both public keys. It is shown in the fri
 
 ### Storage on the device
 
-- Private keys are Web Crypto `CryptoKey` objects in IndexedDB. Never in `localStorage`, logs or error reports, never sent to the server.
+- Private keys are in IndexedDB: the Ed25519 pair as Web Crypto `CryptoKey` objects, the X25519 pair as the private key's JWK, imported again on load. Safari on iOS reads X25519 `CryptoKey`s back from IndexedDB as `null` (iOS 18.7), which would lose the identity. Never in `localStorage`, logs or error reports, never sent to the server.
 - Pinned friends, their verification state, the local names the user gave them and the user's sharing settings are in IndexedDB too.
 - **The identity keys are extractable (decided).** Linking a device copies them (SPEC.md §9). The cost: a script that runs in the page once (an injected script or a malicious build) can export the keys and use them later, offline and unnoticed, for as long as the identity exists. Non-extractable keys or per-device keys would avoid this and were rejected for version 1 as too much work before the event.
 - **App lock (optional, not built).** With a passphrase, the private keys are wrapped with a key derived from it (PBKDF2-SHA-256, at least 600,000 iterations; `wrapKey` with AES-KW), and the local names and settings are encrypted with it. An unlocked or imaged phone then gives up only public data while the app is locked.
