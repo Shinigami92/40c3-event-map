@@ -134,6 +134,12 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .build()
 }
 
+/// Removes the session cookie. It must carry the same attributes as the cookie itself:
+/// browsers ignore a `Set-Cookie` for a `__Host-` name without `Secure`.
+fn removed_session_cookie(jar: CookieJar) -> CookieJar {
+    jar.remove(session_cookie(String::new()))
+}
+
 fn signed_in(hub: &Hub, jar: CookieJar, identity_id: Uuid) -> Response {
     if !hub.admit_session(identity_id) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
@@ -242,8 +248,7 @@ async fn logout(
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
         hub.revoke_session(cookie.value());
     }
-    let removal = Cookie::build((SESSION_COOKIE, "")).path("/").build();
-    (jar.remove(removal), StatusCode::NO_CONTENT).into_response()
+    (removed_session_cookie(jar), StatusCode::NO_CONTENT).into_response()
 }
 
 /// Deletes the signed-in identity on the server for good (`Hub::delete_identity`). The app
@@ -263,8 +268,7 @@ async fn delete_identity(
     };
     hub.delete_identity(identity_id);
     tracing::info!("identity deleted by its owner");
-    let removal = Cookie::build((SESSION_COOKIE, "")).path("/").build();
-    (jar.remove(removal), StatusCode::NO_CONTENT).into_response()
+    (removed_session_cookie(jar), StatusCode::NO_CONTENT).into_response()
 }
 
 async fn session(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {

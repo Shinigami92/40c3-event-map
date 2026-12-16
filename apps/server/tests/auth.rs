@@ -72,6 +72,28 @@ async fn call_with(
     }
 }
 
+/// Browsers ignore a removal of a `__Host-` cookie that lacks `Secure` or `Path=/`.
+fn assert_removes_session_cookie(cookie: Option<&str>) {
+    let cookie = cookie.expect("a Set-Cookie that removes the session");
+    assert!(
+        cookie.starts_with(&format!("{SESSION_COOKIE}=;")),
+        "{cookie}"
+    );
+    for attribute in [
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=0",
+    ] {
+        assert!(
+            cookie.contains(attribute),
+            "{attribute} missing in {cookie}"
+        );
+    }
+    assert!(!cookie.contains("Domain"), "{cookie}");
+}
+
 fn token_of(cookie: &str) -> &str {
     cookie
         .strip_prefix(&format!("{SESSION_COOKIE}="))
@@ -220,6 +242,7 @@ async fn registers_signs_in_and_out() {
     )
     .await;
     assert_eq!(logout.status, StatusCode::NO_CONTENT);
+    assert_removes_session_cookie(logout.cookie.as_deref());
     let after = call_with(
         &app,
         "GET",
@@ -704,12 +727,7 @@ async fn deleting_an_identity() {
 
     let deleted = as_user(&app, &a, "DELETE", "/auth/identity", None).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-    assert!(
-        deleted
-            .cookie
-            .unwrap()
-            .starts_with(&format!("{SESSION_COOKIE}=;"))
-    );
+    assert_removes_session_cookie(deleted.cookie.as_deref());
     assert_eq!(hub.identity_keys(alice.id), None);
     assert_eq!(
         as_user(&app, &a, "GET", "/auth/session", None).await.status,

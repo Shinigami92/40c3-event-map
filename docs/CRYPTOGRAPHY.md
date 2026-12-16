@@ -458,7 +458,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: open (see "Re-adding a friend")                                               |
 | C7  | low      | Development payload could reach production                                                      | Code: open (CI check, server rejection)                                             |
 | C8  | low      | `sessionId` is assigned by the server                                                           | Code: open                                                                          |
-| C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: open                                                                          |
+| C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: done                                                                          |
 | C10 | question | Ed25519 strictness differs between browsers                                                     | Code: open (negative test vectors)                                                  |
 
 The full review text is not kept in the repository; this table and the changes above are its record.
