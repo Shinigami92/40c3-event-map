@@ -1,0 +1,31 @@
+# The web host: the static app and the TLS front for the API (deploy/README.md).
+# Variables from .env next to this file: WEB_DOMAIN, RELAY_UPSTREAM, optionally IMAGE_TAG.
+name: event-map-web
+
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/web/Dockerfile
+    # Published by .github/workflows/images.yml; `--build` builds it locally instead.
+    image: ghcr.io/shinigami92/40c3-event-map-web:${IMAGE_TAG:-latest}
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:?set WEB_DOMAIN in .env}
+      RELAY_UPSTREAM: ${RELAY_UPSTREAM:?set RELAY_UPSTREAM in .env}
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,75 @@
+# The relay host: relay, PostgreSQL and a TLS front (deploy/README.md).
+# Variables from .env next to this file: RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS,
+# POSTGRES_PASSWORD, optionally DELETE_INACTIVE_AFTER_DAYS and IMAGE_TAG.
+name: event-map-relay
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: event_map
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: event_map
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks: [database]
+    healthcheck:
+      test: [CMD, pg_isready, -U, event_map]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  relay:
+    build:
+      context: ../..
+      dockerfile: deploy/relay/Dockerfile
+    # Published by .github/workflows/images.yml; `--build` builds it locally instead.
+    image: ghcr.io/shinigami92/40c3-event-map-relay:${IMAGE_TAG:-latest}
+    environment:
+      DATABASE_URL: postgres://event_map:${POSTGRES_PASSWORD}@postgres:5432/event_map
+      ALLOWED_ORIGINS: https://${WEB_DOMAIN:?set WEB_DOMAIN in .env}
+      CLIENT_ADDRESS_HEADER: x-forwarded-for
+      DELETE_INACTIVE_AFTER_DAYS: ${DELETE_INACTIVE_AFTER_DAYS:-60}
+      RUST_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [database, front]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?set RELAY_DOMAIN in .env}
+      WEB_PROXY_IPS: ${WEB_PROXY_IPS:?set WEB_PROXY_IPS in .env}
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [front]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+
+networks:
+  # The database has no way out and is reachable only from the relay.
+  database:
+    internal: true
+  front:
+
+volumes:
+  postgres:
+  caddy_data:
+  caddy_config:

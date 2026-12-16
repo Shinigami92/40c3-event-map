@@ -1,0 +1,14 @@
+# Build contexts get the repository as checked in, never local data: downloaded venue and
+# schedule data (.cache, public/generated) and the hall drawings (events/*/halls) must not
+# end up in an image (docs/VENUE-DATA.md, README "Data").
+.git
+**/node_modules
+.cache
+apps/web/public/generated
+apps/web/.output
+apps/web/.nuxt
+events/*/halls
+target
+.playwright-mcp
+**/.env
+**/.env.*

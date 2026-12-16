@@ -61,8 +61,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <li>
           <IconPin class="icon" aria-hidden="true" />
           <span
-            ><strong>Me</strong> puts you on the map. Phones cannot find their position indoors, so
-            you tap where you are; <strong>Follow my steps</strong> then moves it as you walk.</span
+            ><strong>Me</strong> puts you on the map. Indoors phones rarely know where they are, so
+            you tap where you are (or try <strong>Use my location</strong>);
+            <strong>Follow my steps</strong> then moves it as you walk.</span
           >
         </li>
         <li>

@@ -1,0 +1,17 @@
+# TLS front of the relay host. Only the web host may connect (WEB_PROXY_IPS, space-separated);
+# the client's address it sends in X-Forwarded-For is passed on, and nobody else can set it.
+# No access log: Caddy logs no requests unless told to (docs/PRIVACY.md, "Logs").
+{
+	servers {
+		trusted_proxies static {$WEB_PROXY_IPS}
+	}
+}
+
+{$RELAY_DOMAIN} {
+	@outside not remote_ip {$WEB_PROXY_IPS}
+	respond @outside 403
+
+	reverse_proxy relay:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

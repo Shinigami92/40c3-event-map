@@ -1,0 +1,37 @@
+# The app's origin: the static files, and /api passed to the relay on its own host.
+# WEB_DOMAIN: this host's name. RELAY_UPSTREAM: the relay host, e.g. https://relay.example.org.
+# No access log: Caddy logs no requests unless told to (docs/PRIVACY.md, "Logs").
+
+{$WEB_DOMAIN} {
+	encode zstd gzip
+
+	# Same origin for the API and the WebSocket: the session cookie is SameSite=Strict and the
+	# Content-Security-Policy allows connections to 'self' only. The relay sees the client's
+	# address in X-Forwarded-For, which Caddy sets, for its rate limits.
+	handle_path /api/* {
+		reverse_proxy {$RELAY_UPSTREAM} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	handle {
+		root * /srv
+		import /etc/caddy/security-headers.caddy
+
+		# Hashed build files never change; everything else is checked on every load.
+		@immutable path /_nuxt/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@mutable not path /_nuxt/*
+		header @mutable Cache-Control "no-cache"
+		@manifest path *.webmanifest
+		header @manifest Content-Type "application/manifest+json"
+
+		# Client-side routes (no file, no extension) get the app; missing files stay 404.
+		@route {
+			not file
+			not path_regexp \.[A-Za-z0-9]+$
+		}
+		rewrite @route /200.html
+		file_server
+	}
+}

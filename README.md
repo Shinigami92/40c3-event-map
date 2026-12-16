@@ -2,7 +2,7 @@
 
 A privacy-focused social 3D map for 40C3: explore the venue, see the schedule on the map, and share your location end-to-end encrypted with friends only. See [SPEC.md](SPEC.md).
 
-Status: early development. The venue viewer runs against a **39C3 development fixture** until 40C3 venue data is available (see [docs/VENUE-DATA.md](docs/VENUE-DATA.md)).
+Status: early development. The 40C3 map is an outline model built from OpenStreetMap (`NUXT_PUBLIC_EVENT_ID=40c3`); development builds still default to a **39C3 fixture** (see [docs/VENUE-DATA.md](docs/VENUE-DATA.md)). Positions between friends wait for a review of the cryptography.
 
 ## Layout
 
@@ -13,13 +13,14 @@ packages/venue-model/    Generic venue model, validation, coordinate conventions
 packages/c3nav-adapter/  c3nav fetcher and converter → venue model
 packages/venue-scene/    Three.js scene built from the venue model (levels, picking, highlighting)
 packages/schedule/       Schedule (frab JSON) normalization, room → location mapping, now/next queries
-packages/positioning/    Position providers (manual placement for now), friend state (live / last known)
+packages/positioning/    Own position (by hand, device location, steps), compass heading, friend state
 packages/routing/        On-device routing: navigation grid, A*, step-free routes, elevators (opt-in)
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
 packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
 packages/crypto/         Identity keys, fingerprints, safety numbers, signed auth messages (docs/CRYPTOGRAPHY.md)
 packages/identity/       Identity on the device (IndexedDB), registration and sign-in
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
+deploy/                  Production: Docker Compose stacks for the web host and the relay host
 ```
 
 ## Requirements

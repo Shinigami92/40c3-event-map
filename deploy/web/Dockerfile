@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+# The static app (docs/CRYPTOGRAPHY.md, "Code delivery"), served by Caddy with the security
+# headers the build wrote. Build from the repository root:
+#
+#   docker build -f deploy/web/Dockerfile -t event-map-web .
+
+FROM node:26-alpine AS build
+WORKDIR /app
+RUN npm install --global pnpm@12.29.0
+COPY . .
+RUN pnpm install --frozen-lockfile
+# The 40C3 outline model from OpenStreetMap (ODbL; the app shows the attribution), fetched
+# while building. Nothing else from public/generated goes in: no c3nav data, no schedule
+# (its content has no stated licence), no hall drawings (.dockerignore).
+RUN pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3
+ENV NUXT_PUBLIC_EVENT_ID=40c3
+# No simulator: EVENT_MAP_SIMULATOR stays unset. The release check fails the build if
+# development code got in anyway.
+RUN pnpm --filter @event-map/web build \
+  && node scripts/check-release.ts --web apps/web/.output/public \
+  && node scripts/caddy-headers.ts apps/web/.output/security-headers.json > /security-headers.caddy
+
+FROM caddy:2-alpine
+COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /security-headers.caddy /etc/caddy/security-headers.caddy
+COPY --from=build /app/apps/web/.output/public /srv
