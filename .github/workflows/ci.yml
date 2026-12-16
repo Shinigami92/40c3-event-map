@@ -35,11 +35,17 @@ jobs:
       # Docker Hub limits anonymous pulls per address, and runners share theirs: log in where
       # the repository has a token (DOCKERHUB_TOKEN secret, DOCKERHUB_USERNAME variable).
       # Forks and Dependabot have none and pull anonymously.
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      # An expired token (it runs out on 2027-01-13) must not stop the build: pull anonymously
+      # then, with a warning on the run.
+      - id: dockerhub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: env.DOCKERHUB_TOKEN != ''
+        continue-on-error: true
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_TOKEN }}
+      - if: steps.dockerhub.outcome == 'failure'
+        run: echo "::warning::Docker Hub login failed (expired DOCKERHUB_TOKEN?); pulling anonymously."
       # A step rather than a service container: services start before any step, so they could
       # not use the login.
       - name: Start PostgreSQL
