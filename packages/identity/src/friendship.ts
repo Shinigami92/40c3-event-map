@@ -127,6 +127,9 @@ export function reconcile(
 export type FlowFailure =
   /** The keys the server returned do not match the scanned code or link: possible attack. */
   | 'fingerprint-mismatch'
+  /** The peer is a pinned friend, but with other keys than the ones pinned: possible attack.
+   * The user must remove the old friend first (docs/CRYPTOGRAPHY.md, "Re-adding a friend"). */
+  | 'key-changed'
   /** A response code that belongs to another invitation. */
   | 'wrong-response'
   | 'expired'
@@ -162,6 +165,8 @@ export type FlowState =
       peer: Peer;
       verified: boolean;
       responseText: string | null;
+      /** The name of the pinned friend with these keys, if this re-adds one. */
+      previousName: string | null;
     }
   | { step: 'done'; friend: PinnedFriend }
   | { step: 'failed'; reason: FlowFailure };
@@ -182,6 +187,8 @@ export class InvitationFlow {
   readonly #origin: string;
   readonly #now: () => number;
   #name = '';
+  /** The peer's pin from before this invitation (same keys), restored if it fails. */
+  #previous: PinnedFriend | null = null;
 
   constructor(options: {
     client: FriendsClient;
@@ -242,12 +249,27 @@ export class InvitationFlow {
       await this.#client.cancel(state.invitationId);
       return this.#fail('fingerprint-mismatch');
     }
+    // Re-adding a pinned friend: the same keys keep the pin and its verification; other
+    // keys are never silently accepted.
+    const pinned = (await this.#pins.all()).find((p) => p.identityId === identity.identityId);
+    this.#previous = null;
+    if (pinned) {
+      if (
+        pinned.signingKey !== base64url(identity.signingKey) ||
+        pinned.encryptionKey !== base64url(identity.encryptionKey)
+      ) {
+        await this.#client.cancel(state.invitationId);
+        return this.#fail('key-changed');
+      }
+      this.#previous = pinned;
+    }
     return this.#set({
       step: 'joined',
       role,
       invitationId: state.invitationId,
       peer,
-      verified: expected !== null,
+      verified: expected !== null || pinned?.verified === true,
+      previousName: pinned?.name ?? null,
       responseText:
         role === 'invitee'
           ? responseLink(
@@ -268,7 +290,8 @@ export class InvitationFlow {
     if (!result.ok) return this.#fail(failure(result.error));
     // Even an unscanned link must match its own commitment: a mismatch is an attack.
     const state = await this.#joined(result.value, 'invitee', link);
-    if (state.step === 'joined' && !scanned) state.verified = false;
+    // A link from a messenger verifies nothing, unless the keys were verified before.
+    if (state.step === 'joined' && !scanned) state.verified = this.#previous?.verified === true;
     return state;
   }
 
@@ -298,22 +321,33 @@ export class InvitationFlow {
   async confirm(name: string): Promise<FlowState> {
     const state = this.state;
     if (state.step !== 'joined') return state;
-    this.#name = name.trim() || 'Friend';
-    const pin: PinnedFriend = {
-      identityId: state.peer.identity.identityId,
-      signingKey: base64url(state.peer.identity.signingKey),
-      encryptionKey: base64url(state.peer.identity.encryptionKey),
-      name: this.#name,
-      verified: state.verified,
-      addedAt: this.#now(),
-      // The server starts a new friendship with the same default.
-      permissions: DEFAULT_PERMISSIONS,
-      permissionsSynced: true,
-    };
+    const previous = this.#previous;
+    this.#name = name.trim() || previous?.name || 'Friend';
+    const pin: PinnedFriend = previous
+      ? {
+          ...previous,
+          name: this.#name,
+          verified: previous.verified || state.verified,
+          addedAt: this.#now(),
+          // The settings chosen on this device stay; the server starts the new friendship
+          // with the default, so they are uploaded again (without a warning).
+          permissionsSynced: false,
+        }
+      : {
+          identityId: state.peer.identity.identityId,
+          signingKey: base64url(state.peer.identity.signingKey),
+          encryptionKey: base64url(state.peer.identity.encryptionKey),
+          name: this.#name,
+          verified: state.verified,
+          addedAt: this.#now(),
+          // The server starts a new friendship with the same default.
+          permissions: DEFAULT_PERMISSIONS,
+          permissionsSynced: true,
+        };
     await this.#pins.save(pin);
-    const result = await this.#client.confirm(state.invitationId, state.verified);
+    const result = await this.#client.confirm(state.invitationId, pin.verified);
     if (!result.ok) {
-      await this.#pins.remove(pin.identityId);
+      await this.#restore(pin.identityId);
       return this.#fail(failure(result.error));
     }
     return result.value.completed
@@ -353,9 +387,15 @@ export class InvitationFlow {
       if (friends.ok && pin && friends.value.some((f) => f.identity.identityId === id)) {
         return this.#set({ step: 'done', friend: pin });
       }
-      await this.#pins.remove(id);
+      await this.#restore(id);
     }
     return this.#fail(reason);
+  }
+
+  /** Undoes `confirm`'s pin: back to the friend's earlier pin, or none. */
+  async #restore(identityId: string) {
+    if (this.#previous?.identityId === identityId) await this.#pins.save(this.#previous);
+    else await this.#pins.remove(identityId);
   }
 
   /** Declines or withdraws. A completed friendship is removed from the friend list instead. */
@@ -363,7 +403,7 @@ export class InvitationFlow {
     const state = this.state;
     if ('invitationId' in state) {
       await this.#client.cancel(state.invitationId);
-      if (state.step === 'waiting') await this.#pins.remove(state.peer.identity.identityId);
+      if (state.step === 'waiting') await this.#restore(state.peer.identity.identityId);
     }
     return this.#set({ step: 'idle' });
   }

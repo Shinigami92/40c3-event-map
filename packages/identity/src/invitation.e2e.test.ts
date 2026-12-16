@@ -48,8 +48,36 @@ async function people() {
       me: { identity: p.pub, fingerprint: p.fp },
       origin: ORIGIN,
     });
-  return { a, b, flowA: flow(a), flowB: flow(b) };
+  return { a, b, flowA: flow(a), flowB: flow(b), flow };
 }
+
+type Person = Awaited<ReturnType<typeof person>>;
+
+/** A friendship by QR codes in both directions, verified on both sides. */
+async function verifiedFriends() {
+  const people_ = await people();
+  const { flowA, flowB } = people_;
+  const shown = await flowA.invite();
+  if (shown.step !== 'inviting') throw new Error(shown.step);
+  const joined = await flowB.redeem(invite(shown.qrText), true);
+  if (joined.step !== 'joined') throw new Error(joined.step);
+  await flowA.scanResponse(parseLink(joined.responseText!)!);
+  await flowA.confirm('Bob');
+  await flowB.confirm('Alice');
+  return people_;
+}
+
+/** Invites `inviter` → `invitee` again by short code; returns both joined states. */
+async function reinvite(flowInviter: InvitationFlow, flowInvitee: InvitationFlow) {
+  const shown = await flowInviter.invite();
+  if (shown.step !== 'inviting') throw new Error(shown.step);
+  const invitee = await flowInvitee.redeemCode(shown.code);
+  const inviter = await flowInviter.poll();
+  return { shown, invitee, inviter };
+}
+
+const pinOf = async (me: Person, other: Person) =>
+  (await me.pins.all()).find((p) => p.identityId === other.id);
 
 const invite = (text: string) => parseLink(text) as ScannedLink & { kind: 'invite' };
 
@@ -139,6 +167,80 @@ describe.skipIf(!SERVER)('invitations against the real server', () => {
     await flowB.cancel();
     expect(await flowA.poll()).toEqual({ step: 'failed', reason: 'declined' });
     expect(await b.pins.all()).toEqual([]);
+  });
+});
+
+describe.skipIf(!SERVER)('re-adding a friend (docs/CRYPTOGRAPHY.md)', () => {
+  it('keeps the pin, its verification and the settings when the keys are the same', async () => {
+    const { a, b, flow } = await verifiedFriends();
+    const closed = {
+      shareMyLocation: false,
+      allowViewingTheirLocation: true,
+      shareOnlyWhileActive: true,
+      locationPrecision: 'approximate' as const,
+    };
+    const before = (await pinOf(a, b))!;
+    await a.pins.save({ ...before, permissions: closed, permissionsSynced: true });
+    // The server lost the friendship (for example a server without a database restarted).
+    expect((await b.client.remove(a.id)).ok).toBe(true);
+
+    const [flowA, flowB] = [flow(a), flow(b)];
+    const { invitee, inviter } = await reinvite(flowA, flowB);
+    // A typed code verifies nothing, but these keys were verified before.
+    expect(invitee).toMatchObject({ step: 'joined', verified: true, previousName: 'Alice' });
+    expect(inviter).toMatchObject({ step: 'joined', verified: true, previousName: 'Bob' });
+    await flowA.confirm('');
+    await flowB.confirm('');
+
+    expect(await pinOf(a, b)).toMatchObject({
+      name: 'Bob',
+      verified: true,
+      permissions: closed,
+      permissionsSynced: false,
+      signingKey: before.signingKey,
+    });
+    const friends = await a.client.friends();
+    if (!friends.ok) throw new Error(friends.error);
+    expect(reconcile(friends.value, await a.pins.all(), Date.now())[0]?.status).toBe('verified');
+  });
+
+  it('refuses a pinned friend whose keys changed, on both sides of the invitation', async () => {
+    const { a, b, flowA, flowB } = await people();
+    const impostor = await person();
+    // Bob has "Alice" pinned with other keys than the ones the server now reports for her.
+    const stale = {
+      identityId: a.id,
+      signingKey: base64url(impostor.pub.signingKey),
+      encryptionKey: base64url(impostor.pub.encryptionKey),
+      name: 'Alice',
+      verified: true,
+      addedAt: 0,
+    };
+    await b.pins.save(stale);
+    const shown = await flowA.invite();
+    if (shown.step !== 'inviting') throw new Error(shown.step);
+    expect(await flowB.redeemCode(shown.code)).toEqual({ step: 'failed', reason: 'key-changed' });
+    expect(await b.pins.all()).toEqual([stale]);
+    expect((await a.client.invitation(shown.invitationId)).ok).toBe(false);
+
+    // The inviter checks too: Alice has "Bob" pinned with other keys.
+    await a.pins.save({ ...stale, identityId: b.id, name: 'Bob' });
+    const again = await flowA.invite();
+    if (again.step !== 'inviting') throw new Error(again.step);
+    await b.pins.clear();
+    await flowB.redeemCode(again.code);
+    expect(await flowA.poll()).toEqual({ step: 'failed', reason: 'key-changed' });
+  });
+
+  it('declining a re-added friend keeps the old pin', async () => {
+    const { a, b, flow } = await verifiedFriends();
+    const before = await pinOf(b, a);
+    expect((await a.client.remove(b.id)).ok).toBe(true);
+    const [flowA, flowB] = [flow(a), flow(b)];
+    await reinvite(flowA, flowB);
+    expect(await flowB.confirm('Someone else')).toMatchObject({ step: 'waiting' });
+    await flowB.cancel();
+    expect(await pinOf(b, a)).toEqual(before);
   });
 });
 

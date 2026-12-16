@@ -126,6 +126,8 @@ const secondsLeft = computed(() =>
 );
 
 const failures: Record<FlowFailure, string> = {
+  'key-changed':
+    'This person is already in your friend list, but the server now reports other keys for them. Do not add them this way: someone may be pretending to be them. If they really set up a new phone, remove the old entry first, then meet and connect again.',
   'fingerprint-mismatch':
     'The keys the server returned do not match the code you scanned. Do not add this person this way: the server or the network may have been tampered with. Try again, and tell the organizers if it happens again.',
   'wrong-response': 'That code belongs to another invitation.',
@@ -222,18 +224,28 @@ const failures: Record<FlowFailure, string> = {
             <button class="ui-button primary" @click="scanning = true">Scan their code</button>
           </div>
         </template>
+        <p v-if="state.previousName" class="muted">
+          This is {{ state.previousName }} from your friend list, with the same key as before.
+        </p>
         <p :class="state.verified ? 'ok' : 'warn'">
           {{
-            state.verified
-              ? '✓ Their key matches the code you scanned.'
-              : 'Not verified yet: compare the safety number afterwards.'
+            !state.verified
+              ? 'Not verified yet: compare the safety number afterwards.'
+              : state.previousName
+                ? '✓ You verified this key before.'
+                : '✓ Their key matches the code you scanned.'
           }}
         </p>
 
         <form v-if="state.step === 'joined'" class="enter" @submit.prevent="confirm">
           <label for="friend-name">Their name (stays on this phone)</label>
           <div class="row">
-            <input id="friend-name" v-model="name" maxlength="40" placeholder="Name" />
+            <input
+              id="friend-name"
+              v-model="name"
+              maxlength="40"
+              :placeholder="state.previousName ?? 'Name'"
+            />
             <button class="ui-button primary" :disabled="busy">Add friend</button>
           </div>
         </form>
@@ -255,7 +267,13 @@ const failures: Record<FlowFailure, string> = {
       </template>
 
       <template v-else-if="state.step === 'failed'">
-        <p :class="state.reason === 'fingerprint-mismatch' ? 'danger' : 'warn'">
+        <p
+          :class="
+            state.reason === 'fingerprint-mismatch' || state.reason === 'key-changed'
+              ? 'danger'
+              : 'warn'
+          "
+        >
           {{ failures[state.reason] }}
         </p>
         <button class="ui-button" @click="restart">Start again</button>

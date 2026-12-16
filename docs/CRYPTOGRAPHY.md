@@ -455,7 +455,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C3  | medium   | Authentication rate limit is global only                                                        | Code: done (per address, per identity for sessions, global ceiling)                 |
 | C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: done; operator revocation is a restart (sessions live in memory)              |
 | C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: partly (limits per address and global); per identity, cap and index open      |
-| C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: open (see "Re-adding a friend")                                               |
+| C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: done                                                                          |
 | C7  | low      | Development payload could reach production                                                      | Code: open (CI check, server rejection)                                             |
 | C8  | low      | `sessionId` is assigned by the server                                                           | Code: open                                                                          |
 | C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: done                                                                          |
