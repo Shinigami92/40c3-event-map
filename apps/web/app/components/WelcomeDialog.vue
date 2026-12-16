@@ -3,18 +3,20 @@ import IconCalendar from '~icons/lucide/calendar-days';
 import IconMap from '~icons/lucide/map';
 import IconPin from '~icons/lucide/map-pin';
 import IconShield from '~icons/lucide/shield';
-import IconUsers from '~icons/lucide/users';
+import IconSparkles from '~icons/lucide/sparkles';
 
 /*
- * What the app is and how to use it, in a few lines (first visit, and the ⓘ button).
- * Asks for nothing: sensor permissions are only requested when a feature needs them.
+ * What the app is and how to use it (first visit, and the ⓘ button): a few short cards, one
+ * idea each, that end with "Set my position", "Show me around" (the tour, `GuidedTour.vue`)
+ * or "Look around first". Asks for nothing: sensor permissions are only requested when a
+ * feature needs them.
  *
  * Someone who scans a code on a wall lands here in a browser tab. The first visit outside
  * the installed app therefore starts with installing it (SPEC.md §17): on a phone in this
  * browser or in one that can, on a computer by opening it on the phone.
  */
 defineProps<{ eventName: string }>();
-const emit = defineEmits<{ close: []; setPosition: []; createIdentity: [] }>();
+const emit = defineEmits<{ close: []; setPosition: []; createIdentity: []; tour: [] }>();
 const privacy = usePrivacyScreen();
 const install = useInstall();
 const sourceUrl = useRuntimeConfig().public.sourceUrl;
@@ -25,17 +27,52 @@ const welcome = useWelcome();
 const dialog = ref<HTMLElement | null>(null);
 const installable = computed(() => install.guide.value.kind !== 'installed');
 const computer = computed(() => install.guide.value.kind === 'computer');
+/** Touch screens get finger gestures explained, everything else the mouse. */
+const touch = import.meta.client && window.matchMedia('(pointer: coarse)').matches;
+
 const page = ref<'install' | 'welcome'>(
   welcome.firstVisit.value && installable.value ? 'install' : 'welcome',
 );
-function showPage(next: 'install' | 'welcome') {
-  page.value = next;
+const CARDS = ['welcome', 'map', 'talks', 'me', 'friends'] as const;
+const card = ref(0);
+const last = computed(() => card.value === CARDS.length - 1);
+/** Which way the cards slide: forward moves the next one in from the right. */
+const direction = ref<'forward' | 'back'>('forward');
+
+function focusDialog() {
   dialog.value?.scrollTo({ top: 0 });
   dialog.value?.focus();
 }
+function showPage(next: 'install' | 'welcome') {
+  page.value = next;
+  card.value = 0;
+  focusDialog();
+}
+function goTo(index: number) {
+  if (index < 0 || index >= CARDS.length || index === card.value) return;
+  direction.value = index > card.value ? 'forward' : 'back';
+  card.value = index;
+  focusDialog();
+}
+
+/** Swiping sideways on a touch screen turns the cards. */
+let swipe: { x: number; y: number } | null = null;
+function onPointerDown(event: PointerEvent) {
+  swipe = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
+}
+function onPointerUp(event: PointerEvent) {
+  if (!swipe || page.value !== 'welcome') return;
+  const dx = event.clientX - swipe.x;
+  const dy = event.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) goTo(card.value + (dx < 0 ? 1 : -1));
+}
 
 function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !privacy.open.value) emit('close');
+  if (privacy.open.value) return;
+  if (event.key === 'Escape') emit('close');
+  else if (page.value === 'welcome' && event.key === 'ArrowRight') goTo(card.value + 1);
+  else if (page.value === 'welcome' && event.key === 'ArrowLeft') goTo(card.value - 1);
 }
 onMounted(() => {
   window.addEventListener('keydown', onKey);
@@ -87,73 +124,106 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
       <template v-else>
         <header>
-          <strong id="welcome-title">Welcome to Event Map</strong>
+          <span class="step" aria-hidden="true">{{ card + 1 }} / {{ CARDS.length }}</span>
           <button class="dismiss" aria-label="Close" @click="emit('close')">×</button>
         </header>
-        <p class="intro">
-          A 3D map of <strong>{{ eventName }}</strong> with its schedule. No account, no app
-          store<template v-if="installable">: it runs in this browser</template>.
-        </p>
 
-        <ul class="how">
-          <li>
-            <IconMap class="icon" aria-hidden="true" />
-            <span
-              >Drag to move the map, pinch to zoom, twist to turn, slide two fingers up or down to
-              tilt. Change floors on the right.</span
-            >
-          </li>
-          <li>
-            <IconCalendar class="icon" aria-hidden="true" />
-            <span
-              ><strong>Talks</strong> lists what is on, day by day. Tap a talk to see its room and a
-              route there.</span
-            >
-          </li>
-          <li>
-            <IconPin class="icon" aria-hidden="true" />
-            <span
-              ><strong>Me</strong> puts you on the map. Indoors phones rarely know where they are,
-              so you tap where you are (or try <strong>Use my location</strong>);
-              <strong>Follow my steps</strong> then moves it as you walk.</span
-            >
-          </li>
-          <li>
-            <IconUsers class="icon" aria-hidden="true" />
-            <span
-              ><strong>Friends</strong>: add people in person with a code. Seeing each other on the
-              map comes later.</span
-            >
-          </li>
-          <li>
-            <IconShield class="icon" aria-hidden="true" />
-            <span
-              >Your position stays on this device. No analytics, no trackers.
-              <button class="link" @click="privacy.show">
-                What the server and friends can see
-              </button></span
-            >
-          </li>
-        </ul>
+        <Transition :name="`card-${direction}`" mode="out-in">
+          <div
+            :key="card"
+            class="card"
+            aria-live="polite"
+            @pointerdown="onPointerDown"
+            @pointerup="onPointerUp"
+          >
+            <template v-if="CARDS[card] === 'welcome'">
+              <IconSparkles class="hero" aria-hidden="true" />
+              <strong id="welcome-title" class="title">Welcome to Event Map</strong>
+              <p>
+                A 3D map of <strong>{{ eventName }}</strong> with its schedule. It works without
+                network and needs no account<template v-if="installable"
+                  >, and it runs in this browser</template
+                >.
+              </p>
+              <div v-if="identityNext" class="next">
+                <p>
+                  <strong>Installed.</strong> To add friends, create your identity here in the app.
+                  It stays on this phone.
+                </p>
+                <button class="ui-button" @click="emit('createIdentity')">Create identity</button>
+              </div>
+              <button v-if="installable" class="link" @click="showPage('install')">
+                {{ computer ? 'Open it on your phone' : 'How to install the app' }}
+              </button>
+            </template>
 
-        <button v-if="installable" class="link install" @click="showPage('install')">
-          {{ computer ? 'Open it on your phone' : 'How to install the app' }}
-        </button>
+            <template v-else-if="CARDS[card] === 'map'">
+              <IconMap class="hero" aria-hidden="true" />
+              <strong id="welcome-title" class="title">Move around the map</strong>
+              <p v-if="touch">
+                Drag to move, pinch to zoom, twist to turn, and slide two fingers up or down to
+                tilt.
+              </p>
+              <p v-else>
+                Drag to move, scroll to zoom, and drag with the right button to turn and tilt.
+              </p>
+              <p class="muted">The buttons on the right change the floor.</p>
+            </template>
 
-        <div v-if="identityNext" class="next">
-          <p>
-            <strong>Installed.</strong> To add friends, create your identity here in the app. It
-            stays on this phone.
-          </p>
-          <button class="ui-button" @click="emit('createIdentity')">Create identity</button>
+            <template v-else-if="CARDS[card] === 'talks'">
+              <IconCalendar class="hero" aria-hidden="true" />
+              <strong id="welcome-title" class="title">What's on</strong>
+              <p>
+                <strong>Talks</strong> (<strong>Schedule</strong> on wide screens) lists what is on,
+                day by day. Tap a talk to see its room and the way there.
+              </p>
+            </template>
+
+            <template v-else-if="CARDS[card] === 'me'">
+              <IconPin class="hero" aria-hidden="true" />
+              <strong id="welcome-title" class="title">Where you are</strong>
+              <p>
+                Indoors, phones rarely know where they are. So with <strong>Me</strong> you tap your
+                spot on the map, and <strong>Follow my steps</strong> moves you along as you walk.
+              </p>
+            </template>
+
+            <template v-else>
+              <IconShield class="hero" aria-hidden="true" />
+              <strong id="welcome-title" class="title">Friends, privately</strong>
+              <p>Add friends in person with a code. Seeing each other on the map comes later.</p>
+              <p class="muted">
+                Your position stays on this device. No analytics, no trackers.
+                <button class="link" @click="privacy.show">What the server and friends see</button>
+              </p>
+            </template>
+          </div>
+        </Transition>
+
+        <nav class="dots" aria-label="Introduction">
+          <button
+            v-for="(name, index) in CARDS"
+            :key="name"
+            :class="{ active: index === card }"
+            :aria-label="`Card ${index + 1} of ${CARDS.length}`"
+            :aria-current="index === card ? 'step' : undefined"
+            @click="goTo(index)"
+          />
+        </nav>
+
+        <div v-if="!last" class="actions">
+          <button class="ui-button" @click="emit('close')">Skip</button>
+          <span class="grow" />
+          <button v-if="card > 0" class="ui-button" @click="goTo(card - 1)">Back</button>
+          <button class="ui-button primary" @click="goTo(card + 1)">Next</button>
         </div>
-
-        <div class="actions">
+        <div v-else class="actions">
           <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
+          <button class="ui-button" @click="emit('tour')">Show me around</button>
           <button class="ui-button" @click="emit('close')">Look around first</button>
         </div>
 
-        <p class="license muted">
+        <p v-if="card === 0" class="license muted">
           Free software under the AGPL-3.0-or-later.
           <a :href="sourceUrl" target="_blank" rel="noopener">Source code</a>
         </p>
@@ -207,9 +277,6 @@ p {
 .muted {
   opacity: 0.75;
 }
-.install {
-  align-self: flex-start;
-}
 .license {
   font-size: 0.8rem;
 }
@@ -230,25 +297,6 @@ p {
 .next p {
   flex: 1 1 14rem;
 }
-.how {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.6rem;
-}
-.how li {
-  display: grid;
-  grid-template-columns: 1.5rem 1fr;
-  gap: 0.6rem;
-  align-items: start;
-}
-.icon {
-  width: 1.3rem;
-  height: 1.3rem;
-  color: #9cc6ef;
-  margin-top: 0.05rem;
-}
 .link {
   border: 0;
   padding: 0;
@@ -264,5 +312,88 @@ p {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.2rem;
+}
+.step {
+  font-size: 0.8rem;
+  opacity: 0.6;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 12rem;
+  text-align: center;
+  touch-action: pan-y;
+}
+.card .title {
+  font-size: 1.15rem;
+}
+.card .next {
+  text-align: start;
+}
+.hero {
+  width: 2.6rem;
+  height: 2.6rem;
+  color: #9cc6ef;
+  margin-top: 0.3rem;
+}
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.15rem;
+}
+.dots button {
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dots button::after {
+  content: '';
+  display: block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: auto;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.3);
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.dots button.active::after {
+  background: #9cc6ef;
+  transform: scale(1.3);
+}
+.grow {
+  flex: 1;
+}
+.card-forward-enter-active,
+.card-forward-leave-active,
+.card-back-enter-active,
+.card-back-leave-active {
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+.card-forward-enter-from,
+.card-back-leave-to {
+  opacity: 0;
+  transform: translateX(1.5rem);
+}
+.card-forward-leave-to,
+.card-back-enter-from {
+  opacity: 0;
+  transform: translateX(-1.5rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-forward-enter-active,
+  .card-forward-leave-active,
+  .card-back-enter-active,
+  .card-back-leave-active {
+    transition: none;
+  }
 }
 </style>
