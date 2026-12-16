@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 /*
- * The security headers of the static app (docs/CRYPTOGRAPHY.md, "Code delivery"; SPEC.md
+ * The security headers of the static app (docs/HARDENING.md, "Security headers"; SPEC.md
  * §15, "Network security"). Any script that runs on the app's origin can read the keys, so
  * the policy allows only the app's own files and the one inline script Nuxt writes (the
  * runtime config, allowed by its hash, which changes with every build).

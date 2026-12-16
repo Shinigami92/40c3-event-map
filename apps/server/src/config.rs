@@ -84,7 +84,7 @@ pub struct Config {
     pub redeem_burst: f64,
     /// Short-code redemptions per second over all identities, with bursts up to
     /// `code_redeem_burst`. Identities are cheap to create, so this global limit is what
-    /// keeps guessing a 40-bit code hopeless (docs/CRYPTOGRAPHY.md, "Short code").
+    /// keeps guessing a 40-bit code hopeless (docs/CRYPTOGRAPHY.md, "Link or short code").
     pub code_redeem_rate_per_second: f64,
     pub code_redeem_burst: f64,
     /// How long a new connection may take to send `hello`.

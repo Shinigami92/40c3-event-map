@@ -1,6 +1,6 @@
 /**
  * Fails when a build that is about to be deployed contains development code
- * (docs/CRYPTOGRAPHY.md, "Code delivery"):
+ * (docs/HARDENING.md, "Release checks"):
  *
  * - the web app with the simulator (`EVENT_MAP_SIMULATOR=1`), which sends positions
  *   unencrypted to a `dev-auth` server;

@@ -1,4 +1,4 @@
-//! Rate limits per client address, per identity and over all (docs/CRYPTOGRAPHY.md, "Rate
+//! Rate limits per client address, per identity and over all (docs/HARDENING.md, "Rate
 //! limits"). Identities are cheap, so limits per identity alone do not stop abuse, and a
 //! single global limit lets one person block everyone: each request must pass the bucket of
 //! its client address first, and only then takes from the global ceiling.

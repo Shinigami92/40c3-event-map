@@ -50,7 +50,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .layer(middleware::map_response(security_headers))
 }
 
-/// Headers on every API response (SPEC.md §15, docs/CRYPTOGRAPHY.md "Code delivery"): its
+/// Headers on every API response (SPEC.md §15, docs/HARDENING.md "Security headers"): its
 /// JSON is never a page, a frame, a script or a cached copy. HSTS comes from the reverse
 /// proxy, which knows that the connection is HTTPS.
 async fn security_headers(mut response: Response) -> Response {

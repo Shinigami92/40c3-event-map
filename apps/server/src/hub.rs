@@ -266,7 +266,7 @@ struct LiveSession {
     session_id: Uuid,
     outbox: Outbox,
     /// The sign-in session it belongs to: when that ends (sign-out, expiry, revocation), the
-    /// connection is closed (docs/CRYPTOGRAPHY.md, "Revocation closes live connections").
+    /// connection is closed (docs/CRYPTOGRAPHY.md, "Sessions").
     /// None only for connections made directly in tests.
     auth: Option<SessionKey>,
     last_seen: Instant,
@@ -354,7 +354,7 @@ const DEV_PAYLOAD_PREFIX: &str = "eyJmb3JtYXQiOiJkZXYt";
 
 /// Whether this build refuses the development payload: every build without `dev-auth`, so
 /// that a simulator build deployed by mistake cannot relay plaintext positions
-/// (docs/CRYPTOGRAPHY.md, "Code delivery").
+/// (docs/HARDENING.md, "Release checks").
 const REFUSES_DEV_PAYLOAD: bool = cfg!(not(feature = "dev-auth"));
 
 fn is_base64url(value: &str) -> bool {

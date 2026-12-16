@@ -1,7 +1,7 @@
 /**
  * Turns the headers the web build wrote (`apps/web/.output/security-headers.json`) into a
  * Caddyfile snippet, so that the production host sends exactly what the build decided
- * (docs/CRYPTOGRAPHY.md, "Strict headers"). Used by `deploy/web/Dockerfile`.
+ * (docs/HARDENING.md, "Security headers"). Used by `deploy/web/Dockerfile`.
  *
  *   node scripts/caddy-headers.ts apps/web/.output/security-headers.json > security-headers.caddy
  */

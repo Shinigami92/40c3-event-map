@@ -54,7 +54,7 @@ export class AuthClient {
   }
 
   /** `identityId`: to sign in, which counts against the sign-in limits, not the anonymous
-   * ones that registrations use (docs/CRYPTOGRAPHY.md, "Rate limits"). */
+   * ones that registrations use (docs/HARDENING.md, "Rate limits"). */
   async #challenge(identityId?: string): Promise<{ id: string; nonce: Uint8Array } | null> {
     const request: ChallengeRequest | undefined = identityId ? { identityId } : undefined;
     const response = await this.#post('/auth/challenge', request);
