@@ -1,4 +1,5 @@
-# Keeps the pinned base images (tag plus digest) of deploy/ up to date with security fixes.
+# Keeps what is pinned up to date with security fixes: the base images of deploy/ (tag plus
+# digest) and the GitHub Actions of the workflows (commit SHA, the version in a comment).
 version: 2
 updates:
   - package-ecosystem: docker
@@ -9,5 +10,9 @@ updates:
       interval: weekly
   - package-ecosystem: docker-compose
     directory: /deploy/relay
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
       interval: weekly
