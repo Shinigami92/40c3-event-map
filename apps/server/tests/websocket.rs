@@ -16,7 +16,11 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const ORIGIN: &str = "http://localhost:3040";
 
 async fn start() -> (Arc<Hub>, String) {
-    let hub = Arc::new(Hub::new(Config::default()));
+    start_with(Config::default()).await
+}
+
+async fn start_with(config: Config) -> (Arc<Hub>, String) {
+    let hub = Arc::new(Hub::new(config));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/ws", listener.local_addr().unwrap());
     let app = event_map_server::router(Arc::clone(&hub));
@@ -57,6 +61,30 @@ async fn next_of(socket: &mut Socket, kind: &str) -> Value {
             return message;
         }
     }
+}
+
+/// Whether the server closes the connection within 2 s (messages before that are skipped).
+async fn closed(socket: &mut Socket) -> bool {
+    let wait = async {
+        loop {
+            match socket.next().await {
+                None | Some(Err(_) | Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), wait)
+        .await
+        .is_ok()
+}
+
+/// The connection still answers: garbage gets a rejection.
+async fn answers(socket: &mut Socket) -> bool {
+    socket
+        .send(Message::Text("{\"type\":\"teleport\"}".into()))
+        .await
+        .is_ok()
+        && next_of(socket, "rejected").await["code"] == "invalidMessage"
 }
 
 fn status(result: Result<Socket, Error>) -> u16 {
@@ -193,4 +221,66 @@ async fn client_close_gets_a_close_frame() {
             Err(_) => panic!("no close within 2 s"),
         }
     }
+}
+
+#[tokio::test]
+async fn signing_out_closes_the_connections_of_that_session_only() {
+    let (hub, url) = start().await;
+    let id = hub.create_identity();
+    let phone = hub.issue_session(id).unwrap();
+    let laptop = hub.issue_session(id).unwrap();
+    let mut on_phone = open(&url, Some(ORIGIN), Some(&phone)).await.unwrap();
+    let mut on_laptop = open(&url, Some(ORIGIN), Some(&laptop)).await.unwrap();
+    next_of(&mut on_phone, "welcome").await;
+    next_of(&mut on_laptop, "welcome").await;
+
+    // What `POST /auth/logout` does with the phone's cookie.
+    hub.revoke_session(&phone);
+    assert!(closed(&mut on_phone).await);
+    assert!(answers(&mut on_laptop).await);
+    // And the phone cannot come back with the old cookie.
+    assert_eq!(status(open(&url, Some(ORIGIN), Some(&phone)).await), 401);
+}
+
+#[tokio::test]
+async fn an_expired_session_closes_its_connection() {
+    let (hub, url) = start_with(Config {
+        session_lifetime: Duration::from_millis(300),
+        ..Config::default()
+    })
+    .await;
+    let token = hub.issue_session(hub.create_identity()).unwrap();
+    let mut socket = open(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    next_of(&mut socket, "welcome").await;
+    hub.sweep();
+    assert!(answers(&mut socket).await);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    hub.sweep();
+    assert!(closed(&mut socket).await);
+}
+
+#[tokio::test]
+async fn an_open_connection_keeps_its_session_from_idling_out() {
+    let (hub, url) = start_with(Config {
+        session_idle_timeout: Duration::from_millis(300),
+        ..Config::default()
+    })
+    .await;
+    let token = hub.issue_session(hub.create_identity()).unwrap();
+    let mut socket = open(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    next_of(&mut socket, "welcome").await;
+    let heartbeat = json!({ "type": "heartbeat" }).to_string();
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        socket
+            .send(Message::Text(heartbeat.clone().into()))
+            .await
+            .unwrap();
+    }
+    hub.sweep();
+    assert!(answers(&mut socket).await);
+    // Silence: the session idles out, and the connection with it.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    hub.sweep();
+    assert!(closed(&mut socket).await);
 }

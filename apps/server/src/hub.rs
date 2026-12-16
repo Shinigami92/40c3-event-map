@@ -104,6 +104,12 @@ struct AuthSession {
     idle_until: Instant,
 }
 
+impl AuthSession {
+    fn valid(&self, now: Instant) -> bool {
+        self.expires_at > now && self.idle_until > now
+    }
+}
+
 /// An identity's public keys (docs/CRYPTOGRAPHY.md, "Public identity bundle").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdentityKeys {
@@ -225,8 +231,16 @@ pub fn normalize_code(input: &str) -> String {
         .collect()
 }
 
+/// The sign-in session a connection was opened with (the hash of its token).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionKey([u8; 32]);
+
 struct LiveSession {
     outbox: Outbox,
+    /// The sign-in session it belongs to: when that ends (sign-out, expiry, revocation), the
+    /// connection is closed (docs/CRYPTOGRAPHY.md, "Revocation closes live connections").
+    /// None only for connections made directly in tests.
+    auth: Option<SessionKey>,
     last_seen: Instant,
     /// Last sequence number per recipient (one update has one envelope per recipient).
     sequences: HashMap<Uuid, u32>,
@@ -357,6 +371,24 @@ impl Inner {
         {
             state.active_on = today;
             self.mark(DirtyKey::Identity(id));
+        }
+    }
+
+    /// Closes connections whose sign-in session has ended: dropping a session's outbox ends
+    /// its socket.
+    fn close_signed_out(&mut self, now: Instant) {
+        let auth = &self.auth;
+        for state in self.identities.values_mut() {
+            let before = state.sessions.len();
+            state.sessions.retain(|_, session| {
+                session
+                    .auth
+                    .is_none_or(|key| auth.get(&key.0).is_some_and(|a| a.valid(now)))
+            });
+            if state.sessions.len() < before {
+                // Presence ends after the TTL, as for a lost connection.
+                state.last_seen = now;
+            }
         }
     }
 
@@ -761,20 +793,32 @@ impl Hub {
 
     /// The identity a session token belongs to; using it keeps it from idling out.
     pub fn authenticate(&self, token: &str) -> Option<Uuid> {
+        self.authenticate_session(token)
+            .map(|(identity_id, _)| identity_id)
+    }
+
+    /// Like `authenticate`, with the session's key for `connect`, so that the connection
+    /// can end with the session.
+    pub fn authenticate_session(&self, token: &str) -> Option<(Uuid, SessionKey)> {
         let mut inner = self.lock();
-        let session = inner.auth.get_mut(&token_hash(token))?;
+        let key = token_hash(token);
+        let session = inner.auth.get_mut(&key)?;
         let now = Instant::now();
-        if session.expires_at <= now || session.idle_until <= now {
+        if !session.valid(now) {
             return None;
         }
         session.idle_until = now + self.config.session_idle_timeout;
         let identity_id = session.identity_id;
         inner.touch(identity_id, today());
-        Some(identity_id)
+        Some((identity_id, SessionKey(key)))
     }
 
+    /// Ends a sign-in session (sign-out) and closes the connections opened with it.
     pub fn revoke_session(&self, token: &str) {
-        self.lock().auth.remove(&token_hash(token));
+        let mut inner = self.lock();
+        if inner.auth.remove(&token_hash(token)).is_some() {
+            inner.close_signed_out(Instant::now());
+        }
     }
 
     /// Creates a friendship with full permissions in both directions (development and tests;
@@ -1051,7 +1095,12 @@ impl Hub {
 
     /// Registers a connected device and queues the welcome, friends' presence and held
     /// positions (SPEC.md §13: "on connect: authenticate, then synchronize").
-    pub fn connect(&self, identity_id: Uuid, outbox: Outbox) -> Option<Uuid> {
+    pub fn connect(
+        &self,
+        identity_id: Uuid,
+        auth: Option<SessionKey>,
+        outbox: Outbox,
+    ) -> Option<Uuid> {
         let config = &self.config;
         let mut inner = self.lock();
         let now = Instant::now();
@@ -1061,6 +1110,7 @@ impl Hub {
             session_id,
             LiveSession {
                 outbox: outbox.clone(),
+                auth,
                 last_seen: now,
                 sequences: HashMap::new(),
                 bucket: TokenBucket::full(config.rate_burst, now),
@@ -1141,7 +1191,8 @@ impl Hub {
     /// Returns false when the frame must be dropped.
     pub fn admit(&self, identity_id: Uuid, session_id: Uuid) -> bool {
         let config = &self.config;
-        let mut inner = self.lock();
+        let mut guard = self.lock();
+        let inner = &mut *guard;
         let Some(state) = inner.identities.get_mut(&identity_id) else {
             return false;
         };
@@ -1151,9 +1202,17 @@ impl Hub {
         };
         session.last_seen = now;
         state.last_seen = now;
-        session
+        let admitted = session
             .bucket
-            .take(config.rate_per_second, config.rate_burst, now)
+            .take(config.rate_per_second, config.rate_burst, now);
+        // An open connection is use of its sign-in session: it keeps it from idling out.
+        if let Some(key) = session.auth
+            && let Some(auth) = inner.auth.get_mut(&key.0)
+            && auth.valid(now)
+        {
+            auth.idle_until = now + config.session_idle_timeout;
+        }
+        admitted
     }
 
     /// Handles a message from a device. Returns rejections to send back to that device.
@@ -1344,9 +1403,8 @@ impl Hub {
         inner
             .held
             .retain(|_, envelope| envelope.retain_until.is_some_and(|until| until >= now_ms));
-        inner
-            .auth
-            .retain(|_, session| session.expires_at > now && session.idle_until > now);
+        inner.auth.retain(|_, session| session.valid(now));
+        inner.close_signed_out(now);
         inner
             .challenges
             .retain(|_, challenge| challenge.expires_at > now);
@@ -1403,7 +1461,7 @@ mod tests {
 
     fn connect(hub: &Hub, id: Uuid) -> Device {
         let (tx, rx) = mpsc::channel(hub.config().outbox_capacity);
-        let session = hub.connect(id, tx).expect("connect");
+        let session = hub.connect(id, None, tx).expect("connect");
         Device { id, session, rx }
     }
 

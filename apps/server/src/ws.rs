@@ -11,7 +11,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::hub::Hub;
+use crate::hub::{Hub, SessionKey};
 use crate::protocol::{ClientMessage, RejectCode, ServerMessage};
 
 /// The `__Host-` prefix makes browsers insist on `Secure`, `Path=/` and no `Domain`, so no
@@ -46,11 +46,11 @@ pub async fn upgrade(
     // compiled into a normal build.
     #[cfg(feature = "dev-auth")]
     let token = dev_token(query.as_deref()).or(token);
-    let Some(identity_id) = token.and_then(|token| hub.authenticate(&token)) else {
+    let Some((identity_id, auth)) = token.and_then(|token| hub.authenticate_session(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ws.max_message_size(hub.config().max_message_bytes)
-        .on_upgrade(move |socket| run(socket, hub, identity_id))
+        .on_upgrade(move |socket| run(socket, hub, identity_id, auth))
 }
 
 #[cfg(feature = "dev-auth")]
@@ -61,15 +61,16 @@ fn dev_token(query: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid) {
+async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionKey) {
     let (tx, mut rx) = mpsc::channel::<ServerMessage>(hub.config().outbox_capacity);
-    let Some(session_id) = hub.connect(identity_id, tx) else {
+    let Some(session_id) = hub.connect(identity_id, Some(auth), tx) else {
         return;
     };
     tracing::debug!(%session_id, "connected");
     let (mut sink, mut stream) = socket.split();
 
-    // Writer: ends when the hub drops this session's outbox (timeout, slow client).
+    // Writer: ends when the hub drops this session's outbox (timeout, slow client, or the
+    // sign-in session ended).
     let mut writer = tokio::spawn(async move {
         while let Some(message) = rx.recv().await {
             let Ok(text) = serde_json::to_string(&message) else {

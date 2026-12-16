@@ -137,8 +137,8 @@ The origin binds the signature to this site, so a signature obtained by another 
 ### Sessions
 
 - A session token is 32 random bytes in a cookie `__Host-session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`). The server stores only its SHA-256. Removing the cookie uses the same attributes, since browsers ignore a `__Host-` cookie without `Secure`.
-- Sessions expire after 24 hours, or 2 hours without use, and the client signs in again automatically with a new challenge (it has the keys). Signing out, deleting the identity, and the server operator can revoke sessions.
-- **Revocation closes live connections:** a WebSocket belongs to the session it was opened with. When that session ends (sign-out, expiry, revocation), the server closes the socket.
+- Sessions expire after 24 hours, or 2 hours without use, and the client signs in again automatically with a new challenge (it has the keys). An open WebSocket counts as use. Signing out and deleting the identity end sessions; the operator ends all of them by restarting the server, which keeps sessions in memory only.
+- **Revocation closes live connections:** a WebSocket belongs to the session it was opened with. When that session ends (sign-out, expiry, deletion), the server closes the socket at once or with its next cleanup, within a second. Other devices of the same identity keep their own sessions and connections.
 - **CSRF:** state-changing requests need `SameSite=Strict`, an allowed `Origin` header and a custom header (`X-Event-Map: 1`), which a cross-site form cannot set. The WebSocket handshake checks the `Origin` and the session cookie.
 
 ### Rate limits
@@ -453,7 +453,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C1  | high     | `useSharing` takes the audience and global switch from the server                               | Code: done; linked devices not built yet                                            |
 | C2  | medium   | No CSP, HSTS or other security headers                                                          | Code: done; the host must send the generated headers (no deployment yet)            |
 | C3  | medium   | Authentication rate limit is global only                                                        | Code: done (per address, per identity for sessions, global ceiling)                 |
-| C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: open                                                                          |
+| C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: done; operator revocation is a restart (sessions live in memory)              |
 | C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: partly (limits per address and global); per identity, cap and index open      |
 | C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: open (see "Re-adding a friend")                                               |
 | C7  | low      | Development payload could reach production                                                      | Code: open (CI check, server rejection)                                             |
