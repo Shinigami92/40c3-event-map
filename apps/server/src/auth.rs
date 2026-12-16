@@ -4,6 +4,7 @@
 //! The signed bytes are rebuilt here exactly as the client builds them
 //! (`packages/crypto/src/auth.ts`); `packages/crypto/test-vectors/v1.json` checks both.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -19,6 +20,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use uuid::Uuid;
 
 use crate::hub::{Hub, IdentityKeys, RegisterError};
+use crate::limits::{Action, ClientAddress};
 use crate::protocol::{AuthChallenge, LoginRequest, RegisterRequest, SessionInfo};
 use crate::ws::SESSION_COOKIE;
 
@@ -109,9 +111,13 @@ pub fn session_identity(hub: &Hub, jar: &CookieJar) -> Result<Uuid, StatusCode> 
         .ok_or(StatusCode::UNAUTHORIZED)
 }
 
-fn check_request(hub: &Hub, headers: &HeaderMap) -> Result<String, StatusCode> {
+fn check_request(
+    hub: &Hub,
+    headers: &HeaderMap,
+    client: Option<IpAddr>,
+) -> Result<String, StatusCode> {
     let origin = check_csrf(hub, headers)?;
-    if !hub.admit_auth_request() {
+    if !hub.admit_request(client, Action::Auth) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     Ok(origin)
@@ -129,6 +135,9 @@ fn session_cookie(token: String) -> Cookie<'static> {
 }
 
 fn signed_in(hub: &Hub, jar: CookieJar, identity_id: Uuid) -> Response {
+    if !hub.admit_session(identity_id) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
     match hub.issue_session(identity_id) {
         Some(token) => (
             jar.add(session_cookie(token)),
@@ -139,8 +148,12 @@ fn signed_in(hub: &Hub, jar: CookieJar, identity_id: Uuid) -> Response {
     }
 }
 
-async fn challenge(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    if let Err(status) = check_request(&hub, &headers) {
+async fn challenge(
+    State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(status) = check_request(&hub, &headers, client) {
         return status.into_response();
     }
     let Some((challenge_id, nonce)) = hub.create_challenge() else {
@@ -158,11 +171,12 @@ async fn challenge(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response 
 
 async fn register(
     State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
     headers: HeaderMap,
     jar: CookieJar,
     Json(request): Json<RegisterRequest>,
 ) -> Response {
-    let origin = match check_request(&hub, &headers) {
+    let origin = match check_request(&hub, &headers, client) {
         Ok(origin) => origin,
         Err(status) => return status.into_response(),
     };
@@ -192,11 +206,12 @@ async fn register(
 
 async fn login(
     State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
     headers: HeaderMap,
     jar: CookieJar,
     Json(request): Json<LoginRequest>,
 ) -> Response {
-    let origin = match check_request(&hub, &headers) {
+    let origin = match check_request(&hub, &headers, client) {
         Ok(origin) => origin,
         Err(status) => return status.into_response(),
     };
@@ -215,8 +230,13 @@ async fn login(
     signed_in(&hub, jar, request.identity_id)
 }
 
-async fn logout(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar) -> Response {
-    if let Err(status) = check_request(&hub, &headers) {
+async fn logout(
+    State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> Response {
+    if let Err(status) = check_request(&hub, &headers, client) {
         return status.into_response();
     }
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
@@ -230,10 +250,11 @@ async fn logout(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar)
 /// deletes the keys on the device afterwards.
 async fn delete_identity(
     State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
     headers: HeaderMap,
     jar: CookieJar,
 ) -> Response {
-    if let Err(status) = check_request(&hub, &headers) {
+    if let Err(status) = check_request(&hub, &headers, client) {
         return status.into_response();
     }
     let identity_id = match session_identity(&hub, &jar) {

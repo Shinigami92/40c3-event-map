@@ -10,6 +10,7 @@ pub mod auth;
 pub mod config;
 pub mod friends;
 pub mod hub;
+pub mod limits;
 pub mod protocol;
 pub mod store;
 mod ws;
@@ -231,6 +232,39 @@ mod tests {
             assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
             assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         }
+    }
+
+    #[tokio::test]
+    async fn limits_sign_in_requests_per_client_address() {
+        let config = Config {
+            client_address_header: Some("x-forwarded-for".to_owned()),
+            ..Config::default()
+        };
+        let burst = config.client_auth_burst as usize;
+        let app = router(Arc::new(Hub::new(config)));
+        let challenge = |address: &'static str| {
+            Request::builder()
+                .method("POST")
+                .uri("/auth/challenge")
+                .header("origin", "http://localhost:3040")
+                .header("x-event-map", "1")
+                // A client-supplied entry first: only the proxy's own (last) one counts.
+                .header("x-forwarded-for", format!("10.9.9.9, {address}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        for _ in 0..burst {
+            let response = app.clone().oneshot(challenge("203.0.113.7")).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let response = app.clone().oneshot(challenge("203.0.113.7")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let response = app
+            .clone()
+            .oneshot(challenge("198.51.100.2"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

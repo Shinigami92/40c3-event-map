@@ -23,6 +23,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     let config = Config::from_env()?;
     tracing::info!(origins = ?config.allowed_origins, "allowed WebSocket origins");
+    match &config.client_address_header {
+        Some(header) => tracing::info!(header, "client addresses from the reverse proxy"),
+        None => tracing::info!("client addresses from the connection (no reverse proxy header)"),
+    }
     match config.delete_inactive_after_days {
         Some(days) => tracing::info!(days, "identities unused this long are deleted"),
         None => tracing::info!("unused identities are kept"),
@@ -58,9 +62,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "listening");
 
-    axum::serve(listener, event_map_server::router(Arc::clone(&hub)))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let router = event_map_server::router(Arc::clone(&hub));
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     sweeper.abort();
     if let Some((store, writer, ownership)) = store {
         store::flush_before_exit(&hub, &store, writer, Duration::from_secs(10)).await;

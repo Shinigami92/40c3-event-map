@@ -163,7 +163,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <ul>
           <li>
             The server sees which ID talks to which, when and how often, and your IP address while
-            you are connected. It does not log IP addresses.
+            you are connected. It does not log IP addresses. Against floods, it counts sign-ins per
+            address for up to a minute, under a scrambled value, not the address itself.
           </li>
           <li>
             The hosting provider and networks on the way, including the event Wi-Fi, can see IP

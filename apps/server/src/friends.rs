@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::auth::{check_csrf, session_identity};
 use crate::hub::{Hub, IdentityKeys, InvitationError, InvitationSecret, InvitationView};
+use crate::limits::{Action, ClientAddress};
 use crate::protocol::{
     ConfirmInvitation, FriendInfo, FriendPermissions, InvitationCreated, InvitationState,
     PublicIdentityBundle, RedeemInvitation, SharingState,
@@ -77,11 +78,19 @@ fn caller(hub: &Hub, headers: &HeaderMap, jar: &CookieJar) -> Result<Uuid, Respo
     session_identity(hub, jar).map_err(IntoResponse::into_response)
 }
 
-async fn create(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar) -> Response {
+async fn create(
+    State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> Response {
     let identity = match caller(&hub, &headers, &jar) {
         Ok(identity) => identity,
         Err(response) => return response,
     };
+    if !hub.admit_request(client, Action::Invitation) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
     match hub.create_invitation(identity) {
         Ok(created) => Json(InvitationCreated {
             invitation_id: created.id,
@@ -96,6 +105,7 @@ async fn create(State(hub): State<Arc<Hub>>, headers: HeaderMap, jar: CookieJar)
 
 async fn redeem(
     State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
     headers: HeaderMap,
     jar: CookieJar,
     Json(request): Json<RedeemInvitation>,
@@ -109,6 +119,9 @@ async fn redeem(
         (None, Some(code)) => InvitationSecret::Code(code),
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
+    if !hub.admit_request(client, Action::Invitation) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
     match hub.redeem_invitation(identity, secret) {
         Ok(view) => Json(state(identity, &view)).into_response(),
         Err(e) => error(e),

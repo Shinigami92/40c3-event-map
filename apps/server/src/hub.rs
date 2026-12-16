@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::limits::{Action, Limits, TokenBucket};
 use crate::protocol::{
     ClientMessage, EncryptedLocationEnvelope, FriendPermissions, PROTOCOL_VERSION, RejectCode,
     ServerMessage,
@@ -128,32 +129,6 @@ pub enum RegisterError {
 /// usable tokens.
 fn token_hash(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
-}
-
-struct TokenBucket {
-    tokens: f64,
-    updated: Instant,
-}
-
-impl TokenBucket {
-    fn full(burst: f64, now: Instant) -> Self {
-        Self {
-            tokens: burst,
-            updated: now,
-        }
-    }
-
-    /// Refills at `rate` per second up to `burst`, then takes a token if there is one.
-    fn take(&mut self, rate: f64, burst: f64, now: Instant) -> bool {
-        let elapsed = now.duration_since(self.updated).as_secs_f64();
-        self.updated = now;
-        self.tokens = (self.tokens + elapsed * rate).min(burst);
-        if self.tokens < 1.0 {
-            return false;
-        }
-        self.tokens -= 1.0;
-        true
-    }
 }
 
 /// An invitation (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend connections").
@@ -275,7 +250,6 @@ struct Inner {
     identities: HashMap<Uuid, IdentityState>,
     auth: HashMap<[u8; 32], AuthSession>,
     challenges: HashMap<Uuid, Challenge>,
-    auth_bucket: Option<TokenBucket>,
     invitations: HashMap<Uuid, Invitation>,
     /// Per identity, for redemptions.
     redeem_buckets: HashMap<Uuid, TokenBucket>,
@@ -297,6 +271,7 @@ struct Inner {
 pub struct Hub {
     config: Config,
     inner: Mutex<Inner>,
+    limits: Limits,
 }
 
 fn pair(a: Uuid, b: Uuid) -> (Uuid, Uuid) {
@@ -576,6 +551,7 @@ impl Hub {
         Self {
             config,
             inner: Mutex::new(Inner::default()),
+            limits: Limits::new(),
         }
     }
 
@@ -623,6 +599,7 @@ impl Hub {
         let hub = Self {
             config,
             inner: Mutex::new(inner),
+            limits: Limits::new(),
         };
         (hub, notify)
     }
@@ -722,14 +699,19 @@ impl Hub {
         self.lock().identities.get(&id)?.keys
     }
 
-    /// Takes one token from the global bucket for challenges, registrations and sign-ins.
-    pub fn admit_auth_request(&self) -> bool {
-        let config = &self.config;
-        let now = Instant::now();
-        self.lock()
-            .auth_bucket
-            .get_or_insert_with(|| TokenBucket::full(config.auth_burst, now))
-            .take(config.auth_rate_per_second, config.auth_burst, now)
+    /// Rate limits for a request from `client` (`limits::client_address`).
+    pub fn admit_request(&self, client: Option<std::net::IpAddr>, action: Action) -> bool {
+        self.limits.admit(&self.config, client, action)
+    }
+
+    /// Rate limit for a new session of an identity whose signature was checked.
+    pub fn admit_session(&self, identity_id: Uuid) -> bool {
+        self.limits.admit_session(&self.config, identity_id)
+    }
+
+    /// The rate limiters (for tests).
+    pub fn limits(&self) -> &Limits {
+        &self.limits
     }
 
     /// A new single-use challenge: its ID, nonce and lifetime. None when too many are open.
@@ -1376,6 +1358,8 @@ impl Hub {
         inner
             .redeem_buckets
             .retain(|_, bucket| now.duration_since(bucket.updated) < refill);
+        drop(inner);
+        self.limits.sweep(&self.config, now);
     }
 
     /// Number of held positions (for tests and diagnostics; never their content).

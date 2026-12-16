@@ -113,7 +113,7 @@ The server still learns that you sent something to a friend and when, as it does
 
 End-to-end encryption protects what a position says, not the fact that you communicate:
 
-- The server sees which ID sends to which ID, when, and how often, and your IP address while you are connected. It does not write IP addresses to its logs or database.
+- The server sees which ID sends to which ID, when, and how often, and your IP address while you are connected. It does not write IP addresses to its logs or database. To limit how often one address may sign in or use invitations, it keeps a counter per address in memory for up to a minute, under a scrambled value (a keyed hash that only the running server can compute and that is gone after a restart), not the address itself.
 - The hosting provider, the reverse proxy and the networks in between (including the event Wi-Fi) can see IP addresses and connection timing. The deployment must disable or anonymise the proxy's access logs; this document will state what the actual host does once there is one.
 - Anyone who learns your random ID cannot sign in as you, but a server operator can link that ID to your friendships and activity times.
 - With "last known position" on, the server can see how long you chose to keep it.

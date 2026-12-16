@@ -145,11 +145,11 @@ The origin binds the signature to this site, so a signature obtained by another 
 
 Identities are cheap, so limits per identity alone do not stop abuse, and a single global limit lets one person block everyone. Each limit therefore exists at three levels:
 
-- per client address, at the reverse proxy (IPv6 grouped by /64), trusting only the proxy's forwarded address;
-- per identity, where there is one (invitation creation, redemption, sign-in);
+- per client address (IPv6 grouped by /64), taken from the connection or, behind the reverse proxy, from the last entry of its forwarded-address header (`CLIENT_ADDRESS_HEADER`), which is the only one the proxy vouches for. The server keeps no addresses: a bucket is keyed by a hash of the address group with a random key that exists only in the running process, and is dropped once it has refilled (within a minute). Loopback connections without a forwarded address count only against the global ceiling;
+- per identity, where there is one (invitation creation, redemption, new sessions; sessions are counted only after the signature was checked, so nobody else can use up an identity's sign-ins);
 - a global ceiling as the last backstop, set high enough that reaching it needs many addresses.
 
-This covers challenges, registration, sign-in, invitation creation and redemption. Short-code guessing is bounded by the global redemption ceiling; see "Link or short code".
+This covers challenges, registration, sign-in, sign-out, deletion, invitation creation and redemption (`apps/server/src/limits.rs`). The limits per address are generous, because many people can share one address (mobile carriers, the event network). Short-code guessing is bounded by the global redemption ceiling; see "Link or short code".
 
 ## Friend connections
 
@@ -452,9 +452,9 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | Q3  | question | Re-adding a friend after server data loss                                                       | Design: "Re-adding a friend"                                                        |
 | C1  | high     | `useSharing` takes the audience and global switch from the server                               | Code: done; linked devices not built yet                                            |
 | C2  | medium   | No CSP, HSTS or other security headers                                                          | Code: done; the host must send the generated headers (no deployment yet)            |
-| C3  | medium   | Authentication rate limit is global only                                                        | Code: open                                                                          |
+| C3  | medium   | Authentication rate limit is global only                                                        | Code: done (per address, per identity for sessions, global ceiling)                 |
 | C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: open                                                                          |
-| C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: open                                                                          |
+| C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: partly (limits per address and global); per identity, cap and index open      |
 | C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: open (see "Re-adding a friend")                                               |
 | C7  | low      | Development payload could reach production                                                      | Code: open (CI check, server rejection)                                             |
 | C8  | low      | `sessionId` is assigned by the server                                                           | Code: open                                                                          |
