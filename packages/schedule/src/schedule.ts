@@ -32,10 +32,20 @@ export const scheduleEventSchema = z.object({
   language: z.string().optional(),
   abstract: z.string().optional(),
   persons: z.array(z.string()),
-  /** Link to the official event page. */
-  url: z.url().optional(),
+  /** Link to the official event page: http or https only, never `javascript:` or `data:`. */
+  url: z.url({ protocol: /^https?$/ }).optional(),
 });
 export type ScheduleEvent = z.infer<typeof scheduleEventSchema>;
+
+/** `text` if it is an http or https URL, which is safe to link to; otherwise undefined. */
+export function webUrl(text: string): string | undefined {
+  try {
+    const { protocol } = new URL(text);
+    return protocol === 'https:' || protocol === 'http:' ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** A conference day; it usually runs past midnight (for example 11:00 to 06:00). */
 export const scheduleDaySchema = z.object({
@@ -143,7 +153,7 @@ export function normalizeFrabSchedule(frab: FrabSchedule): NormalizeResult {
             persons: event.persons
               .map((p) => optional(p.public_name) ?? optional(p.name))
               .filter((name): name is string => name !== undefined),
-            url: url && URL.canParse(url) ? url : undefined,
+            url: url && webUrl(url),
           }),
         );
       }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isRunning, type ScheduleEvent } from '@event-map/schedule';
+import { isRunning, webUrl, type ScheduleEvent } from '@event-map/schedule';
 
 const props = defineProps<{
   event: ScheduleEvent;
@@ -16,6 +16,8 @@ const props = defineProps<{
 defineEmits<{ back: []; showOnMap: [event: ScheduleEvent]; route: [event: ScheduleEvent] }>();
 
 const running = computed(() => isRunning(props.event, props.now));
+// Checked again here: the schedule comes from outside, and a `javascript:` link would run.
+const link = computed(() => props.event.url && webUrl(props.event.url));
 </script>
 
 <template>
@@ -52,7 +54,7 @@ const running = computed(() => isRunning(props.event, props.now));
       <button @click="$emit('showOnMap', event)">Show on map</button>
     </div>
     <p v-if="event.abstract" class="abstract">{{ event.abstract }}</p>
-    <a v-if="event.url" :href="event.url" target="_blank" rel="noopener noreferrer">
+    <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer">
       Official event page ↗
     </a>
   </article>

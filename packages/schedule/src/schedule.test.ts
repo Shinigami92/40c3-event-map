@@ -11,7 +11,13 @@ import {
   zonedTime,
 } from './queries.ts';
 import { resolveRoomLocations } from './room-mapping.ts';
-import { normalizeFrabSchedule, parseDurationMinutes, type MappedSchedule } from './schedule.ts';
+import {
+  normalizeFrabSchedule,
+  parseDurationMinutes,
+  scheduleEventSchema,
+  webUrl,
+  type MappedSchedule,
+} from './schedule.ts';
 
 const frabEvent = (guid: string, date: string, duration: string, room: string, title: string) => ({
   guid,
@@ -133,6 +139,29 @@ describe('parseDurationMinutes', () => {
   ])('parses %s', (input, minutes) => expect(parseDurationMinutes(input)).toBe(minutes));
 
   it('rejects garbage', () => expect(() => parseDurationMinutes('soon')).toThrow());
+});
+
+describe('webUrl', () => {
+  it('keeps http and https links only', () => {
+    expect(webUrl('https://events.ccc.de/x')).toBe('https://events.ccc.de/x');
+    expect(webUrl('http://example.org/')).toBe('http://example.org/');
+    for (const text of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'nope']) {
+      expect(webUrl(text)).toBeUndefined();
+    }
+  });
+
+  it('is enforced by the schedule schema', () => {
+    const event = scheduleEventSchema.parse({
+      guid: 'g',
+      title: 't',
+      start: '2026-12-27T10:00:00.000Z',
+      end: '2026-12-27T11:00:00.000Z',
+      roomGuid: 'r',
+      persons: [],
+      url: 'https://example.org/',
+    });
+    expect(() => scheduleEventSchema.parse({ ...event, url: 'javascript:alert(1)' })).toThrow();
+  });
 });
 
 describe('normalizeFrabSchedule', () => {
