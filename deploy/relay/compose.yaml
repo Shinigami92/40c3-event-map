@@ -67,7 +67,13 @@ networks:
   # The database has no way out and is reachable only from the relay.
   database:
     internal: true
+  # IPv6 as on the web host: the web host may connect over IPv6 and must arrive with its own
+  # address, or the Caddy front refuses it.
   front:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd4e:7a3c:1d2b:2::/64
 
 volumes:
   postgres:

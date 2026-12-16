@@ -26,6 +26,16 @@ services:
     tmpfs: [/tmp]
     restart: unless-stopped
 
+networks:
+  # IPv6 on the container network, so that Docker forwards IPv6 visitors with their own
+  # address instead of through its userland proxy, which would make them all appear as the
+  # network gateway and share one rate-limit bucket on the relay.
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd4e:7a3c:1d2b:1::/64
+
 volumes:
   caddy_data:
   caddy_config:
