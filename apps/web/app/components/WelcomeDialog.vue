@@ -14,9 +14,12 @@ import IconUsers from '~icons/lucide/users';
  * browser or in one that can, on a computer by opening it on the phone.
  */
 defineProps<{ eventName: string }>();
-const emit = defineEmits<{ close: []; setPosition: [] }>();
+const emit = defineEmits<{ close: []; setPosition: []; createIdentity: [] }>();
 const privacy = usePrivacyScreen();
 const install = useInstall();
+const identity = useIdentity();
+/** The installed app without an identity: the install page sent people here to create it. */
+const identityNext = computed(() => install.standalone.value && identity.state.value === 'none');
 const welcome = useWelcome();
 const dialog = ref<HTMLElement | null>(null);
 const installable = computed(() => install.guide.value.kind !== 'installed');
@@ -136,6 +139,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           {{ computer ? 'Open it on your phone' : 'How to install the app' }}
         </button>
 
+        <div v-if="identityNext" class="next">
+          <p>
+            <strong>Installed.</strong> To add friends, create your identity here in the app. It
+            stays on this phone.
+          </p>
+          <button class="ui-button" @click="emit('createIdentity')">Create identity</button>
+        </div>
+
         <div class="actions">
           <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
           <button class="ui-button" @click="emit('close')">Look around first</button>
@@ -192,6 +203,20 @@ p {
 }
 .install {
   align-self: flex-start;
+}
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: rgb(111 168 220 / 0.12);
+  border: 1px solid rgb(111 168 220 / 0.35);
+}
+.next p {
+  flex: 1 1 14rem;
 }
 .how {
   list-style: none;

@@ -136,6 +136,11 @@ function welcomeSetPosition() {
   welcome.hide();
   startPlacing();
 }
+/** From the welcome in the freshly installed app: the identity belongs there. */
+function welcomeCreateIdentity() {
+  welcome.hide();
+  if (!friendsPanelOpen.value) togglePanel('friends');
+}
 /** An invitation link the app was opened with (SPEC.md §10, "Scanner and URL rules"). */
 const openedLink = shallowRef<ScannedLink | null>(null);
 
@@ -935,7 +940,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="app">
+  <main class="app" :class="{ attributed: model?.source.kind === 'osm' }">
     <VenueViewer
       v-if="model && levelId"
       ref="viewer"
@@ -1355,6 +1360,7 @@ onMounted(async () => {
       :event-name="EVENT_ID.toUpperCase()"
       @close="welcome.hide"
       @set-position="welcomeSetPosition"
+      @create-identity="welcomeCreateIdentity"
     />
     <PrivacyDialog v-if="privacyScreen.open.value" />
     <AddFriendDialog
@@ -1384,6 +1390,27 @@ body,
   inset: 0;
   --gap: 0.75rem;
   --top: calc(env(safe-area-inset-top) + var(--gap));
+  /* Where panels at the bottom end: above the map's attribution, which must stay visible. */
+  --bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+}
+.app.attributed {
+  --bottom: calc(env(safe-area-inset-bottom) + var(--gap) + 1rem);
+}
+/*
+ * iOS 26 gives an installed app a viewport that is short by the top safe area (WebKit bug
+ * 301108): a strip at the bottom stayed empty. The large viewport unit reaches the bottom
+ * edge; in an installed app there is no browser bar for it to differ from.
+ */
+@media (display-mode: standalone) {
+  html,
+  body,
+  #__nuxt {
+    height: 100lvh;
+  }
+  .app {
+    bottom: auto;
+    height: 100lvh;
+  }
 }
 /* Buttons of the friend and identity screens. */
 .ui-button {
@@ -1434,7 +1461,7 @@ body,
   top: var(--top);
   left: var(--gap);
   right: 4.5rem;
-  bottom: var(--gap);
+  bottom: var(--bottom);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1732,7 +1759,7 @@ body,
 .banner {
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+  bottom: var(--bottom);
   width: min(30rem, calc(100% - 2 * var(--gap)));
   display: flex;
   gap: 0.75rem;
@@ -1830,7 +1857,7 @@ body,
 .card {
   left: var(--gap);
   right: var(--gap);
-  bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+  bottom: var(--bottom);
   max-width: 28rem;
   max-height: 55%;
   overflow-y: auto;
