@@ -15,8 +15,21 @@ const props = defineProps<{
   nearName: string | null;
   /** The last placement missed the known floor outline. */
   offFloor: boolean;
+  /** The device's location can be used (a browser with geolocation, a georeferenced map). */
+  locationAvailable: boolean;
+  /** The position keeps being updated from the device's location. */
+  locationUpdates: boolean;
+  /** Why the last location reading did not move the position, or that updates stopped. */
+  locationNote: string | null;
 }>();
-defineEmits<{ move: []; confirm: []; clear: []; accuracy: [meters: number]; follow: [] }>();
+defineEmits<{
+  move: [];
+  confirm: [];
+  clear: [];
+  accuracy: [meters: number];
+  follow: [];
+  locationUpdates: [on: boolean];
+}>();
 
 const STEPS = [2, 5, 10, 20, 50];
 const age = computed(() => {
@@ -77,6 +90,10 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         </button>
       </dd>
     </dl>
+    <p v-if="locationUpdates" class="live">
+      Updating from your phone's location while the app is open.
+    </p>
+    <p v-if="locationNote" class="note-line">{{ locationNote }}</p>
     <p v-if="outdated" class="warning">
       Set a while ago. Are you still here? Others would see an old position.
     </p>
@@ -91,6 +108,15 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         @click="$emit('follow')"
       >
         Follow my steps
+      </button>
+      <button
+        v-if="locationAvailable"
+        :class="{ on: locationUpdates }"
+        :aria-pressed="locationUpdates"
+        title="Moves your position with your phone's location while the app is open. Indoors it is often too imprecise; uses more battery."
+        @click="$emit('locationUpdates', !locationUpdates)"
+      >
+        {{ locationUpdates ? 'Stop location updates' : 'Keep updating from my location' }}
       </button>
       <button v-if="outdated" @click="$emit('confirm')">I'm still here</button>
       <button @click="$emit('clear')">Remove</button>
@@ -166,6 +192,21 @@ dd {
   border-radius: 6px;
   padding: 0.35rem 0.8rem;
   cursor: pointer;
+}
+.actions button.on {
+  border-color: #2b8cff;
+  color: #8ec5ff;
+}
+.live,
+.note-line {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+}
+.live {
+  color: #8ec5ff;
+}
+.note-line {
+  opacity: 0.8;
 }
 .actions .primary {
   background: #2b8cff;

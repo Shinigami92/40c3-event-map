@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LOCATION_FIX, locationFix } from './location.ts';
+import { LOCATION_FIX, locationFix, shouldTakeLocation } from './location.ts';
+import type { Position } from './position.ts';
 
 describe('locationFix', () => {
   it('accepts a precise reading at the venue', () => {
@@ -22,5 +23,27 @@ describe('locationFix', () => {
   it('refuses readings without a usable accuracy or distance', () => {
     expect(locationFix([10, 20], Number.NaN, 0).ok).toBe(false);
     expect(locationFix([10, 20], 5, Number.POSITIVE_INFINITY).ok).toBe(false);
+  });
+});
+
+describe('shouldTakeLocation', () => {
+  const at = (source: Position['source'], accuracyMeters: number): Position => ({
+    levelId: 'L0',
+    point: [0, 0],
+    accuracyMeters,
+    timestamp: 0,
+    source,
+  });
+
+  it('takes the first reading and replaces earlier readings', () => {
+    expect(shouldTakeLocation(null, 40)).toBe(true);
+    expect(shouldTakeLocation(at('location', 5), 40)).toBe(true);
+  });
+
+  it('replaces a confirmed or walked position only with a reading at least as precise', () => {
+    expect(shouldTakeLocation(at('manual', 5), 12)).toBe(false);
+    expect(shouldTakeLocation(at('steps', 8), 12)).toBe(false);
+    expect(shouldTakeLocation(at('steps', 14), 12)).toBe(true);
+    expect(shouldTakeLocation(at('manual', 12), 12)).toBe(true);
   });
 });

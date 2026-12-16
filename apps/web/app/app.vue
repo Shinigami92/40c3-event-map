@@ -29,6 +29,7 @@ import {
   angleDifference,
   isPossiblyOutdated,
   LOCATION_FIX,
+  shouldTakeLocation,
   normalizeDegrees,
   type Step,
 } from '@event-map/positioning';
@@ -286,6 +287,8 @@ const placedOffFloor = ref(false);
 const deviceLocation = useDeviceLocation(() => model.value);
 /** Why the last "Use my location" did not set the position (shown while placing). */
 const locationMessage = ref<string | null>(null);
+/** While the location keeps being used: why the last reading did not move the position. */
+const trackingNote = ref<string | null>(null);
 
 // ---------------------------------------------------------------------------- friends
 
@@ -462,8 +465,16 @@ function placeOwn(
   onFloor: boolean,
   located?: { accuracyMeters: number },
 ) {
-  if (located) own.set(level, point, located.accuracyMeters, 'location');
-  else own.set(level, point);
+  if (located) {
+    own.set(level, point, located.accuracyMeters, 'location');
+  } else {
+    own.set(level, point);
+    // Placing by hand means the user knows better than the location service.
+    if (deviceLocation.tracking.value) {
+      deviceLocation.stopTracking();
+      trackingNote.value = 'Location updates stopped because you placed yourself by hand.';
+    }
+  }
   placedOffFloor.value = !onFloor;
   const pending = pendingRouteTarget.value;
   if (pending) {
@@ -496,6 +507,40 @@ async function placeFromDeviceLocation() {
   placeOwn(level, result.point, onFloor, { accuracyMeters: result.accuracyMeters });
   await nextTick();
   viewer.value?.focusOn(level, result.point);
+}
+
+/** Keeps moving the own position with the device's location, while the app is open. */
+function startLocationUpdates() {
+  trackingNote.value = "Waiting for your phone's location…";
+  deviceLocation.startTracking((result) => {
+    if (!result.ok) {
+      trackingNote.value =
+        result.reason === 'denied'
+          ? 'Location access is off for this site; updates stopped.'
+          : result.reason === 'imprecise' || result.reason === 'away'
+            ? `${locationFailure(result).replace(' Tap where you are.', '')} Your position stays where it is.`
+            : 'No location from your phone at the moment. Your position stays where it is.';
+      return;
+    }
+    const current = own.position.value;
+    if (!shouldTakeLocation(current, result.accuracyMeters)) {
+      trackingNote.value = `Your phone's location (±\u00a0${Math.round(result.accuracyMeters)}\u00a0m) is less precise than your position; keeping it.`;
+      return;
+    }
+    trackingNote.value = null;
+    const level = current?.levelId ?? levelId.value;
+    const venue = model.value;
+    if (!level || !venue) return;
+    own.set(level, result.point, result.accuracyMeters, 'location');
+    placedOffFloor.value = !venue.floors.some(
+      (f) => f.levelId === floorIdOf(level) && pointInPolygon(result.point, f.polygon),
+    );
+  });
+}
+
+function stopLocationUpdates() {
+  deviceLocation.stopTracking();
+  trackingNote.value = null;
 }
 
 function locationFailure(
@@ -649,6 +694,7 @@ async function showSelf() {
 }
 
 function removeOwnPosition() {
+  stopLocationUpdates();
   own.clear();
   selfSelected.value = false;
   placedOffFloor.value = false;
@@ -983,7 +1029,9 @@ onMounted(async () => {
                   ? 'steps'
                   : own.position.value.source === 'location'
                     ? 'location'
-                    : 'manual') + (ownOutdated ? ' · old' : '')
+                    : 'manual') +
+                (deviceLocation.tracking.value ? ' · live' : '') +
+                (ownOutdated ? ' · old' : '')
               }}</span>
             </template>
             <span v-else class="label"
@@ -1255,6 +1303,10 @@ onMounted(async () => {
         @clear="removeOwnPosition"
         @accuracy="own.setAccuracy"
         @follow="followFromCard"
+        :location-available="deviceLocation.available.value"
+        :location-updates="deviceLocation.tracking.value"
+        :location-note="trackingNote"
+        @location-updates="$event ? startLocationUpdates() : stopLocationUpdates()"
       />
     </section>
 

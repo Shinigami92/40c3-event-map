@@ -526,12 +526,13 @@ Do not assume that iOS and Android provide identical capabilities.
 
 Do not assume that GPS or browser geolocation will provide useful indoor positioning.
 
-#### Device location (implemented, once on request)
+#### Device location (implemented, on request)
 
-- While placing the own position, "Use my location" asks the browser for the device's location (Geolocation API, through VueUse `useGeolocation`, high accuracy). It takes the most precise reading within about 6 seconds of the first one, stopping early at ±20 m.
+- While placing the own position, "Use my location" asks once the browser for the device's location (Geolocation API, through VueUse `useGeolocation`, high accuracy). It takes the most precise reading within about 6 seconds of the first one, stopping early at ±20 m.
 - The reading is turned into venue coordinates on the device, with the outline model's geographic origin; the c3nav model has none, so the button is not offered there. It goes on the floor shown, because the location service does not know floors.
 - A reading is refused when it claims to be less precise than ±50 m (the largest accuracy a position set by hand can have) or lies more than 250 m from every floor; the user is told why and taps instead. Indoors, refusals are expected.
-- The position is labelled "from your phone's location" with its age and becomes "possibly outdated" after 30 minutes, like a manual one. Steps, Move and confirming work as for a manual position. The app does not keep watching the location.
+- The position is labelled "from your phone's location" with its age and becomes "possibly outdated" after 30 minutes, like a manual one. Steps, Move and confirming work as for a manual position.
+- "Keep updating from my location" on the position card keeps reading the location while the page is visible (never in the background), until switched off. Each reading passes the same checks; a refused one leaves the position where it is and the card says why. A reading replaces an earlier reading, but a position the user confirmed or that steps moved only when the reading is at least as precise, so steps take over where the location is poor and the location takes over again as steps drift. Placing the position by hand switches the updates off.
 - The browser asks for permission on first use. Latitude and longitude stay in memory only until they are converted; they are never stored or sent. The device's location service (Apple, Google) works out the location, as for any map app.
 
 #### Dead reckoning from steps (implemented, in the follow view)

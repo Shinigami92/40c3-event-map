@@ -5,10 +5,12 @@ import {
   type Point2D,
   type VenueModel,
 } from '@event-map/venue-model';
-import { useGeolocation } from '@vueuse/core';
+import { useDocumentVisibility, useGeolocation } from '@vueuse/core';
 
-export type LocateResult =
-  LocationFix | { ok: false; reason: 'unavailable' | 'denied' | 'timeout' };
+export type LocationFailure = 'unavailable' | 'denied' | 'timeout';
+export type LocateResult = LocationFix | { ok: false; reason: LocationFailure };
+
+type Reading = { point: Point2D; accuracy: number } | { error: LocationFailure };
 
 /** Stop waiting for a better reading once one is this precise (metres). */
 const GOOD_ENOUGH = 20;
@@ -18,9 +20,13 @@ const IMPROVE_FOR = 6_000;
 const GIVE_UP_AFTER = 20_000;
 
 /**
- * The device's location (satellites, Wi-Fi, cell towers), taken once when the user asks for
- * it and turned into venue coordinates on the device. The coordinates are not stored or
- * sent; only the resulting own position is kept, like a position set by hand.
+ * The device's location (satellites, Wi-Fi, cell towers), turned into venue coordinates on
+ * the device. Coordinates are not stored or sent; only the resulting own position is kept,
+ * like a position set by hand.
+ *
+ * - `locate()` takes one reading, when the user asks for it.
+ * - `startTracking(onReading)` keeps reading while the page is visible, until
+ *   `stopTracking()`. The browser stops delivering readings in the background anyway.
  *
  * Needs a venue model with a geographic origin (the OSM outline model); the c3nav model has
  * none. Indoors the reading is often off by tens of metres: `locationFix` refuses imprecise
@@ -33,7 +39,12 @@ export function useDeviceLocation(model: () => VenueModel | null) {
     maximumAge: 10_000,
     timeout: GIVE_UP_AFTER,
   });
+  const visibility = useDocumentVisibility();
   const locating = ref(false);
+  const tracking = ref(false);
+  let onTrack: ((result: LocateResult) => void) | null = null;
+  let onLocate: ((reading: Reading) => void) | null = null;
+
   const origin = computed(() => {
     const source = model()?.source;
     return source?.kind === 'osm' ? source.origin : null;
@@ -52,56 +63,92 @@ export function useDeviceLocation(model: () => VenueModel | null) {
     return floors.reduce((min, f) => Math.min(min, distanceToPolygon(point, f.polygon)), Infinity);
   }
 
-  /** Reads the location: the most precise reading within a few seconds. */
+  const fixOf = (reading: { point: Point2D; accuracy: number }) =>
+    locationFix(reading.point, reading.accuracy, distanceToVenue(reading.point));
+
+  watch([geo.locatedAt, geo.error], ([at, error], [previousAt]) => {
+    if (error) {
+      const reason: LocationFailure =
+        error.code === error.PERMISSION_DENIED
+          ? 'denied'
+          : error.code === error.TIMEOUT
+            ? 'timeout'
+            : 'unavailable';
+      onLocate?.({ error: reason });
+      if (tracking.value) onTrack?.({ ok: false, reason });
+      if (reason === 'denied') stopTracking();
+      return;
+    }
+    if (at === null || at === previousAt) return;
+    const reading = toVenue();
+    if (!reading) return;
+    onLocate?.(reading);
+    if (tracking.value) onTrack?.(fixOf(reading));
+  });
+
+  // The location service runs only while something needs it, and never in the background.
+  const running = computed(
+    () => locating.value || (tracking.value && visibility.value === 'visible'),
+  );
+  watch(running, (on) => {
+    if (on) {
+      geo.error.value = null;
+      geo.resume();
+    } else {
+      geo.pause();
+    }
+  });
+  onBeforeUnmount(() => geo.pause());
+
+  /** Reads the location once: the most precise reading within a few seconds. */
   async function locate(): Promise<LocateResult> {
     if (!available.value || locating.value) return { ok: false, reason: 'unavailable' };
     locating.value = true;
-    const startedAt = geo.locatedAt.value;
-    let best: { point: Point2D; accuracy: number } | null = null;
     try {
       return await new Promise<LocateResult>((resolve) => {
+        let best: { point: Point2D; accuracy: number } | null = null;
         let improveTimer: ReturnType<typeof setTimeout> | undefined;
         const finish = (result: LocateResult) => {
           clearTimeout(improveTimer);
           clearTimeout(giveUp);
-          stopWatching();
+          onLocate = null;
           resolve(result);
         };
         const fromBest = (): LocateResult =>
-          best
-            ? locationFix(best.point, best.accuracy, distanceToVenue(best.point))
-            : { ok: false, reason: 'timeout' };
+          best ? fixOf(best) : { ok: false, reason: 'timeout' };
         const giveUp = setTimeout(() => finish(fromBest()), GIVE_UP_AFTER + 2_000);
-        const stopWatching = watch(
-          [() => geo.locatedAt.value, () => geo.error.value],
-          ([at, error]) => {
-            if (error) {
-              // A reading before the error still counts.
-              if (best) return finish(fromBest());
-              const reason =
-                error.code === error.PERMISSION_DENIED
-                  ? 'denied'
-                  : error.code === error.TIMEOUT
-                    ? 'timeout'
-                    : 'unavailable';
-              return finish({ ok: false, reason });
-            }
-            if (at === null || at === startedAt) return;
-            const reading = toVenue();
-            if (!reading) return;
-            if (!best || reading.accuracy < best.accuracy) best = reading;
-            if (best.accuracy <= GOOD_ENOUGH) return finish(fromBest());
-            improveTimer ??= setTimeout(() => finish(fromBest()), IMPROVE_FOR);
-          },
-        );
-        geo.error.value = null;
-        geo.resume();
+        onLocate = (reading) => {
+          // A reading before an error still counts.
+          if ('error' in reading)
+            return finish(best ? fromBest() : { ok: false, reason: reading.error });
+          if (!best || reading.accuracy < best.accuracy) best = reading;
+          if (best.accuracy <= GOOD_ENOUGH) return finish(fromBest());
+          improveTimer ??= setTimeout(() => finish(fromBest()), IMPROVE_FOR);
+        };
       });
     } finally {
-      geo.pause();
       locating.value = false;
     }
   }
 
-  return { available, locating: readonly(locating), locate };
+  /** Keeps reading the location; `onReading` gets every reading, checked by `locationFix`. */
+  function startTracking(onReading: (result: LocateResult) => void) {
+    if (!available.value) return;
+    onTrack = onReading;
+    tracking.value = true;
+  }
+
+  function stopTracking() {
+    tracking.value = false;
+    onTrack = null;
+  }
+
+  return {
+    available,
+    locating: readonly(locating),
+    tracking: readonly(tracking),
+    locate,
+    startTracking,
+    stopTracking,
+  };
 }
