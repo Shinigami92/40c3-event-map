@@ -58,6 +58,8 @@ const emit = defineEmits<{
   place: [hit: FloorPick];
   /** Degrees to add to the heading (follow view: the user dragged sideways). */
   turn: [degrees: number];
+  /** The camera turned: the way it looks, in degrees clockwise from north (for a compass). */
+  heading: [degrees: number];
 }>();
 
 const container = useTemplateRef<HTMLDivElement>('container');
@@ -117,6 +119,7 @@ function requestRender() {
     );
     renderer!.render(scene, camera!);
     updateLabels();
+    emitHeading();
     if (animating) requestRender();
   });
 }
@@ -162,6 +165,39 @@ function cameraHeading(): number {
   const dx = controls.target.x - camera.position.x;
   const dz = controls.target.z - camera.position.z;
   return (MathUtils.radToDeg(Math.atan2(dx, -dz)) + 360) % 360;
+}
+
+let emittedHeading: number | null = null;
+function emitHeading() {
+  const heading = cameraHeading();
+  if (emittedHeading !== null && Math.abs(angleDifference(emittedHeading, heading)) < 0.5) return;
+  emittedHeading = heading;
+  emit('heading', heading);
+}
+
+let northFrame = 0;
+/** Turns the map view to face north, keeping the centre, distance and tilt. */
+function faceNorth() {
+  if (!camera || !controls || props.follow) return;
+  cancelAnimationFrame(northFrame);
+  const start = MathUtils.degToRad(angleDifference(0, cameraHeading()));
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const duration = reduceMotion ? 0 : 350;
+  const began = performance.now();
+  let turned = 0;
+  const step = (now: number) => {
+    if (!camera || !controls) return;
+    const t = duration ? Math.min(1, (now - began) / duration) : 1;
+    const eased = 1 - (1 - t) ** 3;
+    // Rotating the camera about the target by `a` turns the heading by `a` (see `rotateAbout`).
+    const wanted = -start * eased;
+    rotateAbout(camera.position, controls.target, wanted - turned);
+    turned = wanted;
+    controls.update();
+    requestRender();
+    if (t < 1) northFrame = requestAnimationFrame(step);
+  };
+  northFrame = requestAnimationFrame(step);
 }
 
 /** Sets which way the user looks (null: unknown). Shown on the own marker and in follow. */
@@ -570,6 +606,7 @@ watch(
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
+  cancelAnimationFrame(northFrame);
   resizeObserver?.disconnect();
   controls?.dispose();
   venue?.dispose();
@@ -618,7 +655,7 @@ function focusOn(levelId: string, point: Point2D) {
   requestRender();
 }
 
-defineExpose({ resetView, focusOn, setHeading, cameraHeading });
+defineExpose({ resetView, focusOn, setHeading, cameraHeading, faceNorth });
 </script>
 
 <template>

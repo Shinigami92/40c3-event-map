@@ -77,7 +77,23 @@ const viewer = useTemplateRef<{
   focusOn(levelId: string, point: [number, number]): void;
   setHeading(degrees: number | null): void;
   cameraHeading(): number;
+  faceNorth(): void;
 }>('viewer');
+/** Which way the map view looks (degrees clockwise from north), for the compass. */
+const mapHeading = ref(0);
+const COMPASS_POINTS = [
+  'north',
+  'north-east',
+  'east',
+  'south-east',
+  'south',
+  'south-west',
+  'west',
+  'north-west',
+];
+const compassLabel = computed(
+  () => `Compass: the view faces ${COMPASS_POINTS[Math.round(mapHeading.value / 45) % 8]}`,
+);
 const clock = useEventClock();
 
 // ---------------------------------------------------------------------------- own position
@@ -832,6 +848,7 @@ onMounted(async () => {
       @pick="onPick"
       @turn="onTurn"
       @place="onPlace"
+      @heading="mapHeading = $event"
     />
 
     <div class="column">
@@ -1074,6 +1091,25 @@ onMounted(async () => {
         "
       >
         <IconReset aria-hidden="true" />
+      </button>
+      <button
+        class="compass"
+        :aria-label="compassLabel"
+        :disabled="following"
+        :title="
+          following
+            ? `${compassLabel}. In follow view the map turns with you.`
+            : `${compassLabel}. Turn the map to face north`
+        "
+        @click="viewer?.faceNorth()"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g :style="{ transform: `rotate(${-mapHeading}deg)` }">
+            <text x="12" y="5.8" text-anchor="middle">N</text>
+            <path d="M12 7 15.4 14H8.6z" fill="#f87171" />
+            <path d="M8.6 14h6.8L12 21.5z" fill="currentColor" opacity="0.6" />
+          </g>
+        </svg>
       </button>
     </nav>
     <p
@@ -1627,6 +1663,22 @@ body,
 .levels button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* Follow view: the compass cannot turn the map, but it still shows where north is. */
+.levels button.compass:disabled {
+  opacity: 1;
+}
+.levels button.compass svg {
+  width: 1.9rem;
+  height: 1.9rem;
+}
+.compass g {
+  transform-origin: 12px 12px;
+}
+.compass text {
+  font-size: 6px;
+  font-weight: 700;
+  fill: currentColor;
 }
 .banner button {
   border: 1px solid rgb(255 255 255 / 0.2);
