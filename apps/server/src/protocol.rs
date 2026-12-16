@@ -119,7 +119,19 @@ pub enum RejectCode {
 // HTTP bodies of `/auth/*` (docs/CRYPTOGRAPHY.md, "Authentication"). Byte fields are
 // base64url without padding.
 
-/// `POST /auth/challenge`.
+/// `POST /auth/challenge` (optional body). With `identityId`, the challenge is for signing
+/// in as that identity and counts against the sign-in limits; without, it is anonymous (for
+/// registering).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct ChallengeRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub identity_id: Option<Uuid>,
+}
+
+/// The answer to `POST /auth/challenge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

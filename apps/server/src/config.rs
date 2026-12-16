@@ -42,6 +42,21 @@ pub struct Config {
     /// The global ceiling for them, high enough that reaching it needs many addresses.
     pub auth_rate_per_second: f64,
     pub auth_burst: f64,
+    /// Registrations per second and client address, and over all.
+    pub client_register_rate_per_second: f64,
+    pub client_register_burst: f64,
+    pub register_rate_per_second: f64,
+    pub register_burst: f64,
+    /// Sign-ins (and challenges for a known identity) over all; per client address they
+    /// use the authentication limit.
+    pub sign_in_rate_per_second: f64,
+    pub sign_in_burst: f64,
+    /// Challenges for a known identity per second and identity, with bursts up to
+    /// `sign_in_challenge_burst`; beyond that they count as anonymous challenges.
+    pub sign_in_challenge_rate_per_second: f64,
+    pub sign_in_challenge_burst: f64,
+    /// Identities at most; registration fails beyond (protects memory and the database).
+    pub max_identities: usize,
     /// Invitations created or redeemed per second and client address, and over all.
     pub client_invitation_rate_per_second: f64,
     pub client_invitation_burst: f64,
@@ -80,6 +95,14 @@ pub struct Config {
     /// Messages per second per connection, with bursts up to `rate_burst`.
     pub rate_per_second: f64,
     pub rate_burst: f64,
+    /// Messages per second per identity over all its connections, with bursts up to
+    /// `identity_rate_burst`.
+    pub identity_rate_per_second: f64,
+    pub identity_rate_burst: f64,
+    /// Open connections per identity; a new one closes the one heard from longest ago.
+    pub max_connections_per_identity: usize,
+    /// Open WebSocket connections over all identities; more are refused.
+    pub max_connections: usize,
     /// Queued messages per connection before a slow client is disconnected.
     pub outbox_capacity: usize,
 }
@@ -107,6 +130,16 @@ impl Default for Config {
             client_auth_burst: 60.0,
             auth_rate_per_second: 100.0,
             auth_burst: 500.0,
+            // A person registers once per device.
+            client_register_rate_per_second: 0.2,
+            client_register_burst: 30.0,
+            register_rate_per_second: 10.0,
+            register_burst: 300.0,
+            sign_in_rate_per_second: 100.0,
+            sign_in_burst: 500.0,
+            sign_in_challenge_rate_per_second: 1.0 / 60.0,
+            sign_in_challenge_burst: 20.0,
+            max_identities: 200_000,
             client_invitation_rate_per_second: 0.5,
             client_invitation_burst: 30.0,
             invitation_rate_per_second: 50.0,
@@ -132,6 +165,12 @@ impl Default for Config {
             max_ciphertext_bytes: 4 * 1024,
             rate_per_second: 10.0,
             rate_burst: 20.0,
+            identity_rate_per_second: 20.0,
+            identity_rate_burst: 40.0,
+            // A phone and a laptop, a browser tab or two, and a connection that has not
+            // timed out yet after a network change.
+            max_connections_per_identity: 6,
+            max_connections: 20_000,
             outbox_capacity: 256,
         }
     }
@@ -141,7 +180,13 @@ impl Config {
     /// Rate and burst per client address.
     pub fn client_limit(&self, action: Action) -> (f64, f64) {
         match action {
-            Action::Auth => (self.client_auth_rate_per_second, self.client_auth_burst),
+            Action::Auth | Action::SignIn => {
+                (self.client_auth_rate_per_second, self.client_auth_burst)
+            }
+            Action::Register => (
+                self.client_register_rate_per_second,
+                self.client_register_burst,
+            ),
             Action::Invitation => (
                 self.client_invitation_rate_per_second,
                 self.client_invitation_burst,
@@ -153,6 +198,8 @@ impl Config {
     pub fn global_limit(&self, action: Action) -> (f64, f64) {
         match action {
             Action::Auth => (self.auth_rate_per_second, self.auth_burst),
+            Action::Register => (self.register_rate_per_second, self.register_burst),
+            Action::SignIn => (self.sign_in_rate_per_second, self.sign_in_burst),
             Action::Invitation => (self.invitation_rate_per_second, self.invitation_burst),
         }
     }

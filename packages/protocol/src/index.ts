@@ -17,6 +17,7 @@ export type { InvitationState } from './generated/InvitationState.ts';
 export type { PublicIdentityBundle } from './generated/PublicIdentityBundle.ts';
 export type { RedeemInvitation } from './generated/RedeemInvitation.ts';
 export type { AuthChallenge } from './generated/AuthChallenge.ts';
+export type { ChallengeRequest } from './generated/ChallengeRequest.ts';
 export type { LoginRequest } from './generated/LoginRequest.ts';
 export type { RegisterRequest } from './generated/RegisterRequest.ts';
 export type { SessionInfo } from './generated/SessionInfo.ts';

@@ -3,9 +3,9 @@
 //! single global limit lets one person block everyone: each request must pass the bucket of
 //! its client address first, and only then takes from the global ceiling.
 //!
-//! Addresses are never stored: a bucket is keyed by a hash of the address group (IPv4 /32,
-//! IPv6 /64) with a random key that lives only in this process, and dropped once it has
-//! refilled.
+//! Addresses are never stored: a bucket is keyed by a hash of the address group (IPv4 /32;
+//! IPv6 /64, and /56 and /48 with larger limits) with a random key that lives only in this
+//! process, and dropped once it has refilled.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -50,8 +50,13 @@ impl TokenBucket {
 /// What a request does, for the limits that apply to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
-    /// Challenges, registrations, sign-ins, sign-outs and deletions.
+    /// Anonymous challenges (for registering), sign-outs and deletions.
     Auth,
+    /// Registrations: new identities.
+    Register,
+    /// Challenges for a known identity, and sign-ins. Its own global ceiling, so that a flood
+    /// of registrations or anonymous challenges cannot keep existing identities out.
+    SignIn,
     /// Creating and redeeming invitations.
     Invitation,
 }
@@ -68,6 +73,8 @@ struct Buckets {
     overflow: HashMap<Action, TokenBucket>,
     /// Per identity, for new sessions.
     sessions: HashMap<Uuid, TokenBucket>,
+    /// Per identity, for sign-in challenges.
+    sign_in: HashMap<Uuid, TokenBucket>,
 }
 
 pub struct Limits {
@@ -89,11 +96,11 @@ impl Limits {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn client_key(&self, action: Action, ip: IpAddr) -> ClientKey {
+    fn client_key(&self, action: Action, group: &AddressGroup) -> ClientKey {
         let mut hash = Sha256::new();
         hash.update(self.key);
         hash.update([action as u8]);
-        hash.update(address_group(ip));
+        hash.update(group);
         let digest = hash.finalize();
         let mut key = [0; 16];
         key.copy_from_slice(&digest[..16]);
@@ -106,22 +113,35 @@ impl Limits {
         let (rate, burst) = config.client_limit(action);
         let (global_rate, global_burst) = config.global_limit(action);
         let now = Instant::now();
-        let key = client.map(|ip| self.client_key(action, ip));
+        let keys: Vec<(ClientKey, f64)> = client
+            .map(address_groups)
+            .unwrap_or_default()
+            .iter()
+            .map(|(group, scale)| (self.client_key(action, group), *scale))
+            .collect();
         let mut buckets = self.lock();
-        if let Some(key) = key {
+        // Smallest group first: a larger one is only reached (and drained) by requests its
+        // smaller groups admitted.
+        for (key, scale) in keys {
             let full = buckets.clients.len() >= config.max_client_buckets;
-            let bucket = if full && !buckets.clients.contains_key(&(action, key)) {
-                buckets
+            if full && !buckets.clients.contains_key(&(action, key)) {
+                let admitted = buckets
                     .overflow
                     .entry(action)
                     .or_insert_with(|| TokenBucket::full(burst, now))
-            } else {
-                buckets
-                    .clients
-                    .entry((action, key))
-                    .or_insert_with(|| TokenBucket::full(burst, now))
-            };
-            if !bucket.take(rate, burst, now) {
+                    .take(rate, burst, now);
+                if !admitted {
+                    return false;
+                }
+                break;
+            }
+            let (rate, burst) = (rate * scale, burst * scale);
+            let admitted = buckets
+                .clients
+                .entry((action, key))
+                .or_insert_with(|| TokenBucket::full(burst, now))
+                .take(rate, burst, now);
+            if !admitted {
                 return false;
             }
         }
@@ -143,6 +163,22 @@ impl Limits {
             .take(config.session_rate_per_second, config.session_burst, now)
     }
 
+    /// Takes a token for a sign-in challenge of `identity`. When the identity's are used up
+    /// (perhaps by someone else who knows its ID), the challenge counts as anonymous instead:
+    /// knowing an ID gains an attacker no more than that.
+    pub fn admit_sign_in_challenge(&self, config: &Config, identity: Uuid) -> bool {
+        let now = Instant::now();
+        self.lock()
+            .sign_in
+            .entry(identity)
+            .or_insert_with(|| TokenBucket::full(config.sign_in_challenge_burst, now))
+            .take(
+                config.sign_in_challenge_rate_per_second,
+                config.sign_in_challenge_burst,
+                now,
+            )
+    }
+
     /// Drops buckets that have refilled: they would admit the same as new ones.
     pub fn sweep(&self, config: &Config, now: Instant) {
         let refilled = |rate: f64, burst: f64| std::time::Duration::from_secs_f64(burst / rate);
@@ -155,6 +191,13 @@ impl Limits {
         buckets
             .sessions
             .retain(|_, bucket| now.duration_since(bucket.updated) < session_refill);
+        let sign_in_refill = refilled(
+            config.sign_in_challenge_rate_per_second,
+            config.sign_in_challenge_burst,
+        );
+        buckets
+            .sign_in
+            .retain(|_, bucket| now.duration_since(bucket.updated) < sign_in_refill);
     }
 
     /// Number of client buckets (for tests).
@@ -169,21 +212,33 @@ impl Default for Limits {
     }
 }
 
-/// IPv4 addresses one by one; IPv6 by /64, the usual allocation for one household or
-/// device, which an attacker can otherwise rotate through for free.
-fn address_group(ip: IpAddr) -> [u8; 17] {
-    let mut group = [0; 17];
+/// An address family and prefix length, then the prefix.
+type AddressGroup = [u8; 18];
+
+/// The groups an address counts against, with how many times the per-client limit each
+/// allows. IPv4 addresses one by one. IPv6 by /64, the usual allocation for one household
+/// or device, which an attacker can otherwise rotate through for free; and, because a /48
+/// holds 65,536 of those and is easy to get, also by /56 (4×) and /48 (16×), which stay
+/// generous for the many people a carrier or the event network puts into one.
+fn address_groups(ip: IpAddr) -> Vec<(AddressGroup, f64)> {
+    let group = |family: u8, bits: u8, prefix: &[u8]| {
+        let mut group = [0; 18];
+        group[0] = family;
+        group[1] = bits;
+        group[2..2 + prefix.len()].copy_from_slice(prefix);
+        group
+    };
     match ip.to_canonical() {
-        IpAddr::V4(v4) => {
-            group[0] = 4;
-            group[1..5].copy_from_slice(&v4.octets());
-        }
+        IpAddr::V4(v4) => vec![(group(4, 32, &v4.octets()), 1.0)],
         IpAddr::V6(v6) => {
-            group[0] = 6;
-            group[1..9].copy_from_slice(&v6.octets()[..8]);
+            let octets = v6.octets();
+            vec![
+                (group(6, 64, &octets[..8]), 1.0),
+                (group(6, 56, &octets[..7]), 4.0),
+                (group(6, 48, &octets[..6]), 16.0),
+            ]
         }
     }
-    group
 }
 
 /// The client address a request counts against.
@@ -248,23 +303,21 @@ mod tests {
     }
 
     #[test]
-    fn groups_ipv6_by_64_and_ipv4_by_address() {
-        assert_eq!(
-            address_group(ip("2001:db8:1:2:aaaa::1")),
-            address_group(ip("2001:db8:1:2:bbbb::2"))
-        );
-        assert_ne!(
-            address_group(ip("2001:db8:1:2::1")),
-            address_group(ip("2001:db8:1:3::1"))
-        );
-        assert_ne!(
-            address_group(ip("192.0.2.1")),
-            address_group(ip("192.0.2.2"))
-        );
-        assert_eq!(
-            address_group(ip("::ffff:192.0.2.1")),
-            address_group(ip("192.0.2.1"))
-        );
+    fn groups_ipv6_by_prefixes_and_ipv4_by_address() {
+        let groups = |text: &str| address_groups(ip(text));
+        let first = |text: &str| groups(text)[0].0;
+        assert_eq!(first("2001:db8:1:2:aaaa::1"), first("2001:db8:1:2:bbbb::2"));
+        assert_ne!(first("2001:db8:1:2::1"), first("2001:db8:1:3::1"));
+        // Another /64 in the same /56 and /48.
+        let (a, b) = (groups("2001:db8:1:2::1"), groups("2001:db8:1:3::1"));
+        assert_eq!((a[1].0, a[2].0), (b[1].0, b[2].0));
+        // Another /56 in the same /48.
+        let c = groups("2001:db8:1:300::1");
+        assert_ne!(a[1].0, c[1].0);
+        assert_eq!(a[2].0, c[2].0);
+        assert_eq!(groups("192.0.2.1").len(), 1);
+        assert_ne!(first("192.0.2.1"), first("192.0.2.2"));
+        assert_eq!(first("::ffff:192.0.2.1"), first("192.0.2.1"));
     }
 
     #[test]
@@ -327,6 +380,47 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn rotating_through_a_48_meets_its_aggregate_limit() {
+        let config = Config {
+            auth_burst: 100_000.0,
+            ..Config::default()
+        };
+        let limits = Limits::new();
+        let (_, burst) = config.client_limit(Action::Auth);
+        // A new /64 (and /56) for every request, all in 2001:db8:1::/48.
+        let admitted = (0..10_000u32)
+            .filter(|i| {
+                let address = format!("2001:db8:1:{:x}::1", i);
+                limits.admit(&config, Some(ip(&address)), Action::Auth)
+            })
+            .count();
+        assert_eq!(admitted, (burst * 16.0) as usize);
+        assert!(limits.admit(&config, Some(ip("2001:db8:2::1")), Action::Auth));
+        // Within one /56 (2001:db8:3:0-ff::/64), only 4× one /64.
+        let admitted = (0..256u32)
+            .filter(|i| {
+                let address = format!("2001:db8:3:{:x}::1", i);
+                limits.admit(&config, Some(ip(&address)), Action::Auth)
+            })
+            .count();
+        assert_eq!(admitted, (burst * 4.0) as usize);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn registrations_cannot_use_up_sign_ins() {
+        let config = Config::default();
+        let limits = Limits::new();
+        let (_, burst) = config.global_limit(Action::Register);
+        for i in 0..u32::try_from(burst as usize * 2).unwrap() {
+            let client = Some(IpAddr::V4(Ipv4Addr::from(i + 1)));
+            limits.admit(&config, client, Action::Register);
+            limits.admit(&config, client, Action::Auth);
+        }
+        assert!(!limits.admit(&config, Some(ip("192.0.2.200")), Action::Register));
+        assert!(limits.admit(&config, Some(ip("192.0.2.200")), Action::SignIn));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_global_ceiling_still_holds_for_many_addresses() {
         let config = Config::default();
         let limits = Limits::new();
@@ -381,5 +475,17 @@ mod tests {
             .count();
         assert_eq!(admitted, config.session_burst as usize);
         assert!(limits.admit_session(&config, Uuid::new_v4()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn limits_sign_in_challenges_per_identity() {
+        let config = Config::default();
+        let limits = Limits::new();
+        let identity = Uuid::new_v4();
+        let admitted = (0..1000)
+            .filter(|_| limits.admit_sign_in_challenge(&config, identity))
+            .count();
+        assert_eq!(admitted, config.sign_in_challenge_burst as usize);
+        assert!(limits.admit_sign_in_challenge(&config, Uuid::new_v4()));
     }
 }

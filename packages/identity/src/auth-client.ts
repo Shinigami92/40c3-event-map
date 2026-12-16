@@ -7,7 +7,7 @@ import {
   sign,
   type IdentityKeys,
 } from '@event-map/crypto';
-import type { AuthChallenge, SessionInfo } from '@event-map/protocol';
+import type { AuthChallenge, ChallengeRequest, SessionInfo } from '@event-map/protocol';
 
 /*
  * The client side of docs/CRYPTOGRAPHY.md, "Authentication": challenge, then a signed
@@ -53,8 +53,11 @@ export class AuthClient {
     }
   }
 
-  async #challenge(): Promise<{ id: string; nonce: Uint8Array } | null> {
-    const response = await this.#post('/auth/challenge');
+  /** `identityId`: to sign in, which counts against the sign-in limits, not the anonymous
+   * ones that registrations use (docs/CRYPTOGRAPHY.md, "Rate limits"). */
+  async #challenge(identityId?: string): Promise<{ id: string; nonce: Uint8Array } | null> {
+    const request: ChallengeRequest | undefined = identityId ? { identityId } : undefined;
+    const response = await this.#post('/auth/challenge', request);
     if (!response?.ok) return null;
     const body = (await response.json()) as AuthChallenge;
     const nonce = fromBase64url(body.nonce);
@@ -90,7 +93,7 @@ export class AuthClient {
   }
 
   async login(keys: IdentityKeys): Promise<AuthResult> {
-    const challenge = await this.#challenge();
+    const challenge = await this.#challenge(keys.identityId);
     if (!challenge) return 'unreachable';
     const signature = await sign(
       keys,

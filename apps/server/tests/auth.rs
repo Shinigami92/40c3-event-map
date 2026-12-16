@@ -343,6 +343,67 @@ async fn signatures_are_bound_to_the_origin_and_the_purpose() {
 }
 
 #[tokio::test]
+async fn anonymous_challenges_cannot_keep_existing_identities_out() {
+    let (_, app) = app_with(Config {
+        auth_burst: 2.0,
+        auth_rate_per_second: 0.001,
+        ..Config::default()
+    });
+    let alice = Identity::new(30);
+    assert_eq!(register(&app, &alice).await.status, StatusCode::OK);
+    // Someone uses up the anonymous challenges.
+    while call(&app, "POST", "/auth/challenge", None, true)
+        .await
+        .status
+        == StatusCode::OK
+    {}
+    let anonymous = call(&app, "POST", "/auth/challenge", None, true).await;
+    assert_eq!(anonymous.status, StatusCode::TOO_MANY_REQUESTS);
+    // An unknown identity counts as anonymous.
+    let unknown = json!({ "identityId": Uuid::new_v4() });
+    let unknown = call(&app, "POST", "/auth/challenge", Some(unknown), true).await;
+    assert_eq!(unknown.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Alice still signs in.
+    let request = json!({ "identityId": alice.id });
+    let response = call(&app, "POST", "/auth/challenge", Some(request), true).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let nonce: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(response.body["nonce"].as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let signature = alice.key.sign(&login_message(ORIGIN, &nonce, alice.id));
+    let body = json!({
+        "identityId": alice.id,
+        "challengeId": response.body["challengeId"],
+        "signature": b64(&signature.to_bytes()),
+    });
+    let login = call(&app, "POST", "/auth/login", Some(body), true).await;
+    assert_eq!(login.status, StatusCode::OK);
+
+    let malformed = json!({ "identityId": "not a uuid" });
+    let malformed = call(&app, "POST", "/auth/challenge", Some(malformed), true).await;
+    assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn refuses_registrations_beyond_the_identity_cap() {
+    let (_, app) = app_with(Config {
+        max_identities: 1,
+        ..Config::default()
+    });
+    assert_eq!(
+        register(&app, &Identity::new(31)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        register(&app, &Identity::new(32)).await.status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
 async fn rejects_cross_site_requests_and_duplicates() {
     let (_, app) = app();
     let missing_header = call(&app, "POST", "/auth/challenge", None, false).await;

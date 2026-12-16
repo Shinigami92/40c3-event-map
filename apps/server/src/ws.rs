@@ -50,8 +50,15 @@ pub async fn upgrade(
     let Some((identity_id, auth)) = token.and_then(|token| hub.authenticate_session(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    // Held until the connection ends. The client retries later, like after a network loss.
+    let Some(slot) = hub.connection_slot() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     ws.max_message_size(hub.config().max_message_bytes)
-        .on_upgrade(move |socket| run(socket, hub, identity_id, auth))
+        .on_upgrade(move |socket| async move {
+            run(socket, hub, identity_id, auth).await;
+            drop(slot);
+        })
 }
 
 #[cfg(feature = "dev-auth")]

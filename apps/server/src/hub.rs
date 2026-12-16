@@ -7,6 +7,7 @@
 //! mark their record dirty, and the store's writer copies the current state.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -130,6 +131,8 @@ struct Challenge {
 pub enum RegisterError {
     /// The identity ID is taken.
     Exists,
+    /// `Config::max_identities` reached.
+    Full,
 }
 
 /// Sessions are stored by the hash of their token, so a memory dump does not reveal
@@ -250,6 +253,8 @@ struct IdentityState {
     last_seen: Instant,
     /// The last day the identity signed in or used a session.
     active_on: Day,
+    /// Messages over all its connections.
+    bucket: Option<TokenBucket>,
 }
 
 #[derive(Default)]
@@ -281,6 +286,17 @@ pub struct Hub {
     config: Config,
     inner: Mutex<Inner>,
     limits: Limits,
+    /// Open WebSocket connections (see `ConnectionSlot`).
+    connections: AtomicUsize,
+}
+
+/// One of `Config::max_connections`, held while a WebSocket is open.
+pub struct ConnectionSlot(Arc<Hub>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn pair(a: Uuid, b: Uuid) -> (Uuid, Uuid) {
@@ -601,6 +617,7 @@ impl Hub {
             config,
             inner: Mutex::new(Inner::default()),
             limits: Limits::new(),
+            connections: AtomicUsize::new(0),
         }
     }
 
@@ -625,6 +642,7 @@ impl Hub {
                     online: false,
                     last_seen: Instant::now(),
                     active_on: identity.active_on,
+                    bucket: None,
                 },
             );
         }
@@ -649,6 +667,7 @@ impl Hub {
             config,
             inner: Mutex::new(inner),
             limits: Limits::new(),
+            connections: AtomicUsize::new(0),
         };
         (hub, notify)
     }
@@ -680,6 +699,17 @@ impl Hub {
             .persistence
             .as_ref()
             .map_or(0, |p| p.dirty.len())
+    }
+
+    /// Takes one of the `max_connections` slots for a WebSocket, or None when all are taken.
+    pub fn connection_slot(self: &Arc<Self>) -> Option<ConnectionSlot> {
+        let max = self.config.max_connections;
+        self.connections
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |open| {
+                (open < max).then_some(open + 1)
+            })
+            .ok()
+            .map(|_| ConnectionSlot(Arc::clone(self)))
     }
 
     pub fn config(&self) -> &Config {
@@ -727,6 +757,7 @@ impl Hub {
                 online: false,
                 last_seen: Instant::now(),
                 active_on: today(),
+                bucket: None,
             },
         );
         inner.mark(DirtyKey::Identity(id));
@@ -736,6 +767,9 @@ impl Hub {
     /// Registers an identity with its public keys (after the caller checked the proof of
     /// possession, see `auth`).
     pub fn register_identity(&self, id: Uuid, keys: IdentityKeys) -> Result<(), RegisterError> {
+        if self.lock().identities.len() >= self.config.max_identities {
+            return Err(RegisterError::Full);
+        }
         if self.insert_identity(id, Some(keys)) {
             Ok(())
         } else {
@@ -756,6 +790,18 @@ impl Hub {
     /// Rate limit for a new session of an identity whose signature was checked.
     pub fn admit_session(&self, identity_id: Uuid) -> bool {
         self.limits.admit_session(&self.config, identity_id)
+    }
+
+    /// Whether a challenge requested for `identity_id` counts as a sign-in (see
+    /// `Action::SignIn`): the identity exists and has sign-in challenges left.
+    pub fn sign_in_challenge(&self, identity_id: Uuid) -> bool {
+        self.lock()
+            .identities
+            .get(&identity_id)
+            .is_some_and(|state| state.keys.is_some())
+            && self
+                .limits
+                .admit_sign_in_challenge(&self.config, identity_id)
     }
 
     /// The rate limiters (for tests).
@@ -1129,6 +1175,16 @@ impl Hub {
         let now = Instant::now();
         let connection = Uuid::new_v4();
         let state = inner.identities.get_mut(&identity_id)?;
+        // Each connection costs a task, buffers and a copy of every update: close the one
+        // heard from longest ago (most likely already gone) rather than refuse the new one.
+        while state.sessions.len() >= config.max_connections_per_identity.max(1) {
+            let oldest = state
+                .sessions
+                .iter()
+                .min_by_key(|(_, session)| session.last_seen)
+                .map(|(&id, _)| id)?;
+            state.sessions.remove(&oldest);
+        }
         state.sessions.insert(
             connection,
             LiveSession {
@@ -1227,7 +1283,15 @@ impl Hub {
         state.last_seen = now;
         let admitted = session
             .bucket
-            .take(config.rate_per_second, config.rate_burst, now);
+            .take(config.rate_per_second, config.rate_burst, now)
+            && state
+                .bucket
+                .get_or_insert_with(|| TokenBucket::full(config.identity_rate_burst, now))
+                .take(
+                    config.identity_rate_per_second,
+                    config.identity_rate_burst,
+                    now,
+                );
         // An open connection is use of its sign-in session: it keeps it from idling out.
         if let Some(key) = session.auth
             && let Some(auth) = inner.auth.get_mut(&key.0)
@@ -1300,6 +1364,7 @@ impl Hub {
         };
         let now_ms = now_ms();
         let mut rejections = Vec::new();
+        let mut recipients = HashSet::with_capacity(envelopes.len());
         for envelope in envelopes {
             let sequence = Some(envelope.sequence);
             let problem = if envelope.protocol_version != PROTOCOL_VERSION {
@@ -1324,6 +1389,10 @@ impl Hub {
                     || until - envelope.timestamp > duration_ms(config.max_retention)
             }) {
                 Some(RejectCode::InvalidRetention)
+            } else if !recipients.insert(envelope.recipient_id) {
+                // One update has one envelope per recipient; more would only multiply the
+                // work of a single message.
+                Some(RejectCode::InvalidMessage)
             } else {
                 None
             };
@@ -2003,6 +2072,75 @@ mod tests {
         assert_eq!(admitted, burst);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(hub.admit(alice.id, alice.connection));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limits_per_identity_over_all_connections() {
+        let hub = Hub::new(Config {
+            rate_burst: 10.0,
+            identity_rate_burst: 15.0,
+            ..Config::default()
+        });
+        let id = hub.create_identity();
+        let (one, two) = (connect(&hub, id), connect(&hub, id));
+        let admitted = (0..10).filter(|_| hub.admit(id, one.connection)).count()
+            + (0..10).filter(|_| hub.admit(id, two.connection)).count();
+        assert_eq!(admitted, 15);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_connection_closes_the_oldest_beyond_the_limit() {
+        let hub = Hub::new(Config {
+            max_connections_per_identity: 2,
+            ..Config::default()
+        });
+        let id = hub.create_identity();
+        let mut first = connect(&hub, id);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let mut second = connect(&hub, id);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        // The first was heard from last: the second is the oldest now.
+        assert!(hub.admit(id, first.connection));
+        let mut third = connect(&hub, id);
+        first.drain();
+        second.drain();
+        third.drain();
+        assert!(first.rx.try_recv().is_err());
+        assert!(second.rx.recv().await.is_none());
+        assert!(hub.admit(id, first.connection));
+        assert!(!hub.admit(id, second.connection));
+        assert!(hub.admit(id, third.connection));
+    }
+
+    #[test]
+    fn refuses_connections_beyond_the_total() {
+        let hub = Arc::new(Hub::new(Config {
+            max_connections: 2,
+            ..Config::default()
+        }));
+        let one = hub.connection_slot().expect("first");
+        let _two = hub.connection_slot().expect("second");
+        assert!(hub.connection_slot().is_none());
+        drop(one);
+        assert!(hub.connection_slot().is_some());
+    }
+
+    #[tokio::test]
+    async fn one_envelope_per_recipient_and_message() {
+        let (hub, alice, mut bob, _) = setup();
+        let rejections = send(
+            &hub,
+            &alice,
+            vec![envelope(&alice, bob.id, 1), envelope(&alice, bob.id, 2)],
+        );
+        assert_eq!(
+            rejections,
+            vec![S::Rejected {
+                code: RejectCode::InvalidMessage,
+                sequence: Some(2),
+            }]
+        );
+        assert_eq!(bob.locations().len(), 1);
     }
 
     #[tokio::test]

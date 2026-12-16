@@ -21,7 +21,9 @@ use uuid::Uuid;
 
 use crate::hub::{Hub, IdentityKeys, RegisterError};
 use crate::limits::{Action, ClientAddress};
-use crate::protocol::{AuthChallenge, LoginRequest, RegisterRequest, SessionInfo};
+use crate::protocol::{
+    AuthChallenge, ChallengeRequest, LoginRequest, RegisterRequest, SessionInfo,
+};
 use crate::ws::SESSION_COOKIE;
 
 /// Header that state-changing requests must carry. Cross-site forms cannot set it, and
@@ -115,9 +117,10 @@ fn check_request(
     hub: &Hub,
     headers: &HeaderMap,
     client: Option<IpAddr>,
+    action: Action,
 ) -> Result<String, StatusCode> {
     let origin = check_csrf(hub, headers)?;
-    if !hub.admit_request(client, Action::Auth) {
+    if !hub.admit_request(client, action) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     Ok(origin)
@@ -154,12 +157,27 @@ fn signed_in(hub: &Hub, jar: CookieJar, identity_id: Uuid) -> Response {
     }
 }
 
+/// The body is optional: `{ "identityId": … }` asks for a challenge to sign in with that
+/// identity, which counts against the sign-in limits instead of the anonymous ones.
 async fn challenge(
     State(hub): State<Arc<Hub>>,
     ClientAddress(client): ClientAddress,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> Response {
-    if let Err(status) = check_request(&hub, &headers, client) {
+    let request = if body.is_empty() {
+        ChallengeRequest { identity_id: None }
+    } else {
+        match serde_json::from_slice::<ChallengeRequest>(&body) {
+            Ok(request) => request,
+            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+        }
+    };
+    let action = match request.identity_id {
+        Some(identity_id) if hub.sign_in_challenge(identity_id) => Action::SignIn,
+        _ => Action::Auth,
+    };
+    if let Err(status) = check_request(&hub, &headers, client, action) {
         return status.into_response();
     }
     let Some((challenge_id, nonce)) = hub.create_challenge() else {
@@ -182,7 +200,7 @@ async fn register(
     jar: CookieJar,
     Json(request): Json<RegisterRequest>,
 ) -> Response {
-    let origin = match check_request(&hub, &headers, client) {
+    let origin = match check_request(&hub, &headers, client, Action::Register) {
         Ok(origin) => origin,
         Err(status) => return status.into_response(),
     };
@@ -207,6 +225,7 @@ async fn register(
     match hub.register_identity(request.identity_id, keys) {
         Ok(()) => signed_in(&hub, jar, request.identity_id),
         Err(RegisterError::Exists) => StatusCode::CONFLICT.into_response(),
+        Err(RegisterError::Full) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
@@ -217,7 +236,7 @@ async fn login(
     jar: CookieJar,
     Json(request): Json<LoginRequest>,
 ) -> Response {
-    let origin = match check_request(&hub, &headers, client) {
+    let origin = match check_request(&hub, &headers, client, Action::SignIn) {
         Ok(origin) => origin,
         Err(status) => return status.into_response(),
     };
@@ -242,7 +261,7 @@ async fn logout(
     headers: HeaderMap,
     jar: CookieJar,
 ) -> Response {
-    if let Err(status) = check_request(&hub, &headers, client) {
+    if let Err(status) = check_request(&hub, &headers, client, Action::Auth) {
         return status.into_response();
     }
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
@@ -259,7 +278,7 @@ async fn delete_identity(
     headers: HeaderMap,
     jar: CookieJar,
 ) -> Response {
-    if let Err(status) = check_request(&hub, &headers, client) {
+    if let Err(status) = check_request(&hub, &headers, client, Action::Auth) {
         return status.into_response();
     }
     let identity_id = match session_identity(&hub, &jar) {
