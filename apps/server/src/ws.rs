@@ -7,6 +7,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
+use futures_util::stream::SplitStream;
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -61,13 +62,37 @@ fn dev_token(query: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Waits for the client's `hello` and returns the app session it announces.
+async fn hello(stream: &mut SplitStream<WebSocket>) -> Option<Uuid> {
+    loop {
+        match stream.next().await? {
+            Ok(Message::Ping(_) | Message::Pong(_)) => {}
+            Ok(Message::Text(text)) => {
+                return match serde_json::from_str::<ClientMessage>(&text) {
+                    Ok(ClientMessage::Hello { session_id }) => Some(session_id),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        }
+    }
+}
+
 async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionKey) {
-    let (tx, mut rx) = mpsc::channel::<ServerMessage>(hub.config().outbox_capacity);
-    let Some(session_id) = hub.connect(identity_id, Some(auth), tx) else {
+    let (mut sink, mut stream) = socket.split();
+    let announced = tokio::time::timeout(hub.config().hello_timeout, hello(&mut stream)).await;
+    let Ok(Some(session_id)) = announced else {
+        // Not speaking the protocol: close without registering anything.
+        let _ = sink.close().await;
         return;
     };
-    tracing::debug!(%session_id, "connected");
-    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<ServerMessage>(hub.config().outbox_capacity);
+    let Some(connection) = hub.connect(identity_id, session_id, Some(auth), tx) else {
+        let _ = sink.close().await;
+        return;
+    };
+    // The connection ID only, never the app session (it would link reconnects in the log).
+    tracing::debug!(%connection, "connected");
 
     // Writer: ends when the hub drops this session's outbox (timeout, slow client, or the
     // sign-in session ended).
@@ -94,23 +119,23 @@ async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionK
                     // Pings are answered by the WebSocket layer.
                     Message::Ping(_) | Message::Pong(_) => continue,
                 };
-                if !hub.admit(identity_id, session_id) {
-                    reply(&hub, identity_id, session_id, RejectCode::RateLimited);
+                if !hub.admit(identity_id, connection) {
+                    reply(&hub, identity_id, connection, RejectCode::RateLimited);
                     continue;
                 }
                 // Binary frames are not part of the protocol.
                 let Some(text) = text else {
-                    reply(&hub, identity_id, session_id, RejectCode::InvalidMessage);
+                    reply(&hub, identity_id, connection, RejectCode::InvalidMessage);
                     continue;
                 };
                 match serde_json::from_str::<ClientMessage>(&text) {
                     Ok(message) => {
-                        for rejection in hub.handle(identity_id, session_id, message) {
-                            hub.send_to_session(identity_id, session_id, rejection);
+                        for rejection in hub.handle(identity_id, connection, message) {
+                            hub.send_to_session(identity_id, connection, rejection);
                         }
                     }
                     // Never log the message: it may contain location ciphertext.
-                    Err(_) => reply(&hub, identity_id, session_id, RejectCode::InvalidMessage),
+                    Err(_) => reply(&hub, identity_id, connection, RejectCode::InvalidMessage),
                 }
             }
         }
@@ -121,7 +146,7 @@ async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionK
         () = reader => false,
     };
     // Dropping the session drops its outbox, so the writer sends the close frame and ends.
-    hub.disconnect(identity_id, session_id);
+    hub.disconnect(identity_id, connection);
     if !writer_done
         && tokio::time::timeout(CLOSE_TIMEOUT, &mut writer)
             .await
@@ -129,13 +154,13 @@ async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionK
     {
         writer.abort();
     }
-    tracing::debug!(%session_id, "disconnected");
+    tracing::debug!(%connection, "disconnected");
 }
 
-fn reply(hub: &Hub, identity_id: Uuid, session_id: Uuid, code: RejectCode) {
+fn reply(hub: &Hub, identity_id: Uuid, connection: Uuid, code: RejectCode) {
     hub.send_to_session(
         identity_id,
-        session_id,
+        connection,
         ServerMessage::Rejected {
             code,
             sequence: None,

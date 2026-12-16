@@ -10,6 +10,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use uuid::Uuid;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -28,7 +29,20 @@ async fn start_with(config: Config) -> (Arc<Hub>, String) {
     (hub, url)
 }
 
+/// Opens a connection and says `hello` with a new app session, as the app does.
 async fn open(url: &str, origin: Option<&str>, token: Option<&str>) -> Result<Socket, Error> {
+    let mut socket = handshake(url, origin, token).await?;
+    hello(&mut socket, Uuid::new_v4()).await;
+    Ok(socket)
+}
+
+async fn hello(socket: &mut Socket, session: Uuid) {
+    let hello = json!({ "type": "hello", "sessionId": session }).to_string();
+    socket.send(Message::Text(hello.into())).await.unwrap();
+}
+
+/// The WebSocket handshake only, without `hello`.
+async fn handshake(url: &str, origin: Option<&str>, token: Option<&str>) -> Result<Socket, Error> {
     let mut request = url.into_client_request().unwrap();
     if let Some(origin) = origin {
         request
@@ -116,11 +130,16 @@ async fn relays_encrypted_location_between_friends() {
     let alice_token = hub.issue_session(a).unwrap();
     let bob_token = hub.issue_session(b).unwrap();
 
-    let mut alice = open(&url, Some(ORIGIN), Some(&alice_token)).await.unwrap();
+    let session_id = Uuid::new_v4();
+    let mut alice = handshake(&url, Some(ORIGIN), Some(&alice_token))
+        .await
+        .unwrap();
+    hello(&mut alice, session_id).await;
     let welcome = next(&mut alice).await;
     assert_eq!(welcome["type"], "welcome");
     assert_eq!(welcome["identityId"], a.to_string());
-    let session_id = welcome["sessionId"].as_str().unwrap().to_owned();
+    // The server does not hand out session IDs.
+    assert_eq!(welcome.get("sessionId"), None);
 
     let mut bob = open(&url, Some(ORIGIN), Some(&bob_token)).await.unwrap();
     assert_eq!(
@@ -283,4 +302,76 @@ async fn an_open_connection_keeps_its_session_from_idling_out() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     hub.sweep();
     assert!(closed(&mut socket).await);
+}
+
+#[tokio::test]
+async fn the_client_announces_its_session_first() {
+    let (hub, url) = start_with(Config {
+        hello_timeout: Duration::from_millis(300),
+        ..Config::default()
+    })
+    .await;
+    let token = hub.issue_session(hub.create_identity()).unwrap();
+
+    // Anything but hello first, or nothing at all: closed without a welcome.
+    let mut early = handshake(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    let heartbeat = json!({ "type": "heartbeat" }).to_string();
+    early.send(Message::Text(heartbeat.into())).await.unwrap();
+    assert!(closed(&mut early).await);
+    let mut silent = handshake(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    assert!(closed(&mut silent).await);
+
+    // Envelopes must carry the announced session; a second hello is refused.
+    let session = Uuid::new_v4();
+    let mut socket = handshake(&url, Some(ORIGIN), Some(&token)).await.unwrap();
+    hello(&mut socket, session).await;
+    next_of(&mut socket, "welcome").await;
+    hello(&mut socket, Uuid::new_v4()).await;
+    assert_eq!(
+        next_of(&mut socket, "rejected").await["code"],
+        "invalidMessage"
+    );
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let envelope = |session: Uuid| {
+        json!({
+            "type": "location",
+            "envelopes": [{
+                "protocolVersion": 1,
+                "senderId": hub_identity(&hub, &token),
+                "recipientId": Uuid::new_v4(),
+                "sessionId": session,
+                "sequence": 1,
+                "timestamp": now,
+                "retainUntil": null,
+                "ciphertext": "c2VjcmV0",
+                "signature": "c2ln",
+            }],
+        })
+        .to_string()
+    };
+    socket
+        .send(Message::Text(envelope(Uuid::new_v4()).into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_of(&mut socket, "rejected").await["code"],
+        "wrongSender"
+    );
+    // With the announced session the envelope passes the checks (and is dropped silently,
+    // because the recipient is no friend).
+    socket
+        .send(Message::Text(envelope(session).into()))
+        .await
+        .unwrap();
+    assert!(answers(&mut socket).await);
+}
+
+fn hub_identity(hub: &Hub, token: &str) -> Uuid {
+    hub.authenticate(token).unwrap()
 }

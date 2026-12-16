@@ -2,4 +2,4 @@
 import type { EncryptedLocationEnvelope } from "./EncryptedLocationEnvelope.ts";
 import type { RejectCode } from "./RejectCode.ts";
 
-export type ServerMessage = { "type": "welcome", protocolVersion: number, identityId: string, sessionId: string, heartbeatIntervalMs: number, presenceTtlMs: number, } | { "type": "presence", identityId: string, online: boolean, } | { "type": "location", envelope: EncryptedLocationEnvelope, held: boolean, } | { "type": "sharingStopped", identityId: string, } | { "type": "rejected", code: RejectCode, sequence: number | null, };
+export type ServerMessage = { "type": "welcome", protocolVersion: number, identityId: string, heartbeatIntervalMs: number, presenceTtlMs: number, } | { "type": "presence", identityId: string, online: boolean, } | { "type": "location", envelope: EncryptedLocationEnvelope, held: boolean, } | { "type": "sharingStopped", identityId: string, } | { "type": "rejected", code: RejectCode, sequence: number | null, };

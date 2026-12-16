@@ -223,7 +223,12 @@ pub fn normalize_code(input: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionKey([u8; 32]);
 
+/// One WebSocket connection, keyed by a connection ID that only the server uses.
 struct LiveSession {
+    /// The app session the client announced in `hello` (docs/CRYPTOGRAPHY.md, "Replay
+    /// protection"): chosen by the client, so the server has no input to the recipients'
+    /// replay rule. Its envelopes must carry it.
+    session_id: Uuid,
     outbox: Outbox,
     /// The sign-in session it belongs to: when that ends (sign-out, expiry, revocation), the
     /// connection is closed (docs/CRYPTOGRAPHY.md, "Revocation closes live connections").
@@ -1106,20 +1111,24 @@ impl Hub {
 
     /// Registers a connected device and queues the welcome, friends' presence and held
     /// positions (SPEC.md §13: "on connect: authenticate, then synchronize").
+    /// Registers a connection for the app session the client announced. Returns the
+    /// connection's ID, for the other calls about it.
     pub fn connect(
         &self,
         identity_id: Uuid,
+        session_id: Uuid,
         auth: Option<SessionKey>,
         outbox: Outbox,
     ) -> Option<Uuid> {
         let config = &self.config;
         let mut inner = self.lock();
         let now = Instant::now();
-        let session_id = Uuid::new_v4();
+        let connection = Uuid::new_v4();
         let state = inner.identities.get_mut(&identity_id)?;
         state.sessions.insert(
-            session_id,
+            connection,
             LiveSession {
+                session_id,
                 outbox: outbox.clone(),
                 auth,
                 last_seen: now,
@@ -1134,7 +1143,6 @@ impl Hub {
         let mut initial = vec![ServerMessage::Welcome {
             protocol_version: PROTOCOL_VERSION,
             identity_id,
-            session_id,
             heartbeat_interval_ms: u32::try_from(config.heartbeat_interval.as_millis())
                 .unwrap_or(u32::MAX),
             presence_ttl_ms: u32::try_from(config.presence_ttl.as_millis()).unwrap_or(u32::MAX),
@@ -1170,7 +1178,7 @@ impl Hub {
                     .identities
                     .get_mut(&identity_id)?
                     .sessions
-                    .remove(&session_id);
+                    .remove(&connection);
                 return None;
             }
         }
@@ -1185,14 +1193,14 @@ impl Hub {
                 );
             }
         }
-        Some(session_id)
+        Some(connection)
     }
 
     /// The device closed its connection. Presence ends after the TTL, like a lost one.
-    pub fn disconnect(&self, identity_id: Uuid, session_id: Uuid) {
+    pub fn disconnect(&self, identity_id: Uuid, connection: Uuid) {
         let mut inner = self.lock();
         if let Some(state) = inner.identities.get_mut(&identity_id)
-            && state.sessions.remove(&session_id).is_some()
+            && state.sessions.remove(&connection).is_some()
         {
             state.last_seen = Instant::now();
         }
@@ -1200,7 +1208,7 @@ impl Hub {
 
     /// Counts a received frame against the rate limit and keeps the session alive.
     /// Returns false when the frame must be dropped.
-    pub fn admit(&self, identity_id: Uuid, session_id: Uuid) -> bool {
+    pub fn admit(&self, identity_id: Uuid, connection: Uuid) -> bool {
         let config = &self.config;
         let mut guard = self.lock();
         let inner = &mut *guard;
@@ -1208,7 +1216,7 @@ impl Hub {
             return false;
         };
         let now = Instant::now();
-        let Some(session) = state.sessions.get_mut(&session_id) else {
+        let Some(session) = state.sessions.get_mut(&connection) else {
             return false;
         };
         session.last_seen = now;
@@ -1230,10 +1238,15 @@ impl Hub {
     pub fn handle(
         &self,
         identity_id: Uuid,
-        session_id: Uuid,
+        connection: Uuid,
         message: ClientMessage,
     ) -> Vec<ServerMessage> {
         match message {
+            // Only as the first message, which `ws` reads before connecting.
+            ClientMessage::Hello { .. } => vec![ServerMessage::Rejected {
+                code: RejectCode::InvalidMessage,
+                sequence: None,
+            }],
             ClientMessage::Heartbeat => Vec::new(),
             ClientMessage::StartSharing => {
                 self.set_sharing(identity_id, true);
@@ -1243,7 +1256,7 @@ impl Hub {
                 self.set_sharing(identity_id, false);
                 Vec::new()
             }
-            ClientMessage::Location { envelopes } => self.relay(identity_id, session_id, envelopes),
+            ClientMessage::Location { envelopes } => self.relay(identity_id, connection, envelopes),
         }
     }
 
@@ -1263,7 +1276,7 @@ impl Hub {
     fn relay(
         &self,
         identity_id: Uuid,
-        session_id: Uuid,
+        connection: Uuid,
         envelopes: Vec<EncryptedLocationEnvelope>,
     ) -> Vec<ServerMessage> {
         let config = &self.config;
@@ -1278,6 +1291,9 @@ impl Hub {
         if !state.sharing {
             return vec![reject(RejectCode::NotSharing, None)];
         }
+        let Some(session_id) = state.sessions.get(&connection).map(|s| s.session_id) else {
+            return Vec::new();
+        };
         let now_ms = now_ms();
         let mut rejections = Vec::new();
         for envelope in envelopes {
@@ -1319,7 +1335,7 @@ impl Hub {
             let Some(session) = inner
                 .identities
                 .get_mut(&identity_id)
-                .and_then(|s| s.sessions.get_mut(&session_id))
+                .and_then(|s| s.sessions.get_mut(&connection))
             else {
                 return rejections;
             };
@@ -1370,13 +1386,13 @@ impl Hub {
     }
 
     /// Queues a message for one device; a device that cannot keep up is disconnected.
-    pub fn send_to_session(&self, identity_id: Uuid, session_id: Uuid, message: ServerMessage) {
+    pub fn send_to_session(&self, identity_id: Uuid, connection: Uuid, message: ServerMessage) {
         let mut inner = self.lock();
         if let Some(state) = inner.identities.get_mut(&identity_id)
-            && let Some(session) = state.sessions.get(&session_id)
+            && let Some(session) = state.sessions.get(&connection)
             && session.outbox.try_send(message).is_err()
         {
-            state.sessions.remove(&session_id);
+            state.sessions.remove(&connection);
         }
     }
 
@@ -1455,7 +1471,9 @@ mod tests {
 
     struct Device {
         id: Uuid,
+        /// The app session it announced.
         session: Uuid,
+        connection: Uuid,
         rx: mpsc::Receiver<ServerMessage>,
     }
 
@@ -1481,8 +1499,14 @@ mod tests {
 
     fn connect(hub: &Hub, id: Uuid) -> Device {
         let (tx, rx) = mpsc::channel(hub.config().outbox_capacity);
-        let session = hub.connect(id, None, tx).expect("connect");
-        Device { id, session, rx }
+        let session = Uuid::new_v4();
+        let connection = hub.connect(id, session, None, tx).expect("connect");
+        Device {
+            id,
+            session,
+            connection,
+            rx,
+        }
     }
 
     fn envelope(from: &Device, to: Uuid, sequence: u32) -> EncryptedLocationEnvelope {
@@ -1500,7 +1524,11 @@ mod tests {
     }
 
     fn send(hub: &Hub, from: &Device, envelopes: Vec<EncryptedLocationEnvelope>) -> Vec<S> {
-        hub.handle(from.id, from.session, ClientMessage::Location { envelopes })
+        hub.handle(
+            from.id,
+            from.connection,
+            ClientMessage::Location { envelopes },
+        )
     }
 
     fn codes(rejections: &[S]) -> Vec<RejectCode> {
@@ -1658,7 +1686,7 @@ mod tests {
     async fn holds_last_position_for_reconnecting_friend() {
         let (hub, alice, bob, _) = setup();
         let bob_id = bob.id;
-        hub.disconnect(bob.id, bob.session);
+        hub.disconnect(bob.id, bob.connection);
         drop(bob);
         send(&hub, &alice, vec![envelope(&alice, bob_id, 1)]);
         let latest = envelope(&alice, bob_id, 2);
@@ -1690,7 +1718,7 @@ mod tests {
         let (hub, alice, mut bob, _) = setup();
         send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]);
         bob.drain();
-        hub.handle(alice.id, alice.session, ClientMessage::StopSharing);
+        hub.handle(alice.id, alice.connection, ClientMessage::StopSharing);
         assert_eq!(hub.held_count(), 0);
         assert_eq!(
             bob.drain(),
@@ -1702,7 +1730,7 @@ mod tests {
             codes(&send(&hub, &alice, vec![envelope(&alice, bob.id, 2)])),
             vec![RejectCode::NotSharing]
         );
-        hub.handle(alice.id, alice.session, ClientMessage::StartSharing);
+        hub.handle(alice.id, alice.connection, ClientMessage::StartSharing);
         assert!(send(&hub, &alice, vec![envelope(&alice, bob.id, 3)]).is_empty());
         assert_eq!(bob.locations().len(), 1);
     }
@@ -1938,13 +1966,13 @@ mod tests {
     async fn presence_ends_after_ttl() {
         let (hub, alice, mut bob, _) = setup();
         let ttl = hub.config().presence_ttl;
-        hub.disconnect(alice.id, alice.session);
+        hub.disconnect(alice.id, alice.connection);
         tokio::time::advance(ttl - Duration::from_secs(1)).await;
         hub.sweep();
         assert!(bob.drain().is_empty());
 
         // Bob's own session stays alive through heartbeats.
-        assert!(hub.admit(bob.id, bob.session));
+        assert!(hub.admit(bob.id, bob.connection));
         tokio::time::advance(Duration::from_secs(2)).await;
         hub.sweep();
         assert_eq!(
@@ -1966,11 +1994,11 @@ mod tests {
         let (hub, alice, _, _) = setup();
         let burst = hub.config().rate_burst as usize;
         let admitted = (0..burst + 5)
-            .filter(|_| hub.admit(alice.id, alice.session))
+            .filter(|_| hub.admit(alice.id, alice.connection))
             .count();
         assert_eq!(admitted, burst);
         tokio::time::advance(Duration::from_secs(1)).await;
-        assert!(hub.admit(alice.id, alice.session));
+        assert!(hub.admit(alice.id, alice.connection));
     }
 
     #[tokio::test]

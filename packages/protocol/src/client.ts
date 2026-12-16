@@ -34,6 +34,8 @@ export interface RelayClientOptions {
   onProblem?: (reason: string) => void;
   /** For backoff jitter (tests pass a seeded one). */
   random?: () => number;
+  /** The app session's ID; a random UUID by default (tests pass a fixed one). */
+  sessionId?: string;
 }
 
 export interface RelaySession {
@@ -50,6 +52,10 @@ export function reconnectDelayMs(attempt: number, random: () => number): number 
  * One WebSocket session with the relay, re-established with backoff after failures.
  * Messages are not queued while disconnected: positions are live data, and the server
  * holds the last known one where the sender allows it.
+ *
+ * One client is one app session (docs/CRYPTOGRAPHY.md, "Replay protection"): it draws the
+ * session ID itself, announces it in `hello` on every connection, and keeps it and the
+ * sequence numbers across reconnects, so recipients see one session that goes on.
  */
 export class RelayClient {
   #options: RelayClientOptions;
@@ -61,11 +67,13 @@ export class RelayClient {
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   #sequence = 0;
+  readonly #sessionId: string;
   /** Distinguishes the current connection from older ones whose callbacks still fire. */
   #generation = 0;
 
   constructor(options: RelayClientOptions) {
     this.#options = options;
+    this.#sessionId = options.sessionId ?? crypto.randomUUID();
   }
 
   get state(): RelayState {
@@ -100,7 +108,7 @@ export class RelayClient {
     return true;
   }
 
-  /** The next sequence number for this session's envelopes (SPEC.md §12). */
+  /** The next sequence number for this app session's envelopes (SPEC.md §12). */
   nextSequence(): number {
     return ++this.#sequence;
   }
@@ -119,6 +127,11 @@ export class RelayClient {
     if (generation !== this.#generation || !this.#running) return;
     const socket = this.#options.createSocket(url);
     this.#socket = socket;
+    socket.onopen = () => {
+      if (generation !== this.#generation) return;
+      const hello: ClientMessage = { type: 'hello', sessionId: this.#sessionId };
+      socket.send(JSON.stringify(hello));
+    };
     socket.onmessage = (event) => {
       if (generation !== this.#generation || typeof event.data !== 'string') return;
       const message = parseServerMessage(event.data);
@@ -138,8 +151,7 @@ export class RelayClient {
   }
 
   #welcome(message: Extract<ServerMessage, { type: 'welcome' }>) {
-    this.#session = { identityId: message.identityId, sessionId: message.sessionId };
-    this.#sequence = 0;
+    this.#session = { identityId: message.identityId, sessionId: this.#sessionId };
     this.#attempt = 0;
     this.#heartbeatTimer = setInterval(
       () => this.send({ type: 'heartbeat' }),
@@ -168,6 +180,7 @@ export class RelayClient {
     const socket = this.#socket;
     this.#socket = null;
     if (socket) {
+      socket.onopen = null;
       socket.onmessage = null;
       socket.onclose = null;
       socket.close();

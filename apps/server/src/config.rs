@@ -72,6 +72,8 @@ pub struct Config {
     /// keeps guessing a 40-bit code hopeless (docs/CRYPTOGRAPHY.md, "Short code").
     pub code_redeem_rate_per_second: f64,
     pub code_redeem_burst: f64,
+    /// How long a new connection may take to send `hello`.
+    pub hello_timeout: Duration,
     pub max_message_bytes: usize,
     pub max_envelopes_per_message: usize,
     pub max_ciphertext_bytes: usize,
@@ -124,6 +126,7 @@ impl Default for Config {
             redeem_burst: 5.0,
             code_redeem_rate_per_second: 5.0,
             code_redeem_burst: 50.0,
+            hello_timeout: Duration::from_secs(10),
             max_message_bytes: 64 * 1024,
             max_envelopes_per_message: 64,
             max_ciphertext_bytes: 4 * 1024,

@@ -24,7 +24,6 @@ describe('parseServerMessage', () => {
         type: 'welcome',
         protocolVersion: 1,
         identityId: A,
-        sessionId: B,
         heartbeatIntervalMs: 5000,
         presenceTtlMs: 15000,
       },
@@ -50,11 +49,19 @@ describe('parseServerMessage', () => {
       { type: 'location', envelope: { ...envelope, ciphertext: '{}' }, held: false },
       { type: 'location', envelope: { ...envelope, sequence: -1 }, held: false },
       { type: 'location', envelope, held: 'yes' },
+      // Session IDs come from the client; a welcome that hands one out is not the protocol.
+      {
+        type: 'welcome',
+        protocolVersion: 1,
+        identityId: A,
+        sessionId: B,
+        heartbeatIntervalMs: 5000,
+        presenceTtlMs: 15000,
+      },
       {
         type: 'welcome',
         protocolVersion: 2,
         identityId: A,
-        sessionId: B,
         heartbeatIntervalMs: 5000,
         presenceTtlMs: 15000,
       },

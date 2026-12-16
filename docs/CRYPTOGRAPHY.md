@@ -250,7 +250,7 @@ For each update, the sender's client builds one envelope per authorized recipien
 3. **Encryption:** HPKE Base mode to the recipient's location key `keyId` with `info = "event-map/location/v1"` and `aad = header`. `ciphertext = enc (32) || sealed payload`. A fresh ephemeral key per envelope.
 4. **Signature:** `Ed25519-Sign(senderSigningKey, header || SHA-256(ciphertext))`.
 
-`sessionId` is 16 random bytes chosen by the client per app session and announced when the WebSocket opens; the server binds it to the connection. (Today the server assigns it, which gives the server an input to the replay rule; to be changed.)
+`sessionId` is a random UUID (version 4, 122 random bits, 16 bytes in the header) that the client draws once per app session and keeps across reconnects, with its sequence numbers going on. The client announces it in the first WebSocket message (`hello`), not in the URL, so that proxy logs cannot link the reconnects of one app session. The server binds it to the connection and refuses envelopes that carry another; it never assigns one, so it has no input to the replay rule.
 
 While sharing, the client sends at a fixed interval whether or not the user moved, so that the server cannot tell when someone is walking.
 
@@ -441,7 +441,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | A12 | medium   | Threats required by SPEC.md §15 missing                                                         | Design: threat table                                                                |
 | A13 | low      | Replay state not persistent; server-set `held` flag trusted                                     | Design: persistent high-water mark, held by age only                                |
 | A14 | low      | Safety numbers only as strong as the comparison                                                 | Design: offer QR flow, safety number as QR, compare all groups                      |
-| A15 | low      | Integer widths, code derivation, `sessionId` source unspecified                                 | Design: encoding rules, client-chosen `sessionId`. Code: C8                         |
+| A15 | low      | Integer widths, code derivation, `sessionId` source unspecified                                 | Design: encoding rules, client-chosen `sessionId`. Code: done                       |
 | A16 | low      | Strict time order locks out devices with fast clocks                                            | Design: new sessions by unseen `sessionId`, 5 s tolerance                           |
 | A17 | low      | Received payloads not validated                                                                 | Design: "Validating received positions"                                             |
 | A18 | low      | "Server stores only SHA-256(token)" misleading                                                  | Design: client generates the token. Code: done                                      |
@@ -457,7 +457,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: done                                                                          |
 | C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: done                                                                          |
 | C7  | low      | Development payload could reach production                                                      | Code: done                                                                          |
-| C8  | low      | `sessionId` is assigned by the server                                                           | Code: open                                                                          |
+| C8  | low      | `sessionId` is assigned by the server                                                           | Code: done                                                                          |
 | C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: done                                                                          |
 | C10 | question | Ed25519 strictness differs between browsers                                                     | Code: open (negative test vectors)                                                  |
 

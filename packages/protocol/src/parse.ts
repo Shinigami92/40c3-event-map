@@ -97,19 +97,17 @@ export function parseServerMessage(text: string): ServerMessage | null {
   if (!isObject(value)) return null;
   switch (value.type) {
     case 'welcome': {
-      const { protocolVersion, identityId, sessionId, heartbeatIntervalMs, presenceTtlMs } = value;
+      const { protocolVersion, identityId, heartbeatIntervalMs, presenceTtlMs } = value;
       if (
         !hasKeys(value, [
           'type',
           'protocolVersion',
           'identityId',
-          'sessionId',
           'heartbeatIntervalMs',
           'presenceTtlMs',
         ]) ||
         protocolVersion !== PROTOCOL_VERSION ||
         !isUuid(identityId) ||
-        !isUuid(sessionId) ||
         !isUint(heartbeatIntervalMs) ||
         !isUint(presenceTtlMs)
       ) {
@@ -119,7 +117,6 @@ export function parseServerMessage(text: string): ServerMessage | null {
         type: 'welcome',
         protocolVersion,
         identityId,
-        sessionId,
         heartbeatIntervalMs,
         presenceTtlMs,
       };

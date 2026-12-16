@@ -40,6 +40,12 @@ pub struct EncryptedLocationEnvelope {
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(export)]
 pub enum ClientMessage {
+    /// The first message of every connection: the app session's ID, a random UUID the
+    /// client draws once per app session and keeps across reconnects. Envelopes on this
+    /// connection must carry it as `sessionId` (docs/CRYPTOGRAPHY.md, "Replay protection").
+    /// Nothing else is accepted before it, and it is refused afterwards.
+    #[serde(rename_all = "camelCase")]
+    Hello { session_id: Uuid },
     /// Keeps the session and presence alive; send every `heartbeatIntervalMs`.
     Heartbeat,
     /// Location sharing is active again after `stopSharing`.
@@ -57,10 +63,10 @@ pub enum ClientMessage {
 #[ts(export)]
 pub enum ServerMessage {
     #[serde(rename_all = "camelCase")]
+    /// The answer to `hello`.
     Welcome {
         protocol_version: u32,
         identity_id: Uuid,
-        session_id: Uuid,
         heartbeat_interval_ms: u32,
         presence_ttl_ms: u32,
     },

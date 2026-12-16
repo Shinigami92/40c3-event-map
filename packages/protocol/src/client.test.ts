@@ -22,6 +22,9 @@ class FakeSocket implements WebSocketLike {
   close() {
     this.closed = true;
   }
+  open() {
+    this.onopen?.({});
+  }
   receive(message: object) {
     this.onmessage?.({ data: JSON.stringify(message) });
   }
@@ -34,7 +37,6 @@ const welcome = {
   type: 'welcome',
   protocolVersion: 1,
   identityId: ID,
-  sessionId: SESSION,
   heartbeatIntervalMs: 5000,
   presenceTtlMs: 15000,
 };
@@ -53,6 +55,7 @@ function setup(url: () => Promise<string> = async () => 'ws://test/ws') {
     onMessage: (m) => messages.push(m),
     onState: (s) => states.push(s),
     random: () => 1,
+    sessionId: SESSION,
   });
   return { client, sockets, states, messages };
 }
@@ -66,17 +69,22 @@ describe('RelayClient', () => {
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(client.send({ type: 'heartbeat' })).toBe(false);
+    sockets[0]!.open();
     sockets[0]!.receive(welcome);
     sockets[0]!.receive({ type: 'presence', identityId: 'nope', online: true });
     expect(states).toEqual(['connecting', 'connected']);
     expect(client.session).toEqual({ identityId: ID, sessionId: SESSION });
     expect(messages).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(sockets[0]!.sent).toEqual(['{"type":"heartbeat"}', '{"type":"heartbeat"}']);
+    expect(sockets[0]!.sent).toEqual([
+      `{"type":"hello","sessionId":"${SESSION}"}`,
+      '{"type":"heartbeat"}',
+      '{"type":"heartbeat"}',
+    ]);
     expect([client.nextSequence(), client.nextSequence()]).toEqual([1, 2]);
   });
 
-  it('reconnects with exponential backoff and restarts sequences', async () => {
+  it('reconnects with exponential backoff and goes on with the same session', async () => {
     const { client, sockets, states } = setup();
     client.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -92,8 +100,12 @@ describe('RelayClient', () => {
     await vi.advanceTimersByTimeAsync(1_999);
     expect(sockets).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
+    sockets[2]!.open();
     sockets[2]!.receive(welcome);
-    expect(client.nextSequence()).toBe(1);
+    expect(sockets[2]!.sent).toEqual([`{"type":"hello","sessionId":"${SESSION}"}`]);
+    expect(client.session?.sessionId).toBe(SESSION);
+    // Recipients know this session: its sequence numbers go on.
+    expect(client.nextSequence()).toBe(2);
     expect(states).toEqual(['connecting', 'connected', 'connecting', 'connected']);
   });
 
