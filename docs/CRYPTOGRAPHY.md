@@ -355,7 +355,7 @@ End-to-end encryption protects positions against a breached database, a recorded
   - `Permissions-Policy` allowing camera and motion sensors only for the app itself, and no geolocation, microphone, payment, USB or screen capture.
   - The relay's own responses carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `nosniff`, `no-referrer` and `Cache-Control: no-store`; HSTS for it comes from the reverse proxy.
 - **Dependencies:** pinned versions with lockfile integrity, and a review of the diff of crypto-relevant packages on every upgrade.
-- **No development code in releases:** a CI check fails the release if the output contains `dev-unencrypted-v1` or `/dev/identities`, or if the server was built with `dev-auth`. The production server rejects envelopes whose ciphertext decodes to the development format. The end-to-end receive path never falls back to the development decoder.
+- **No development code in releases:** CI builds the production web app and the release server and runs `scripts/check-release.ts`, which fails if the web output contains `dev-unencrypted-v1` or `/dev/identities` (the simulator) or if the server was built with `dev-auth`. The same check runs on whatever is deployed. A server without `dev-auth` rejects envelopes whose ciphertext decodes to the development format (`{"format":"dev-…`). The end-to-end receive path never falls back to the development decoder.
 - **Limiting the damage:** location keys (forward secrecy), and non-extractable keys if chosen (see "Extractable identity keys").
 
 ## Protocol versioning
@@ -456,7 +456,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: done; operator revocation is a restart (sessions live in memory)              |
 | C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: done                                                                          |
 | C6  | low      | Re-inviting a friend overwrites the pinned key                                                  | Code: done                                                                          |
-| C7  | low      | Development payload could reach production                                                      | Code: open (CI check, server rejection)                                             |
+| C7  | low      | Development payload could reach production                                                      | Code: done                                                                          |
 | C8  | low      | `sessionId` is assigned by the server                                                           | Code: open                                                                          |
 | C9  | low      | Cookie removal lacks `Secure`, so browsers ignore it                                            | Code: done                                                                          |
 | C10 | question | Ed25519 strictness differs between browsers                                                     | Code: open (negative test vectors)                                                  |

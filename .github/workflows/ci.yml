@@ -70,3 +70,23 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:server
+
+  # What would be deployed must not contain development code (docs/CRYPTOGRAPHY.md, "Code
+  # delivery"): no simulator in the web build, no dev-auth in the server.
+  release-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @event-map/web build
+        env:
+          NUXT_PUBLIC_EVENT_ID: 40c3
+      - run: cargo build --release --locked -p event-map-server
+      - run: node scripts/check-release.ts --web apps/web/.output/public --server target/release/event-map-server

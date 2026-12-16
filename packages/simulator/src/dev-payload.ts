@@ -10,7 +10,10 @@ import type { Point2D } from '@event-map/venue-model';
  *
  * This file is part of the simulator, which production builds do not contain, and it is
  * only ever used with synthetic identities and synthetic positions against a local
- * `dev-auth` server. Real positions must never be encoded this way.
+ * `dev-auth` server. Real positions must never be encoded this way, and the end-to-end
+ * receive path must never fall back to `decodeDevPayload` when decryption fails.
+ * `scripts/check-release.ts` fails a build that contains `FORMAT`, and servers without
+ * `dev-auth` refuse these payloads.
  */
 
 const FORMAT = 'dev-unencrypted-v1';

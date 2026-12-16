@@ -292,6 +292,16 @@ fn duration_ms(duration: std::time::Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// The start of the simulator's unencrypted development payload, `{"format":"dev-`, in
+/// base64url (15 bytes, so it encodes the same whatever follows). See
+/// `packages/simulator/src/dev-payload.ts`.
+const DEV_PAYLOAD_PREFIX: &str = "eyJmb3JtYXQiOiJkZXYt";
+
+/// Whether this build refuses the development payload: every build without `dev-auth`, so
+/// that a simulator build deployed by mistake cannot relay plaintext positions
+/// (docs/CRYPTOGRAPHY.md, "Code delivery").
+const REFUSES_DEV_PAYLOAD: bool = cfg!(not(feature = "dev-auth"));
+
 fn is_base64url(value: &str) -> bool {
     value
         .bytes()
@@ -1280,7 +1290,10 @@ impl Hub {
                 || envelope.signature.len() > MAX_SIGNATURE_BYTES
             {
                 Some(RejectCode::TooLarge)
-            } else if !is_base64url(&envelope.ciphertext) || !is_base64url(&envelope.signature) {
+            } else if !is_base64url(&envelope.ciphertext)
+                || !is_base64url(&envelope.signature)
+                || (REFUSES_DEV_PAYLOAD && envelope.ciphertext.starts_with(DEV_PAYLOAD_PREFIX))
+            {
                 Some(RejectCode::InvalidMessage)
             } else if now_ms - envelope.timestamp > duration_ms(config.max_message_age)
                 || envelope.timestamp - now_ms > duration_ms(config.max_clock_skew)
@@ -1597,6 +1610,32 @@ mod tests {
             codes(&send(&hub, &alice, too_many)),
             vec![RejectCode::TooManyEnvelopes]
         );
+    }
+
+    #[test]
+    fn dev_payload_prefix_matches_the_simulator_format() {
+        // The simulator's `encodeDevPayload` starts every payload with this JSON.
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(br#"{"format":"dev-"#),
+            DEV_PAYLOAD_PREFIX
+        );
+    }
+
+    #[tokio::test]
+    async fn development_payloads_only_with_dev_auth() {
+        let (hub, alice, mut bob, _) = setup();
+        let mut plaintext = envelope(&alice, bob.id, 1);
+        plaintext.ciphertext = URL_SAFE_NO_PAD.encode(
+            br#"{"format":"dev-unencrypted-v1","levelId":"l0","point":[1,2],"accuracyMeters":3}"#,
+        );
+        let rejections = send(&hub, &alice, vec![plaintext]);
+        if cfg!(feature = "dev-auth") {
+            assert!(rejections.is_empty());
+            assert_eq!(bob.locations().len(), 1);
+        } else {
+            assert_eq!(codes(&rejections), vec![RejectCode::InvalidMessage]);
+            assert!(bob.locations().is_empty());
+        }
     }
 
     #[tokio::test]

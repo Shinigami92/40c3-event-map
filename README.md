@@ -83,7 +83,7 @@ The build also writes `apps/web/.output/security-headers.json`: the Content Secu
 
 With **server: real** in the panel (or `&server=real` in the URL) the simulated attendees go through the local server instead of the model: start it with `cargo run -p event-map-server --features dev-auth`; `nuxt dev` proxies it at `/api` (`EVENT_MAP_SERVER` changes the target, default `http://127.0.0.1:8080`). It runs in real time, and positions are sent **unencrypted** until the crypto design exists, so use it only with the synthetic attendees and a local server. `pnpm test:server` builds the server, starts it and runs the same path from Node.
 
-Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build.
+Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build. Before deploying, `node scripts/check-release.ts --web apps/web/.output/public --server target/release/event-map-server` fails if the web build contains the simulator or the server was built with `dev-auth`; CI runs it on every push. A server without `dev-auth` also refuses the simulator's unencrypted positions.
 
 ## Server
 
