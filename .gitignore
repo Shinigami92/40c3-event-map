@@ -31,6 +31,9 @@ target/
 # Downloaded venue/schedule data (license unclear, never commit)
 .cache/
 apps/web/public/generated/
+# Hall details drawn from plans shared with us privately: kept local until publishing
+# them is confirmed (docs/VENUE-DATA.md, "Hall details").
+events/*/halls/
 
 # Nuxt
 .nitro/

@@ -10,8 +10,10 @@ import { parseArgs } from 'node:util';
 import { renderLevelSvg, validateVenueModel } from '@event-map/venue-model';
 import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
 import { convertOsmVenue } from '../convert.ts';
+import { addHallDetails } from '../halls.ts';
 import { osmBundleSchema } from '../osm.ts';
-import { loadFacts, osmFile } from './shared.ts';
+import { localProjection } from '../project.ts';
+import { loadFacts, loadHallDetails, osmFile } from './shared.ts';
 
 const { values } = parseArgs({ options: { event: { type: 'string', default: '40c3' } } });
 const config = await loadEventConfig(values.event!);
@@ -26,9 +28,20 @@ try {
     cause: error,
   });
 }
-const { model, warnings } = convertOsmVenue(facts, osmBundleSchema.parse(raw), {
-  venueId: config.venueId,
-});
+const osm = osmBundleSchema.parse(raw);
+const { model, warnings } = convertOsmVenue(facts, osm, { venueId: config.venueId });
+const halls = await loadHallDetails(config);
+if (halls.length > 0) {
+  const { toLocal } = localProjection(facts.origin);
+  const nodes = new Map(osm.nodes.map((node) => [node.id, node]));
+  warnings.push(
+    ...addHallDetails(model, halls, (id) => {
+      const node = nodes.get(id);
+      return node ? toLocal(node.lat, node.lon) : null;
+    }),
+  );
+  console.log(`hall details: ${halls.map((hall) => hall.id).join(', ')}`);
+}
 const { errors } = validateVenueModel(model);
 
 for (const warning of warnings) console.warn(`warning: ${warning}`);

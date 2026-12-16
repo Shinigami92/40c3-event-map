@@ -4,7 +4,7 @@ Status: research findings, 2026-12-15. Nothing here has been confirmed by the c3
 
 ## Venue
 
-40C3 takes place **27–30 December 2026 at Hamburg Messe**, a new venue (37C3–39C3 were at the CCH). Hall usage from the official info pages (`events.ccc.de/congress/2026/infos/accessibility/`, incomplete at the time of writing):
+40C3 takes place **27–30 December 2026 at Hamburg Messe**, a new venue (37C3–39C3 were at the CCH). Hall usage from the official info pages (`events.ccc.de/congress/2026/infos/accessibility/`, `/facilities/` and `/travel/`, checked 2026-12-16; the facilities page is still work in progress):
 
 | Use                                       | Location                                    |
 | ----------------------------------------- | ------------------------------------------- |
@@ -14,9 +14,12 @@ Status: research findings, 2026-12-15. Nothing here has been confirmed by the c3
 | Lecture halls 2 "distribute" and 3 "fork" | Hall B7                                     |
 | Lecture hall 4 "inspect"                  | Hall B4, upper level                        |
 | Lecture hall 5 "modify"                   | "Chicago", conference area A                |
+| Heaven                                    | Hall B1, upper level, next to the Skywalk   |
+| CERT (medical)                            | Eingang Ost, upper level                    |
 | Entrances                                 | Eingang Mitte (central), Eingang Ost (east) |
+| Not used, or not public                   | Halls A3, B5, B6; all other entrances       |
 
-Elevators are not always close to stairs and escalators.
+Elevators are not always close to stairs and escalators. Only one wheelchair lift connects the A halls with Eingang Mitte. The infodesk and cloakroom locations are not published yet.
 
 ## Source 1: c3nav
 
@@ -174,6 +177,27 @@ Built now, without anyone's permission, from sources that allow it (`packages/os
 - **Floors** are the outlines and flagged synthetic. Outlines that touch form one walkable area, so routes can cross walls. The A halls are connected with each other, the B halls with each other; OSM has nothing that joins A and B (the real link is the skywalk from B1's upper floor).
 
 Missing, and listed in the model's notes: walls, doors, gates, stairs, escalators, elevators; the smaller real upper floors; Eingang Mitte, Foyer Süd, Foyer West, the hall crossings and the skywalk; conference area A. Most of this can come from c3nav once its 40C3 map is public, from the venue's plans with permission, or from observations on site.
+
+## Hall details
+
+Walls, gates, exits, columns, service blocks and points of interest of a hall, drawn by hand and simplified from the venue's plans (`events/<id>/halls/<drawing>.json`, schema in `packages/osm-adapter/src/halls.ts`). `pnpm venue:build` adds them to the outline model when the folder exists.
+
+- **Frame:** metres, x to the right and y up as on the plan sheet. Two points of it are tied to nodes of the halls' OSM outlines (`anchors`); the build turns and moves the drawing onto the map and refuses it if its scale differs from the outline's by more than 3 %.
+- **Walls** are straight segments with a width and height. Gates, doors and emergency exits are gaps in them, given as distances along the wall; each becomes a point of interest (`Gate`, `Door`, `Emergency exit`, `Passage` for openings to another hall or building). Routes can only pass walls through these gaps.
+- **One drawing, several halls:** a drawing may cover several halls, as the venue's plans do; each point of interest belongs to the hall whose outline it lies in.
+- **Blocks** are solid obstacles for service cores (toilets, stairs, offices); their points of interest sit just outside, where the doors are.
+- **Holes** are openings in a floor (light wells, stair openings); **areas** name parts of a hall (lecture hall seating); **rooms** are named spaces that can be searched for.
+- **Stairs and elevators** connect two floors (`connections`). Stairs are drawn on an intermediate level between the floors, which the build adds, as routing expects; escalators count as stairs. Elevators from the plans are marked unconfirmed: whether visitors may use them is not known.
+- **A level of its own:** a drawing may add a level that sits on a floor, such as a mezzanine (`level`, with `floors` and `rooms`). It is shown with that floor, and routes to its rooms lead to the floor below them. Its altitude is estimated when the plan gives none.
+- **Not included:** the event's own layout (assemblies, stages), and anything the plans do not show.
+- **Not in the repository (for now):** the plans were shared with us privately for building our own models. Until publishing the drawn models is confirmed, `events/*/halls/` is ignored by git and exists only locally; builds without it produce the plain outline model. The plans themselves are never committed or deployed.
+
+Drawn so far:
+
+- Hall A1, ground floor.
+- Halls B1 to B4 and Foyer Ost, ground and upper floor, one frame for both: the plans match the OSM outlines within about a metre. The upper floor has the light wells over the escalators, the bridge to the A halls and lecture hall 4 in B4. Five stairs with escalators (B1, B2 twice, B4, Foyer Ost) and nine lifts connect the floors.
+- Halls A2, A4 and B7, ground floor, from the venue's general hall plans (2020 to 2023) rather than this year's: outer walls, gates, service cores, toilets. Where the lecture halls sit inside A4 and B7 is not known yet.
+- Not drawn: halls A3, B5 and B6, which 40C3 does not use, and conference area A (lecture hall 5 "modify" in "Chicago", on the 3rd floor of Eingang Mitte), for which no floor plan is available.
 
 ## Internal coordinate system
 

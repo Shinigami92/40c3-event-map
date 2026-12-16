@@ -849,7 +849,11 @@ onMounted(async () => {
           <span
             v-if="model?.floors.some((f) => f.synthetic)"
             class="badge"
-            title="Floor outlines are approximated from public features. There are no walls."
+            :title="
+              model.lineObstacles.length
+                ? 'Floor outlines are approximated from public features. Walls only where they were drawn.'
+                : 'Floor outlines are approximated from public features. There are no walls.'
+            "
           >
             <span class="long">approximate floors</span><span class="short">approx.</span>
           </span>
