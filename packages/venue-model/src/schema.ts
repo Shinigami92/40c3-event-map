@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// Zod without generated code: the app's Content Security Policy does not allow `Function`
+// (apps/web/security-headers), and Zod would try it.
+z.config({ jitless: true });
+
 /**
  * Generic, renderer-independent venue model.
  *

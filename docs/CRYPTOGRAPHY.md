@@ -348,11 +348,12 @@ End-to-end encryption protects positions against a breached database, a recorded
 
 - **Separate hosting:** the static app is served from its own origin, which hosts nothing else, by different infrastructure than the relay, so a breach of the relay alone cannot change the code.
 - **Reproducible builds:** every release publishes SHA-256 hashes of all assets and of `sw.js`, from a signed release tag. The About screen shows the running build's hash so that technical users can compare.
-- **Strict headers** (before any real deployment):
-  - `Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-…'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'` (the hash is that of Nuxt's inline boot script);
+- **Strict headers**, generated with every build (`apps/web/security-headers`): the build writes them to `apps/web/.output/security-headers.json` for the host to send, and puts the policy into every page as a `<meta>` tag as well, so that it also holds for pages the service worker serves and on a host that forgets the header:
+  - `Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-…'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types vue event-map` (the hash is that of Nuxt's inline runtime config, which changes with every build; the meta tag leaves out `frame-ancestors`, which browsers ignore there). The only Trusted Types policies are Vue's and the app's own, which admits the service worker URL and nothing else. Zod runs without generated code (`jitless`);
   - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`;
   - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`;
-  - `Permissions-Policy` allowing camera and motion sensors only for the app itself.
+  - `Permissions-Policy` allowing camera and motion sensors only for the app itself, and no geolocation, microphone, payment, USB or screen capture.
+  - The relay's own responses carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `nosniff`, `no-referrer` and `Cache-Control: no-store`; HSTS for it comes from the reverse proxy.
 - **Dependencies:** pinned versions with lockfile integrity, and a review of the diff of crypto-relevant packages on every upgrade.
 - **No development code in releases:** a CI check fails the release if the output contains `dev-unencrypted-v1` or `/dev/identities`, or if the server was built with `dev-auth`. The production server rejects envelopes whose ciphertext decodes to the development format. The end-to-end receive path never falls back to the development decoder.
 - **Limiting the damage:** location keys (forward secrecy), and non-extractable keys if chosen (see "Extractable identity keys").
@@ -450,7 +451,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | Q2  | question | `@hpke/core` with non-extractable X25519 keys                                                   | Open: check before writing end-to-end code                                          |
 | Q3  | question | Re-adding a friend after server data loss                                                       | Design: "Re-adding a friend"                                                        |
 | C1  | high     | `useSharing` takes the audience and global switch from the server                               | Code: done; linked devices not built yet                                            |
-| C2  | medium   | No CSP, HSTS or other security headers                                                          | Code: open (headers listed in "Code delivery")                                      |
+| C2  | medium   | No CSP, HSTS or other security headers                                                          | Code: done; the host must send the generated headers (no deployment yet)            |
 | C3  | medium   | Authentication rate limit is global only                                                        | Code: open                                                                          |
 | C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: open                                                                          |
 | C5  | low      | Invitation creation not rate-limited; linear scans under the global lock                        | Code: open                                                                          |

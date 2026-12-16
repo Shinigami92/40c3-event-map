@@ -181,8 +181,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <p>
           <strong>The app's code.</strong> This is a website: whoever controls the code your browser
           loads (the operator, the host, or someone who broke into them) could ship a version that
-          reads your keys. <em>Planned:</em> separate hosting, published checksums of each release,
-          strict browser security settings, and keys that change every 12 hours.
+          reads your keys. Strict browser security settings already let the app run only its own
+          scripts, which blocks injected ones. <em>Planned:</em> separate hosting, published
+          checksums of each release, and keys that change every 12 hours.
         </p>
         <p>
           <strong>A stolen or seized phone.</strong> Whoever has it unlocked gets your keys, your

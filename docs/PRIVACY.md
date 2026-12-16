@@ -124,7 +124,7 @@ End-to-end encryption protects what a position says, not the fact that you commu
 
 Event Map is a website. Whoever controls the code that your browser loads from it (the operator, the hosting provider, or someone who broke into either, or into a library the app uses) could ship a version that reads your keys and your friend list. End-to-end encryption protects your positions against a breached database, a recorded connection and a curious operator; it cannot protect against the code itself. This is true of every encrypted web app.
 
-What limits it (planned, before the app is used for real): the app is served from its own address and separately from the server that relays positions; each release publishes checksums of its files, built reproducibly from the public source, and the app shows the checksum of the version you run; strict browser security settings (Content Security Policy) block injected scripts; and short-lived encryption keys limit what stolen keys reveal.
+What limits it: strict browser security settings (a Content Security Policy with Trusted Types) let the app run only its own scripts, which blocks injected ones; this is in every page already. Planned, before the app is used for real: the app is served from its own address and separately from the server that relays positions; each release publishes checksums of its files, built reproducibly from the public source, and the app shows the checksum of the version you run; and short-lived encryption keys limit what stolen keys reveal.
 
 ### If your phone is stolen or seized
 

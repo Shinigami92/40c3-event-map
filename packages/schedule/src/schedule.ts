@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import type { FrabSchedule } from './frab.ts';
 
+// Zod without generated code: the app's Content Security Policy does not allow `Function`
+// (apps/web/security-headers), and Zod would try it.
+z.config({ jitless: true });
+
 /*
  * Normalized schedule, as served to clients from our own origin (SPEC.md §6, "Fetching and
  * privacy"). Clients always download the whole document and filter locally.

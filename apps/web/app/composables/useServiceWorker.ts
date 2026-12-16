@@ -3,6 +3,37 @@
  * a new version has been installed. Development builds have none.
  */
 
+interface TrustedTypes {
+  createPolicy(
+    name: string,
+    rules: { createScriptURL(url: string): string },
+  ): { createScriptURL(url: string): unknown };
+}
+
+/**
+ * The Content Security Policy requires Trusted Types for script URLs
+ * (apps/web/security-headers): this policy lets exactly the service worker through.
+ */
+let trustedUrl: string | null = null;
+
+function serviceWorkerUrl(): string {
+  if (trustedUrl) return trustedUrl;
+  const types = (window as { trustedTypes?: TrustedTypes }).trustedTypes;
+  if (!types) return SERVICE_WORKER;
+  // Created once: the policy allows no second policy of the same name.
+  const policy = types.createPolicy('event-map', {
+    createScriptURL(url) {
+      if (url !== SERVICE_WORKER) throw new TypeError(`Not the service worker: ${url}`);
+      return url;
+    },
+  });
+  // A TrustedScriptURL, which `register` accepts in place of the string.
+  trustedUrl = policy.createScriptURL(SERVICE_WORKER) as string;
+  return trustedUrl;
+}
+
+const SERVICE_WORKER = '/sw.js';
+
 function setup() {
   const updateReady = ref(false);
   let registration: ServiceWorkerRegistration | null = null;
@@ -21,7 +52,7 @@ function setup() {
       return;
     }
     try {
-      registration = await navigator.serviceWorker.register('/sw.js', {
+      registration = await navigator.serviceWorker.register(serviceWorkerUrl(), {
         scope: '/',
         updateViaCache: 'none',
       });

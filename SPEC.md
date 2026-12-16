@@ -1362,6 +1362,8 @@ QR codes on posters and flyers only open the website.
 - HSTS.
 - Secure cookie settings where cookies are used.
 - Appropriate Content Security Policy.
+
+  Implementation status: every build generates the static app's headers (`apps/web/security-headers`, written to `.output/security-headers.json`, with the policy also in each page as a `<meta>` tag), and the server adds its own to every API response; see docs/CRYPTOGRAPHY.md, "Code delivery". There is no deployment yet to send them.
 - Strict CORS policy.
 - CSRF protection where applicable.
 - Rate limiting.

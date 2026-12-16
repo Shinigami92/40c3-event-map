@@ -32,6 +32,9 @@ export default defineNuxtConfig({
     },
   },
   typescript: { strict: true },
+  // No inline import map: every inline script needs a hash in the Content Security Policy
+  // (modules/security-headers.ts), and this one is not needed.
+  experimental: { entryImportMap: false },
   // Which event's generated venue and schedule to load (`NUXT_PUBLIC_EVENT_ID=40c3`).
   runtimeConfig: { public: { eventId: '39c3' } },
   app: {

@@ -16,7 +16,9 @@ mod ws;
 
 use std::sync::Arc;
 
-use axum::{Json, Router, routing::get};
+use axum::http::{HeaderValue, header};
+use axum::response::Response;
+use axum::{Json, Router, middleware, routing::get};
 use serde::Serialize;
 
 pub use config::Config;
@@ -41,7 +43,32 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .merge(friends::routes());
     #[cfg(feature = "dev-auth")]
     let router = router.merge(dev::routes());
-    router.with_state(hub)
+    router
+        .with_state(hub)
+        .layer(middleware::map_response(security_headers))
+}
+
+/// Headers on every API response (SPEC.md §15, docs/CRYPTOGRAPHY.md "Code delivery"): its
+/// JSON is never a page, a frame, a script or a cached copy. HSTS comes from the reverse
+/// proxy, which knows that the connection is HTTPS.
+async fn security_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Runs the periodic cleanup (presence TTL, held-position expiry, inactive identities)
@@ -186,6 +213,24 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json, serde_json::json!({ "status": "ok" }));
+    }
+
+    #[tokio::test]
+    async fn responses_carry_security_headers() {
+        for uri in ["/health", "/nope"] {
+            let response = app()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let headers = response.headers();
+            assert_eq!(
+                headers[header::CONTENT_SECURITY_POLICY],
+                "default-src 'none'; frame-ancestors 'none'"
+            );
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        }
     }
 
     #[tokio::test]
