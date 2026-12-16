@@ -58,6 +58,12 @@ pub struct Config {
     pub invitation_completion: Duration,
     /// Open invitations at most (protects memory against floods).
     pub max_open_invitations: usize,
+    /// Invitations created per identity per second, with bursts up to `invite_burst`.
+    pub invite_rate_per_second: f64,
+    pub invite_burst: f64,
+    /// Redeemed invitations per identity (on either side) that are not confirmed yet; more
+    /// are refused until these complete or expire.
+    pub max_pending_invitations: usize,
     /// Redemptions per identity per second, with bursts up to `redeem_burst`.
     pub redeem_rate_per_second: f64,
     pub redeem_burst: f64,
@@ -110,6 +116,10 @@ impl Default for Config {
             invitation_lifetime: Duration::from_secs(5 * 60),
             invitation_completion: Duration::from_secs(10 * 60),
             max_open_invitations: 10_000,
+            // Enough to add a table of friends in one go; then one a minute.
+            invite_rate_per_second: 1.0 / 60.0,
+            invite_burst: 20.0,
+            max_pending_invitations: 10,
             redeem_rate_per_second: 5.0 / 60.0,
             redeem_burst: 5.0,
             code_redeem_rate_per_second: 5.0,

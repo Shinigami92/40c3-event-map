@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::invitations::{Invitation, Invitations};
 use crate::limits::{Action, Limits, TokenBucket};
 use crate::protocol::{
     ClientMessage, EncryptedLocationEnvelope, FriendPermissions, PROTOCOL_VERSION, RejectCode,
@@ -137,21 +138,6 @@ fn token_hash(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
-/// An invitation (SPEC.md §10, docs/CRYPTOGRAPHY.md "Friend connections").
-struct Invitation {
-    inviter: Uuid,
-    /// SHA-256 of the token; the token itself is never stored.
-    token_hash: [u8; 32],
-    /// Short code (8 Crockford base32 characters), usable until redeemed.
-    code: String,
-    redeemer: Option<Uuid>,
-    /// Who confirmed, and whether they verified the other's key (QR scan).
-    confirmations: HashMap<Uuid, bool>,
-    completed: bool,
-    /// Before redemption: the end of redeemability. After: when the record is dropped.
-    expires_at: Instant,
-}
-
 /// How an invitation is named when redeemed.
 #[derive(Debug, Clone, Copy)]
 pub enum InvitationSecret<'a> {
@@ -264,7 +250,9 @@ struct Inner {
     identities: HashMap<Uuid, IdentityState>,
     auth: HashMap<[u8; 32], AuthSession>,
     challenges: HashMap<Uuid, Challenge>,
-    invitations: HashMap<Uuid, Invitation>,
+    invitations: Invitations,
+    /// Per identity, for creating invitations.
+    invite_buckets: HashMap<Uuid, TokenBucket>,
     /// Per identity, for redemptions.
     redeem_buckets: HashMap<Uuid, TokenBucket>,
     /// Global, for short-code redemptions.
@@ -402,9 +390,9 @@ impl Inner {
         }
         self.held
             .retain(|&(sender, recipient), _| sender != id && recipient != id);
-        self.invitations
-            .retain(|_, invitation| invitation.inviter != id && invitation.redeemer != Some(id));
+        self.invitations.remove_of(id, |_| true);
         self.auth.retain(|_, session| session.identity_id != id);
+        self.invite_buckets.remove(&id);
         self.redeem_buckets.remove(&id);
         // Dropping the state drops its connections' outboxes, which closes the sockets.
         self.identities.remove(&id);
@@ -523,6 +511,14 @@ impl Inner {
         true
     }
 
+    fn invite_allowed(&mut self, config: &Config, identity: Uuid) -> bool {
+        let now = Instant::now();
+        self.invite_buckets
+            .entry(identity)
+            .or_insert_with(|| TokenBucket::full(config.invite_burst, now))
+            .take(config.invite_rate_per_second, config.invite_burst, now)
+    }
+
     fn redeem_allowed(&mut self, config: &Config, identity: Uuid, by_code: bool) -> bool {
         let now = Instant::now();
         let own = self
@@ -542,7 +538,7 @@ impl Inner {
     }
 
     fn invitation_view(&self, id: Uuid, viewer: Uuid) -> Option<InvitationView> {
-        let invitation = self.invitations.get(&id)?;
+        let invitation = self.invitations.get(id)?;
         let now = Instant::now();
         if invitation.expires_at <= now {
             return None;
@@ -868,31 +864,30 @@ impl Hub {
         {
             return Err(InvitationError::Unavailable);
         }
+        if inner.invitations.pending_of(inviter) >= self.config.max_pending_invitations
+            || !inner.invite_allowed(&self.config, inviter)
+        {
+            return Err(InvitationError::RateLimited);
+        }
+        // One unredeemed invitation per identity: a new one replaces it.
         inner
             .invitations
-            .retain(|_, i| i.inviter != inviter || i.redeemer.is_some());
+            .remove_of(inviter, |i| i.redeemer.is_none());
         if inner.invitations.len() >= self.config.max_open_invitations {
             return Err(InvitationError::Unavailable);
         }
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let code = loop {
             let code = new_code();
-            if !inner.invitations.values().any(|i| i.code == code) {
+            if !inner.invitations.code_taken(&code) {
                 break code;
             }
         };
         let id = Uuid::new_v4();
+        let expires_at = Instant::now() + self.config.invitation_lifetime;
         inner.invitations.insert(
             id,
-            Invitation {
-                inviter,
-                token_hash: token_hash(&token),
-                code: code.clone(),
-                redeemer: None,
-                confirmations: HashMap::new(),
-                completed: false,
-                expires_at: Instant::now() + self.config.invitation_lifetime,
-            },
+            Invitation::new(inviter, token_hash(&token), code.clone(), expires_at),
         );
         Ok(CreatedInvitation {
             id,
@@ -919,35 +914,33 @@ impl Hub {
             return Err(InvitationError::Unavailable);
         }
         let by_code = matches!(secret, InvitationSecret::Code(_));
-        if !inner.redeem_allowed(&self.config, redeemer, by_code) {
+        if inner.invitations.pending_of(redeemer) >= self.config.max_pending_invitations
+            || !inner.redeem_allowed(&self.config, redeemer, by_code)
+        {
             return Err(InvitationError::RateLimited);
         }
         let now = Instant::now();
-        let (hash, code) = match secret {
-            InvitationSecret::Token(token) => (Some(token_hash(token)), None),
-            InvitationSecret::Code(code) => (None, Some(normalize_code(code))),
+        let id = match secret {
+            InvitationSecret::Token(token) => inner.invitations.by_token(&token_hash(token)),
+            InvitationSecret::Code(code) => inner.invitations.by_code(&normalize_code(code)),
         };
-        let found = inner.invitations.iter().find_map(|(&id, i)| {
-            let matches = hash.is_some_and(|h| h == i.token_hash)
-                || code.as_deref().is_some_and(|c| c == i.code);
-            (matches && i.redeemer.is_none() && i.expires_at > now).then_some((id, i.inviter))
-        });
-        let Some((id, inviter)) = found else {
+        let Some((id, inviter)) = id
+            .and_then(|id| inner.invitations.get(id).map(|i| (id, i)))
+            .filter(|(_, i)| i.expires_at > now)
+            .map(|(id, i)| (id, i.inviter))
+        else {
             return Err(InvitationError::NotFound);
         };
         if inviter == redeemer {
             return Err(InvitationError::OwnInvitation);
         }
         if inner.friendships.contains_key(&pair(inviter, redeemer)) {
-            inner.invitations.remove(&id);
+            inner.invitations.remove(id);
             return Err(InvitationError::AlreadyFriends);
         }
-        let invitation = inner
+        inner
             .invitations
-            .get_mut(&id)
-            .ok_or(InvitationError::NotFound)?;
-        invitation.redeemer = Some(redeemer);
-        invitation.expires_at = now + self.config.invitation_completion;
+            .redeem(id, redeemer, now + self.config.invitation_completion);
         inner
             .invitation_view(id, redeemer)
             .ok_or(InvitationError::NotFound)
@@ -972,13 +965,10 @@ impl Hub {
         if view.completed {
             return Some(view);
         }
-        let invitation = inner.invitations.get_mut(&id)?;
-        invitation.confirmations.insert(identity, key_verified);
-        if let (Some(&mine), Some(&theirs)) = (
-            invitation.confirmations.get(&identity),
-            invitation.confirmations.get(&peer),
-        ) {
-            invitation.completed = true;
+        let invitation = inner.invitations.confirm(id, identity, key_verified)?;
+        if invitation.completed {
+            let mine = invitation.confirmations[&identity];
+            let theirs = invitation.confirmations[&peer];
             inner.befriend(identity, peer, mine, theirs);
         }
         inner.invitation_view(id, identity)
@@ -991,7 +981,7 @@ impl Hub {
             return false;
         };
         if !view.completed {
-            inner.invitations.remove(&id);
+            inner.invitations.remove(id);
         }
         true
     }
@@ -1408,13 +1398,19 @@ impl Hub {
         inner
             .challenges
             .retain(|_, challenge| challenge.expires_at > now);
-        inner.invitations.retain(|_, i| i.expires_at > now);
+        inner.invitations.remove_expired(now);
         // A bucket idle this long has refilled; dropping it changes nothing.
         let refill = std::time::Duration::from_secs_f64(
             self.config.redeem_burst / self.config.redeem_rate_per_second,
         );
         inner
             .redeem_buckets
+            .retain(|_, bucket| now.duration_since(bucket.updated) < refill);
+        let refill = std::time::Duration::from_secs_f64(
+            self.config.invite_burst / self.config.invite_rate_per_second,
+        );
+        inner
+            .invite_buckets
             .retain(|_, bucket| now.duration_since(bucket.updated) < refill);
         drop(inner);
         self.limits.sweep(&self.config, now);

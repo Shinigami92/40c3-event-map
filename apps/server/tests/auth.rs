@@ -152,7 +152,11 @@ async fn register(app: &Router, identity: &Identity) -> Response {
 }
 
 fn app() -> (Arc<Hub>, Router) {
-    let hub = Arc::new(Hub::new(Config::default()));
+    app_with(Config::default())
+}
+
+fn app_with(config: Config) -> (Arc<Hub>, Router) {
+    let hub = Arc::new(Hub::new(config));
     (Arc::clone(&hub), event_map_server::router(hub))
 }
 
@@ -625,6 +629,61 @@ async fn invitation_misuse_is_refused() {
     )
     .await;
     assert_eq!(both.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn invitations_are_limited_per_identity() {
+    let (_, app) = app_with(Config {
+        invite_burst: 3.0,
+        max_pending_invitations: 2,
+        ..Config::default()
+    });
+    let people: Vec<Identity> = (40..44).map(Identity::new).collect();
+    let mut sessions = Vec::new();
+    for person in &people {
+        sessions.push(signed_in(&app, person).await);
+    }
+    let [alice, bob, carol, dave] = &sessions[..] else {
+        unreachable!()
+    };
+    let create = |session: &String| {
+        let session = session.clone();
+        let app = app.clone();
+        async move { as_user(&app, &session, "POST", "/invitations", None).await }
+    };
+    let redeem = |session: &String, invitation: &Response| {
+        let token = invitation.body["token"].as_str().unwrap().to_owned();
+        let session = session.clone();
+        let app = app.clone();
+        async move {
+            let body = Some(json!({ "token": token }));
+            as_user(&app, &session, "POST", "/invitations/redeem", body)
+                .await
+                .status
+        }
+    };
+
+    // Bob redeems invitations from Alice and Carol, and confirms none: two pending.
+    let from_alice = create(alice).await;
+    assert_eq!(redeem(bob, &from_alice).await, StatusCode::OK);
+    let from_carol = create(carol).await;
+    assert_eq!(redeem(bob, &from_carol).await, StatusCode::OK);
+    // A third is refused for Bob, as redeemer or as inviter, but not for Dave.
+    let from_dave = create(dave).await;
+    assert_eq!(redeem(bob, &from_dave).await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(create(bob).await.status, StatusCode::TOO_MANY_REQUESTS);
+    // Declining one frees a place.
+    let id = from_alice.body["invitationId"].as_str().unwrap();
+    let declined = as_user(&app, bob, "DELETE", &format!("/invitations/{id}"), None).await;
+    assert_eq!(declined.status, StatusCode::NO_CONTENT);
+    assert_eq!(redeem(bob, &from_dave).await, StatusCode::OK);
+
+    // Creating: a burst, then one a minute. Replaced invitations count too.
+    for _ in 0..2 {
+        assert_eq!(create(alice).await.status, StatusCode::OK);
+    }
+    assert_eq!(create(alice).await.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(create(dave).await.status, StatusCode::OK);
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ pub mod auth;
 pub mod config;
 pub mod friends;
 pub mod hub;
+mod invitations;
 pub mod limits;
 pub mod protocol;
 pub mod store;
