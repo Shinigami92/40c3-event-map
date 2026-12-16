@@ -141,8 +141,8 @@ fn token_hash(token: &str) -> [u8; 32] {
 /// How an invitation is named when redeemed.
 #[derive(Debug, Clone, Copy)]
 pub enum InvitationSecret<'a> {
-    /// The 32-byte token of a QR code or link, base64url.
-    Token(&'a str),
+    /// The 32-byte token of a QR code or link.
+    Token([u8; 32]),
     /// The short code, typed in.
     Code(&'a str),
 }
@@ -154,6 +154,9 @@ pub enum InvitationError {
     /// Inviting oneself.
     OwnInvitation,
     AlreadyFriends,
+    /// Another open invitation has this token hash. A client that draws its token at random
+    /// never meets this; one that copies someone else's token must not take it over.
+    TokenInUse,
     RateLimited,
     /// Too many open invitations on the server, or an identity without keys.
     Unavailable,
@@ -172,11 +175,10 @@ pub struct InvitationView {
     pub expires_in: std::time::Duration,
 }
 
-/// A newly created invitation. The token and code are returned once and never stored.
+/// A newly created invitation. The code is returned once.
 #[derive(Debug, Clone)]
 pub struct CreatedInvitation {
     pub id: Uuid,
-    pub token: String,
     pub code: String,
     pub expires_in: std::time::Duration,
 }
@@ -854,7 +856,13 @@ impl Hub {
 
     /// A new invitation from a registered identity. Replaces the inviter's unredeemed ones:
     /// regenerating an invitation invalidates the old QR code, link and short code.
-    pub fn create_invitation(&self, inviter: Uuid) -> Result<CreatedInvitation, InvitationError> {
+    /// `token_hash`: SHA-256 of the token the client generated; the token itself reaches the
+    /// server only when the invitation is redeemed.
+    pub fn create_invitation(
+        &self,
+        inviter: Uuid,
+        token_hash: [u8; 32],
+    ) -> Result<CreatedInvitation, InvitationError> {
         let mut inner = self.lock();
         if inner
             .identities
@@ -873,10 +881,12 @@ impl Hub {
         inner
             .invitations
             .remove_of(inviter, |i| i.redeemer.is_none());
+        if inner.invitations.by_token(&token_hash).is_some() {
+            return Err(InvitationError::TokenInUse);
+        }
         if inner.invitations.len() >= self.config.max_open_invitations {
             return Err(InvitationError::Unavailable);
         }
-        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let code = loop {
             let code = new_code();
             if !inner.invitations.code_taken(&code) {
@@ -887,11 +897,10 @@ impl Hub {
         let expires_at = Instant::now() + self.config.invitation_lifetime;
         inner.invitations.insert(
             id,
-            Invitation::new(inviter, token_hash(&token), code.clone(), expires_at),
+            Invitation::new(inviter, token_hash, code.clone(), expires_at),
         );
         Ok(CreatedInvitation {
             id,
-            token,
             code,
             expires_in: self.config.invitation_lifetime,
         })
@@ -921,7 +930,9 @@ impl Hub {
         }
         let now = Instant::now();
         let id = match secret {
-            InvitationSecret::Token(token) => inner.invitations.by_token(&token_hash(token)),
+            InvitationSecret::Token(token) => {
+                inner.invitations.by_token(&Sha256::digest(token).into())
+            }
             InvitationSecret::Code(code) => inner.invitations.by_code(&normalize_code(code)),
         };
         let Some((id, inviter)) = id

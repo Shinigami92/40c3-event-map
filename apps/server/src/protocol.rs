@@ -176,21 +176,30 @@ pub struct PublicIdentityBundle {
     pub encryption_key: String,
 }
 
-/// `POST /invitations`. The token and code are shown once; the server keeps only a hash of
-/// the token.
+/// `POST /invitations`. The client generates the token (32 random bytes, which go into the
+/// QR code or link fragment) and sends only its hash: the server sees the token first when
+/// someone redeems it (docs/CRYPTOGRAPHY.md, "Invitation tokens").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct CreateInvitation {
+    /// SHA-256 of the 32 token bytes, base64url.
+    pub token_hash: String,
+}
+
+/// The answer to `POST /invitations`. The code is shown once and stays valid until the
+/// invitation is redeemed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct InvitationCreated {
     pub invitation_id: Uuid,
-    /// 32 random bytes, base64url: goes into the QR code or link fragment.
-    pub token: String,
     /// 8 Crockford base32 characters, to read out or type.
     pub code: String,
     pub expires_in_ms: u32,
 }
 
-/// `POST /invitations/redeem`: exactly one of `token` and `code`.
+/// `POST /invitations/redeem`: exactly one of `token` (32 bytes, base64url) and `code`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]

@@ -4,6 +4,7 @@ import {
   fromBase64url,
   invitationCommitment,
   responseCommitment,
+  sha256,
   type PublicIdentity,
 } from '@event-map/crypto';
 import type {
@@ -216,10 +217,16 @@ export class InvitationFlow {
   /** Creates (or regenerates) an invitation to show. */
   async invite(): Promise<FlowState> {
     if ('invitationId' in this.state && this.state.step !== 'inviting') await this.cancel();
-    const result = await this.#client.createInvitation();
+    // The token is drawn here and goes only into the QR code or link; the server gets its
+    // hash, and sees the token first when someone redeems it.
+    const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+    const result = await this.#client.createInvitation({
+      tokenHash: base64url(await sha256(tokenBytes)),
+    });
     if (!result.ok) return this.#fail(failure(result.error));
-    const { invitationId, token, code, expiresInMs } = result.value;
-    const commitment = await invitationCommitment(fromBase64url(token), this.#me.identity);
+    const { invitationId, code, expiresInMs } = result.value;
+    const token = base64url(tokenBytes);
+    const commitment = await invitationCommitment(tokenBytes, this.#me.identity);
     return this.#set({
       step: 'inviting',
       invitationId,

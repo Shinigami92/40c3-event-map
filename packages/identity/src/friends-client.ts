@@ -2,6 +2,7 @@ import type {
   FriendInfo,
   FriendPermissions,
   SharingState,
+  CreateInvitation,
   InvitationCreated,
   InvitationState,
   RedeemInvitation,
@@ -62,8 +63,9 @@ export class FriendsClient {
     return { ok: true, value };
   }
 
-  createInvitation() {
-    return this.#request<InvitationCreated>('POST', '/invitations');
+  /** The token stays on this device: only its hash is sent. */
+  createInvitation(request: CreateInvitation) {
+    return this.#request<InvitationCreated>('POST', '/invitations', request);
   }
 
   redeem(secret: RedeemInvitation) {

@@ -20,8 +20,8 @@ use crate::auth::{check_csrf, session_identity};
 use crate::hub::{Hub, IdentityKeys, InvitationError, InvitationSecret, InvitationView};
 use crate::limits::{Action, ClientAddress};
 use crate::protocol::{
-    ConfirmInvitation, FriendInfo, FriendPermissions, InvitationCreated, InvitationState,
-    PublicIdentityBundle, RedeemInvitation, SharingState,
+    ConfirmInvitation, CreateInvitation, FriendInfo, FriendPermissions, InvitationCreated,
+    InvitationState, PublicIdentityBundle, RedeemInvitation, SharingState,
 };
 
 pub fn routes() -> Router<Arc<Hub>> {
@@ -61,11 +61,16 @@ fn state(viewer: Uuid, view: &InvitationView) -> InvitationState {
     }
 }
 
+/// 32 bytes in base64url (a token or its hash).
+fn bytes32(text: &str) -> Option<[u8; 32]> {
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+}
+
 fn error(error: InvitationError) -> Response {
     match error {
         InvitationError::NotFound => StatusCode::NOT_FOUND,
         InvitationError::OwnInvitation => StatusCode::UNPROCESSABLE_ENTITY,
-        InvitationError::AlreadyFriends => StatusCode::CONFLICT,
+        InvitationError::AlreadyFriends | InvitationError::TokenInUse => StatusCode::CONFLICT,
         InvitationError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         InvitationError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
@@ -83,18 +88,21 @@ async fn create(
     ClientAddress(client): ClientAddress,
     headers: HeaderMap,
     jar: CookieJar,
+    Json(request): Json<CreateInvitation>,
 ) -> Response {
     let identity = match caller(&hub, &headers, &jar) {
         Ok(identity) => identity,
         Err(response) => return response,
     };
+    let Some(token_hash) = bytes32(&request.token_hash) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     if !hub.admit_request(client, Action::Invitation) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
-    match hub.create_invitation(identity) {
+    match hub.create_invitation(identity, token_hash) {
         Ok(created) => Json(InvitationCreated {
             invitation_id: created.id,
-            token: created.token,
             code: created.code,
             expires_in_ms: millis(created.expires_in),
         })
@@ -115,7 +123,10 @@ async fn redeem(
         Err(response) => return response,
     };
     let secret = match (&request.token, &request.code) {
-        (Some(token), None) => InvitationSecret::Token(token),
+        (Some(token), None) => match bytes32(token) {
+            Some(token) => InvitationSecret::Token(token),
+            None => return StatusCode::BAD_REQUEST.into_response(),
+        },
         (None, Some(code)) => InvitationSecret::Code(code),
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };

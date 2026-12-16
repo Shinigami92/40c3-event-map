@@ -444,7 +444,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | A15 | low      | Integer widths, code derivation, `sessionId` source unspecified                                 | Design: encoding rules, client-chosen `sessionId`. Code: C8                         |
 | A16 | low      | Strict time order locks out devices with fast clocks                                            | Design: new sessions by unseen `sessionId`, 5 s tolerance                           |
 | A17 | low      | Received payloads not validated                                                                 | Design: "Validating received positions"                                             |
-| A18 | low      | "Server stores only SHA-256(token)" misleading                                                  | Design: client generates the token. Code: to change                                 |
+| A18 | low      | "Server stores only SHA-256(token)" misleading                                                  | Design: client generates the token. Code: done                                      |
 | A19 | low      | Identity IDs can be taken over after deletion                                                   | Design: tombstone with the signing key                                              |
 | A20 | low      | A forwarded QR screenshot counts as in person                                                   | Design: scanner hint, optional rotating QR                                          |
 | Q1  | question | Deniability                                                                                     | Decided: keep signatures                                                            |

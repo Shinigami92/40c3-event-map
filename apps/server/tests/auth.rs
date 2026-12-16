@@ -13,6 +13,7 @@ use event_map_server::hub::IdentityKeys;
 use event_map_server::{Config, Hub, SESSION_COOKIE};
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -368,6 +369,24 @@ async fn signed_in(app: &Router, identity: &Identity) -> String {
     token_of(&response.cookie.unwrap()).to_owned()
 }
 
+/// Creates an invitation as the app does: it draws the token and sends only its hash. The
+/// token is added to the returned body as `token`, for the tests to redeem it.
+async fn invite(app: &Router, session: &str) -> Response {
+    let token: [u8; 32] = rand::random();
+    let hash: [u8; 32] = Sha256::digest(token).into();
+    let body = Some(json!({ "tokenHash": b64(&hash) }));
+    let mut created = as_user(app, session, "POST", "/invitations", body).await;
+    if created.status == StatusCode::OK {
+        assert_eq!(
+            created.body.get("token"),
+            None,
+            "the server never knows the token"
+        );
+        created.body["token"] = json!(b64(&token));
+    }
+    created
+}
+
 async fn as_user(
     app: &Router,
     token: &str,
@@ -384,7 +403,7 @@ async fn qr_invitation_verified_in_both_directions() {
     let (alice, bob) = (Identity::new(10), Identity::new(11));
     let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
 
-    let created = as_user(&app, &a, "POST", "/invitations", None).await;
+    let created = invite(&app, &a).await;
     assert_eq!(created.status, StatusCode::OK);
     let id = created.body["invitationId"].as_str().unwrap().to_owned();
     let token = created.body["token"].as_str().unwrap().to_owned();
@@ -476,7 +495,7 @@ async fn short_code_friendship_stays_unverified_until_both_compare() {
     let (_, app) = app();
     let (alice, bob) = (Identity::new(20), Identity::new(21));
     let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
-    let created = as_user(&app, &a, "POST", "/invitations", None).await;
+    let created = invite(&app, &a).await;
     let id = created.body["invitationId"].as_str().unwrap().to_owned();
     let code = created.body["code"].as_str().unwrap().to_lowercase();
     let typed = format!("{}-{}", &code[..4], &code[4..]);
@@ -554,13 +573,36 @@ async fn invitation_misuse_is_refused() {
     let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
 
     // No session, no CSRF header.
-    let anonymous = call(&app, "POST", "/invitations", None, true).await;
+    let body = || Some(json!({ "tokenHash": b64(&[7; 32]) }));
+    let anonymous = call(&app, "POST", "/invitations", body(), true).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
-    let forged = call_with(&app, "POST", "/invitations", None, false, ORIGIN, Some(&a)).await;
+    let forged = call_with(
+        &app,
+        "POST",
+        "/invitations",
+        body(),
+        false,
+        ORIGIN,
+        Some(&a),
+    )
+    .await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
 
+    // The hash must be 32 bytes; a token cannot be sent instead, and a hash in use is refused.
+    for bad in [
+        json!({ "tokenHash": "short" }),
+        json!({ "token": b64(&[7; 32]) }),
+    ] {
+        let refused = as_user(&app, &a, "POST", "/invitations", Some(bad)).await;
+        assert!(refused.status.is_client_error(), "{}", refused.status);
+    }
+    let taken = as_user(&app, &a, "POST", "/invitations", body()).await;
+    assert_eq!(taken.status, StatusCode::OK);
+    let copied = as_user(&app, &b, "POST", "/invitations", body()).await;
+    assert_eq!(copied.status, StatusCode::CONFLICT);
+
     // Own invitation.
-    let first = as_user(&app, &a, "POST", "/invitations", None).await;
+    let first = invite(&app, &a).await;
     let old_token = first.body["token"].as_str().unwrap().to_owned();
     let own = as_user(
         &app,
@@ -573,7 +615,7 @@ async fn invitation_misuse_is_refused() {
     assert_eq!(own.status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Regenerating invalidates the old QR code.
-    let second = as_user(&app, &a, "POST", "/invitations", None).await;
+    let second = invite(&app, &a).await;
     let stale = as_user(
         &app,
         &b,
@@ -649,7 +691,7 @@ async fn invitations_are_limited_per_identity() {
     let create = |session: &String| {
         let session = session.clone();
         let app = app.clone();
-        async move { as_user(&app, &session, "POST", "/invitations", None).await }
+        async move { invite(&app, &session).await }
     };
     let redeem = |session: &String, invitation: &Response| {
         let token = invitation.body["token"].as_str().unwrap().to_owned();
@@ -765,7 +807,7 @@ async fn deleting_an_identity() {
     let (alice, bob) = (Identity::new(50), Identity::new(51));
     let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
     assert!(hub.befriend(alice.id, bob.id, true));
-    let invitation = as_user(&app, &a, "POST", "/invitations", None).await;
+    let invitation = invite(&app, &a).await;
     let code = invitation.body["code"].as_str().unwrap().to_owned();
 
     // Needs the CSRF header and a session.
