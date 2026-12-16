@@ -71,5 +71,5 @@ docker compose run --rm relay delete-all-data --yes
 - `WEB_PROXY_IPS` must list every public address the web host connects from (IPv4 and IPv6), or the relay refuses it.
 - Both stacks enable IPv6 on their container networks; Docker must have IPv6 packet filtering on (`ip6tables`, the default since Docker 27). Then check that the relay sees real client addresses: from two different networks, sign in a few times quickly and confirm that only one of them gets `429`.
 - Check the headers on the live site, for example with `curl -sI https://map.example.org/`.
-- Run `node scripts/check-release.ts` against what is deployed, as `docs/CRYPTOGRAPHY.md` describes.
+- Run `node scripts/check-release.ts` against what is deployed, as `docs/HARDENING.md` ("Release checks") describes.
 - Back up the `postgres` volume if identities and friendships must survive a lost host; they are deleted after the event anyway.
