@@ -71,6 +71,37 @@ pub struct FriendshipRecord {
     pub b_permissions: Permissions,
 }
 
+/// What stays of a deleted identity: hashes of its ID and of its ID with its signing key, so
+/// that the ID can be registered again only with the same key (docs/CRYPTOGRAPHY.md,
+/// "Registration (first time)").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tombstone {
+    pub id_hash: [u8; 32],
+    pub key_hash: [u8; 32],
+}
+
+fn tombstone_id_hash(id: Uuid) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"event-map/tombstone-id/v1\0")
+        .chain_update(id.as_bytes())
+        .finalize()
+        .into()
+}
+
+impl Tombstone {
+    pub fn new(id: Uuid, signing_key: &[u8; 32]) -> Self {
+        Self {
+            id_hash: tombstone_id_hash(id),
+            key_hash: Sha256::new()
+                .chain_update(b"event-map/tombstone-key/v1\0")
+                .chain_update(id.as_bytes())
+                .chain_update(signing_key)
+                .finalize()
+                .into(),
+        }
+    }
+}
+
 /// The state a dirty key must have in the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record {
@@ -78,8 +109,8 @@ pub enum Record {
     Friendship(FriendshipRecord),
     /// The friendship ended: delete it.
     NoFriendship(Uuid, Uuid),
-    /// The identity was deleted; its friendships go with it.
-    NoIdentity(Uuid),
+    /// The identity was deleted; its friendships go with it, its tombstone stays.
+    NoIdentity(Uuid, Option<Tombstone>),
 }
 
 /// Durable state loaded at startup.
@@ -87,6 +118,7 @@ pub enum Record {
 pub struct Snapshot {
     pub identities: Vec<IdentityRecord>,
     pub friendships: Vec<FriendshipRecord>,
+    pub tombstones: Vec<Tombstone>,
 }
 
 struct Persistence {
@@ -278,6 +310,8 @@ struct Inner {
     permissions: HashMap<(Uuid, Uuid), Permissions>,
     /// (sender, recipient) → the held last known position.
     held: HashMap<(Uuid, Uuid), EncryptedLocationEnvelope>,
+    /// Deleted identities: ID hash → key hash (see `Tombstone`).
+    tombstones: HashMap<[u8; 32], [u8; 32]>,
     /// None without a database.
     persistence: Option<Persistence>,
 }
@@ -349,7 +383,12 @@ impl Inner {
         match key {
             DirtyKey::Identity(id) => {
                 let Some(state) = self.identities.get(&id) else {
-                    return Some(Record::NoIdentity(id));
+                    let id_hash = tombstone_id_hash(id);
+                    let tombstone = self
+                        .tombstones
+                        .get(&id_hash)
+                        .map(|&key_hash| Tombstone { id_hash, key_hash });
+                    return Some(Record::NoIdentity(id, tombstone));
                 };
                 Some(Record::Identity(IdentityRecord {
                     id,
@@ -428,7 +467,11 @@ impl Inner {
         self.invite_buckets.remove(&id);
         self.redeem_buckets.remove(&id);
         // Dropping the state drops its connections' outboxes, which closes the sockets.
-        self.identities.remove(&id);
+        if let Some(keys) = self.identities.remove(&id).and_then(|state| state.keys) {
+            let tombstone = Tombstone::new(id, &keys.signing);
+            self.tombstones
+                .insert(tombstone.id_hash, tombstone.key_hash);
+        }
         self.mark(DirtyKey::Identity(id));
         true
     }
@@ -671,6 +714,11 @@ impl Hub {
                 },
             );
         }
+        for tombstone in snapshot.tombstones {
+            inner
+                .tombstones
+                .insert(tombstone.id_hash, tombstone.key_hash);
+        }
         for f in snapshot.friendships {
             if !inner.identities.contains_key(&f.a) || !inner.identities.contains_key(&f.b) {
                 continue;
@@ -769,6 +817,17 @@ impl Hub {
         let mut inner = self.lock();
         if inner.identities.contains_key(&id) {
             return false;
+        }
+        // A deleted ID comes back only with its own key.
+        if let Some(keys) = &keys {
+            let tombstone = Tombstone::new(id, &keys.signing);
+            if inner
+                .tombstones
+                .get(&tombstone.id_hash)
+                .is_some_and(|key_hash| *key_hash != tombstone.key_hash)
+            {
+                return false;
+            }
         }
         inner.identities.insert(
             id,
@@ -1885,6 +1944,23 @@ mod tests {
         assert_eq!(hub.permissions(alice.id, bob.id), Some(only_while_active));
     }
 
+    #[test]
+    fn a_deleted_id_can_be_registered_again_only_with_its_own_key() {
+        let hub = Hub::new(Config::default());
+        let id = Uuid::new_v4();
+        let keys = |seed| IdentityKeys {
+            signing: [seed; 32],
+            encryption: [seed; 32],
+        };
+        hub.register_identity(id, keys(1)).unwrap();
+        assert!(hub.delete_identity(id));
+        assert!(matches!(
+            hub.register_identity(id, keys(2)),
+            Err(RegisterError::Exists)
+        ));
+        hub.register_identity(id, keys(1)).unwrap();
+    }
+
     #[tokio::test]
     async fn global_stop_and_resume() {
         let (hub, alice, mut bob, _) = setup();
@@ -1990,6 +2066,7 @@ mod tests {
                 active_on: long_ago,
             }],
             friendships: Vec::new(),
+            tombstones: Vec::new(),
         };
         let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
         let token = hub.issue_session(id).unwrap();
@@ -2234,6 +2311,7 @@ mod tests {
                     _ => None,
                 })
                 .collect(),
+            tombstones: Vec::new(),
         };
         let (restored, _) = Hub::with_snapshot(Config::default(), snapshot);
         assert_eq!(

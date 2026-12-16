@@ -135,7 +135,7 @@ signature = Ed25519-Sign(signingKey,
 
 The server verifies the signature with the submitted signing key (proof of possession), checks the challenge, rejects a known `identityId`, stores the public keys and opens a session.
 
-When the server deletes an identity (inactivity, operator, or the user), it keeps a tombstone `identityId → signingKey` and accepts a later registration of that ID only with the same signing key, so nobody else can take over a known ID. A client whose registration is refused with "taken" explains this and offers to create a new identity.
+When the server deletes an identity (inactivity, operator, or the user), it keeps a tombstone and accepts a later registration of that ID only with the same signing key, so nobody else can take over a known ID. The tombstone holds only `SHA-256("event-map/tombstone-id/v1" 0x00 || identityId)` and `SHA-256("event-map/tombstone-key/v1" 0x00 || identityId || signingKey)`: a database dump does not list deleted IDs or their keys, it can only confirm an ID one already knows. Tombstones go with all other data after the event. A client whose registration is refused with "taken" explains this and offers to create a new identity.
 
 ### Sign-in
 
@@ -461,7 +461,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | A16 | low      | Strict time order locks out devices with fast clocks                                            | Design: new sessions by unseen `sessionId`, 5 s tolerance                           |
 | A17 | low      | Received payloads not validated                                                                 | Design: "Validating received positions"                                             |
 | A18 | low      | "Server stores only SHA-256(token)" misleading                                                  | Design: client generates the token. Code: done                                      |
-| A19 | low      | Identity IDs can be taken over after deletion                                                   | Design: tombstone with the signing key                                              |
+| A19 | low      | Identity IDs can be taken over after deletion                                                   | Design: tombstone with the signing key. Code: done (hashed)                         |
 | A20 | low      | A forwarded QR screenshot counts as in person                                                   | Design: scanner hint, optional rotating QR                                          |
 | Q1  | question | Deniability                                                                                     | Decided: keep signatures                                                            |
 | Q2  | question | `@hpke/core` with non-extractable X25519 keys                                                   | Open: check before writing end-to-end code                                          |

@@ -46,7 +46,7 @@ cp .env.example .env    # RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS, POSTGRES_PASS
 docker compose pull && docker compose up -d
 ```
 
-The relay runs its database migrations on start. After the event (README, "After the event"), stop it and delete every identity and friendship:
+The relay runs its database migrations on start. After the event (README, "After the event"), stop it and delete every identity, friendship and tombstone:
 
 ```sh
 docker compose stop relay

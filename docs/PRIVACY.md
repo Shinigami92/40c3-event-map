@@ -51,6 +51,8 @@ With a database (PostgreSQL), the server keeps two kinds of record:
 - **Identity**: the random ID, the public signing and encryption keys, the key version, whether you share at all (the global switch), when the identity was created, and the day (not the time) it last signed in.
 - **Friendship**: the two IDs, whether each side verified the other's key (QR scan or safety number), each side's sharing settings (share my location, see theirs, only while I share, precise or approximate), and when the friendship was created and last changed.
 
+- **Deleted identity**: a hash of its ID and a hash of its ID with its public signing key, so that nobody else can register that ID again. It does not reveal the ID: it can only confirm one that is already known.
+
 So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names, contact data, IP addresses, positions or location history.
 
 Your sharing settings are decided on your device and kept there. The server gets a copy so that it can enforce them, but the app never takes them from the server: if the server's copy differs, the app sends your settings again and warns you. So a value from the server can never make you share more, or more precisely, than you chose. Settings from an older version of the app, which were kept only on the server, are taken over once, and only as far as the defaults allow.
@@ -154,7 +156,7 @@ Friends → Delete identity → Delete for good. The app first asks the server t
 
 ## After the event
 
-The service may be shut down after 40C3. The operator stops the server and deletes every identity and friendship (`event-map-server delete-all-data`); everything held in memory ends with the server. Database backups made before must be removed as well. The source code stays public; it never contains user data.
+The service may be shut down after 40C3. The operator stops the server and deletes every identity, friendship and tombstone (`event-map-server delete-all-data`); everything held in memory ends with the server. Database backups made before must be removed as well. The source code stays public; it never contains user data.
 
 ## Logs
 

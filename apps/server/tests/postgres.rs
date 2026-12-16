@@ -194,6 +194,28 @@ async fn deleting_an_identity_deletes_its_row_and_friendships() {
 }
 
 #[tokio::test]
+async fn a_deleted_id_comes_back_only_with_its_own_key_after_a_restart() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let bob = register(&hub, 2);
+    assert!(hub.delete_identity(bob));
+    store::flush(&hub, &store).await.unwrap();
+    let snapshot = store.load().await.unwrap();
+    assert!(snapshot.identities.is_empty());
+    assert_eq!(snapshot.tombstones.len(), 1);
+    drop(hub);
+
+    let (hub, store) = db.start().await;
+    assert!(hub.register_identity(bob, keys(9)).is_err());
+    assert!(hub.register_identity(bob, keys(2)).is_ok());
+    store::flush(&hub, &store).await.unwrap();
+    assert_eq!(store.load().await.unwrap().identities.len(), 1);
+    db.drop_schema().await;
+}
+
+#[tokio::test]
 async fn the_last_active_day_survives_a_restart_and_inactive_identities_go() {
     let Some(db) = TestDb::new().await else {
         return;
@@ -234,7 +256,11 @@ async fn one_owner_at_a_time_and_delete_all() {
     register(&hub, 1);
     let (alice, bob) = (register(&hub, 2), register(&hub, 3));
     hub.befriend(alice, bob, true);
+    // A tombstone, which goes too.
+    let carol = register(&hub, 4);
+    hub.delete_identity(carol);
     store::flush(&hub, &store).await.unwrap();
+    assert_eq!(store.load().await.unwrap().tombstones.len(), 1);
     drop(owner);
     // Released when the owner goes away (its connection closes).
     let mut claimed = None;

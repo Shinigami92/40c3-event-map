@@ -16,7 +16,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 
 use crate::hub::{
-    FriendshipRecord, Hub, IdentityKeys, IdentityRecord, Permissions, Record, Snapshot,
+    FriendshipRecord, Hub, IdentityKeys, IdentityRecord, Permissions, Record, Snapshot, Tombstone,
 };
 use crate::protocol::LocationPrecision;
 
@@ -154,6 +154,9 @@ impl Store {
             .execute(&mut *tx)
             .await?
             .rows_affected();
+        sqlx::query("DELETE FROM deleted_identities")
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok((identities, friendships))
     }
@@ -199,9 +202,21 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        let tombstones = sqlx::query("SELECT id_hash, key_hash FROM deleted_identities")
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(Tombstone {
+                    id_hash: key(row, "id_hash")?,
+                    key_hash: key(row, "key_hash")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(Snapshot {
             identities,
             friendships,
+            tombstones,
         })
     }
 
@@ -268,12 +283,22 @@ async fn write_record(
             .execute(&mut **tx)
             .await?;
         }
-        Record::NoIdentity(id) => {
+        Record::NoIdentity(id, tombstone) => {
             // Its friendships are deleted with it (ON DELETE CASCADE).
             sqlx::query("DELETE FROM identities WHERE id = $1")
                 .bind(id)
                 .execute(&mut **tx)
                 .await?;
+            if let Some(tombstone) = tombstone {
+                sqlx::query(
+                    "INSERT INTO deleted_identities (id_hash, key_hash) VALUES ($1, $2)
+                     ON CONFLICT (id_hash) DO NOTHING",
+                )
+                .bind(tombstone.id_hash.as_slice())
+                .bind(tombstone.key_hash.as_slice())
+                .execute(&mut **tx)
+                .await?;
+            }
         }
         Record::NoFriendship(a, b) => {
             sqlx::query("DELETE FROM friendships WHERE identity_a = $1 AND identity_b = $2")
