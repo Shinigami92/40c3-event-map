@@ -136,6 +136,10 @@ async function forgetHere() {
         <span v-else-if="identity.state.value === 'offline'" class="warn">
           ● Server not reachable. Your identity is safe on this device.
         </span>
+        <span v-else-if="identity.state.value === 'no-session'" class="warn">
+          ● This browser did not keep the sign-in, so friends cannot be loaded. Cookies for this
+          site may be blocked. Your identity is safe on this device.
+        </span>
         <span v-else class="warn">● The server did not accept this identity.</span>
         <button v-if="identity.state.value !== 'signed-in'" @click="identity.retry()">Retry</button>
       </p>

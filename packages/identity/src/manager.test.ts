@@ -7,9 +7,10 @@ import { MemoryIdentityStore } from './store.ts';
 function fakeAuth() {
   const registered = new Set<string>();
   let session: string | null = null;
-  const state = { up: true };
+  /** `keepsCookie: false`: a browser that drops the session cookie. */
+  const state = { up: true, keepsCookie: true };
   const auth = {
-    session: async () => (state.up ? session : null),
+    session: async () => (state.up && state.keepsCookie ? session : null),
     register: async (keys: { identityId: string }): Promise<AuthResult> => {
       if (!state.up) return 'unreachable';
       if (registered.has(keys.identityId)) return 'id-taken';
@@ -74,6 +75,15 @@ describe('IdentityManager', () => {
     await server.auth.logout();
     server.forgetAll();
     expect(await manager.connect()).toBe('signed-in');
+  });
+
+  it('reports a session the browser did not keep, instead of signed in', async () => {
+    const server = fakeAuth();
+    server.state.keepsCookie = false;
+    const manager = new IdentityManager(new MemoryIdentityStore(), server.auth);
+    const { state } = await manager.create(true);
+    expect(state).toBe('no-session');
+    expect(await manager.connect()).toBe('no-session');
   });
 
   it('forgets the identity on request', async () => {

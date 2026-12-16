@@ -18,6 +18,8 @@ export type IdentityState = 'loading' | 'unsupported' | 'creating' | SessionStat
 /** Where the API is served (same origin; the dev server proxies it to the Rust backend). */
 export const API_BASE = '/api';
 
+const RECOVER_INTERVAL_MS = 30_000;
+
 function setup() {
   const state = ref<IdentityState>('loading');
   const identityId = ref<string | null>(null);
@@ -67,6 +69,22 @@ function setup() {
     }
   }
 
+  /** When `recover` last signed in again. */
+  let recovered = 0;
+
+  /**
+   * For a request the server answered with "signed out": signs in again, but at most once in
+   * RECOVER_INTERVAL_MS. A session that does not hold (blocked cookies, a server that loses
+   * sessions) must not turn every refresh into another sign-in.
+   */
+  async function recover(): Promise<IdentityState> {
+    const now = Date.now();
+    if (now - recovered < RECOVER_INTERVAL_MS) return state.value;
+    recovered = now;
+    await connect();
+    return state.value;
+  }
+
   /** Deletes the identity on the server, then on this device. */
   async function deleteEverywhere() {
     const result = await manager.delete();
@@ -91,6 +109,7 @@ function setup() {
     fingerprint: computed(() => fingerprintText.value),
     me: computed(() => me.value),
     retry: connect,
+    recover,
     create,
     deleteEverywhere,
     forget,

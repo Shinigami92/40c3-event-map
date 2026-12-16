@@ -15,7 +15,10 @@ export type SessionState =
   /** An identity, but the server cannot be reached; retry later. */
   | 'offline'
   /** The server refused this identity (for example its ID is taken by other keys). */
-  | 'rejected';
+  | 'rejected'
+  /** Signed in, but the browser did not keep the session cookie (cookies blocked). Signing
+   * in again would not help, so callers must not loop on it. */
+  | 'no-session';
 
 export class IdentityManager {
   readonly #store: IdentityStore;
@@ -65,7 +68,8 @@ export class IdentityManager {
     }
     switch (result) {
       case 'ok':
-        return 'signed-in';
+        // The session is a cookie: only a request that carries it shows it was kept.
+        return (await this.#auth.session()) === identity.identityId ? 'signed-in' : 'no-session';
       case 'unreachable':
         return 'offline';
       default:

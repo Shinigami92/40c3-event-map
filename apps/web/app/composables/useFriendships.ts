@@ -48,8 +48,7 @@ function setup() {
     }
     let result = await client.friends();
     if (!result.ok && result.error === 'signed-out') {
-      await identity.retry();
-      result = await client.friends();
+      if ((await identity.recover()) === 'signed-in') result = await client.friends();
     }
     // Offline: show the pinned friends as they are rather than as ended, with this device's
     // settings as they are now.
