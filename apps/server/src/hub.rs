@@ -703,13 +703,11 @@ impl Hub {
 
     /// Takes one of the `max_connections` slots for a WebSocket, or None when all are taken.
     pub fn connection_slot(self: &Arc<Self>) -> Option<ConnectionSlot> {
-        let max = self.config.max_connections;
-        self.connections
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |open| {
-                (open < max).then_some(open + 1)
-            })
-            .ok()
-            .map(|_| ConnectionSlot(Arc::clone(self)))
+        // Taken first and given back when over, so two at once cannot both slip past the
+        // check. The slot's drop gives it back otherwise.
+        let slot = ConnectionSlot(Arc::clone(self));
+        let open = self.connections.fetch_add(1, Ordering::Relaxed);
+        (open < self.config.max_connections).then_some(slot)
     }
 
     pub fn config(&self) -> &Config {
