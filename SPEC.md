@@ -1586,7 +1586,11 @@ On iOS, a Home Screen PWA and Safari tabs have **separate storage**. An identity
 - Web app manifest and icons (`apps/web/public/manifest.webmanifest`, `icons/`, rendered from `icons/icon.svg`), standalone display, iOS Home Screen meta tags.
 - Service worker, production builds only: `apps/web/modules/service-worker.ts` writes `sw.js` after `nuxt generate`, with the app shell (HTML, all scripts and styles, icons) cached at install and a version that changes with their contents. Venue and schedule data are fetched network first and served from the device's copy when offline; that copy is marked, and the schedule panel shows "Offline copy from …" next to the schedule's update time and version. `/api/` is never cached. A new version shows an "Update" chip that reloads into it.
 - Header shows "Offline" without network. Back in the foreground the app checks the session, refreshes friends and looks for a new version.
-- Identity creation on iOS in Safari first recommends adding to the Home Screen (with "create it in Safari anyway"), and an identity kept in Safari carries a note about eviction. Chromium browsers get an install button.
+- Install guide (`apps/web/install/platform.ts`, `InstallGuide.vue`): the first visit outside the installed app starts with installing, since people arrive by scanning a code on a wall. The browser is detected from the user agent (a hint only):
+  - iOS: Safari, Chrome, Edge and Firefox get the Share menu steps. Browsers that cannot add to the Home Screen (Opera) and the built-in browsers of apps get "Open in Safari" (`x-safari-https://`, unofficial) and "Copy link".
+  - Android: the browser's install dialog where it offers one, otherwise the menu steps. Built-in browsers of apps get "Open in Chrome" (an `intent://` link).
+  - Computers: "made for your phone", with a QR code of the start page, and installing on the computer where the browser can (Chrome, Edge, Safari's Add to Dock).
+- Identity creation on iOS outside the installed app first shows the same guide (with "create it here anyway"), and an identity kept in a browser carries a note; the note about eviction is for Safari only.
 - `pnpm preview:web` serves the production build on localhost (with `/api` passed to the local server) to try the service worker; `nuxt dev` has none.
 
 ---

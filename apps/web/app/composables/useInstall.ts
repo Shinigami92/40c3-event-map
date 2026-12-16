@@ -1,3 +1,5 @@
+import { browserName, detectPlatform, installGuide } from '../../install/platform';
+
 /*
  * Installing to the Home Screen (SPEC.md §17). On iOS a Home Screen app and Safari have
  * separate storage: an identity created in Safari stays in Safari, and Safari may delete the
@@ -34,10 +36,17 @@ function setup() {
     canPrompt.value = false;
   });
 
-  // iPadOS reports itself as a Mac; touch tells them apart.
-  const ios =
-    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const platform = detectPlatform({
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    maxTouchPoints: navigator.maxTouchPoints,
+  });
+  const ios = platform.os === 'ios';
+  /** The address to install and to open on the phone: the start page, never an invitation. */
+  const url = `${window.location.origin}/`;
+  const guide = computed(() =>
+    installGuide(platform, { standalone: standalone.value, canPrompt: canPrompt.value, url }),
+  );
 
   async function prompt() {
     if (!deferred) return;
@@ -52,6 +61,11 @@ function setup() {
     /** iPhone or iPad in a Safari tab: storage is separate from the Home Screen app. */
     iosBrowser: computed(() => ios && !standalone.value),
     canPrompt: computed(() => canPrompt.value),
+    platform,
+    browser: browserName[platform.browser],
+    url,
+    /** How to install in this browser, or where to go instead. */
+    guide,
     prompt,
   };
 }

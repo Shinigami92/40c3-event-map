@@ -8,11 +8,27 @@ import IconUsers from '~icons/lucide/users';
 /*
  * What the app is and how to use it, in a few lines (first visit, and the ⓘ button).
  * Asks for nothing: sensor permissions are only requested when a feature needs them.
+ *
+ * Someone who scans a code on a wall lands here in a browser tab. The first visit outside
+ * the installed app therefore starts with installing it (SPEC.md §17): on a phone in this
+ * browser or in one that can, on a computer by opening it on the phone.
  */
 defineProps<{ eventName: string }>();
 const emit = defineEmits<{ close: []; setPosition: [] }>();
 const privacy = usePrivacyScreen();
+const install = useInstall();
+const welcome = useWelcome();
 const dialog = ref<HTMLElement | null>(null);
+const installable = computed(() => install.guide.value.kind !== 'installed');
+const computer = computed(() => install.guide.value.kind === 'computer');
+const page = ref<'install' | 'welcome'>(
+  welcome.firstVisit.value && installable.value ? 'install' : 'welcome',
+);
+function showPage(next: 'install' | 'welcome') {
+  page.value = next;
+  dialog.value?.scrollTo({ top: 0 });
+  dialog.value?.focus();
+}
 
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape' && !privacy.open.value) emit('close');
@@ -34,60 +50,97 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       aria-labelledby="welcome-title"
       tabindex="-1"
     >
-      <header>
-        <strong id="welcome-title">Welcome to Event Map</strong>
-        <button class="dismiss" aria-label="Close" @click="emit('close')">×</button>
-      </header>
-      <p class="intro">
-        A 3D map of <strong>{{ eventName }}</strong> with its schedule. No account, no app store: it
-        runs in this browser.
-      </p>
+      <template v-if="page === 'install'">
+        <header>
+          <strong id="welcome-title">{{
+            computer ? 'Event Map is made for your phone' : 'Install Event Map first'
+          }}</strong>
+          <button class="dismiss" aria-label="Close" @click="emit('close')">×</button>
+        </header>
+        <p v-if="computer" class="intro">
+          At <strong>{{ eventName }}</strong> it shows you the venue in 3D, the talks and the way
+          there, and works without network. You can look around on this computer too.
+        </p>
+        <template v-else>
+          <p class="intro">
+            Installed, Event Map opens full screen from your home screen and keeps working without
+            network at <strong>{{ eventName }}</strong>. No app store, nothing to sign up for.
+          </p>
+          <p v-if="install.platform.os === 'ios'" class="muted">
+            On iPhone this matters more: the Home Screen app and {{ install.browser }} keep separate
+            data<template v-if="install.platform.browser === 'safari'"
+              >, and Safari may delete it after a few weeks without use</template
+            >. Install first, then create your identity in the app.
+          </p>
+        </template>
+        <InstallGuide />
+        <div class="actions">
+          <button class="ui-button" @click="showPage('welcome')">
+            {{ computer ? 'Look around on this computer' : 'Continue in the browser' }}
+          </button>
+        </div>
+      </template>
 
-      <ul class="how">
-        <li>
-          <IconMap class="icon" aria-hidden="true" />
-          <span
-            >Drag to move the map, pinch to zoom, twist to turn, slide two fingers up or down to
-            tilt. Change floors on the right.</span
-          >
-        </li>
-        <li>
-          <IconCalendar class="icon" aria-hidden="true" />
-          <span
-            ><strong>Talks</strong> lists what is on, day by day. Tap a talk to see its room and a
-            route there.</span
-          >
-        </li>
-        <li>
-          <IconPin class="icon" aria-hidden="true" />
-          <span
-            ><strong>Me</strong> puts you on the map. Indoors phones rarely know where they are, so
-            you tap where you are (or try <strong>Use my location</strong>);
-            <strong>Follow my steps</strong> then moves it as you walk.</span
-          >
-        </li>
-        <li>
-          <IconUsers class="icon" aria-hidden="true" />
-          <span
-            ><strong>Friends</strong>: add people in person with a code. Seeing each other on the
-            map comes later.</span
-          >
-        </li>
-        <li>
-          <IconShield class="icon" aria-hidden="true" />
-          <span
-            >Your position stays on this device. No analytics, no trackers.
-            <button class="link" @click="privacy.show">
-              What the server and friends can see
-            </button></span
-          >
-        </li>
-      </ul>
+      <template v-else>
+        <header>
+          <strong id="welcome-title">Welcome to Event Map</strong>
+          <button class="dismiss" aria-label="Close" @click="emit('close')">×</button>
+        </header>
+        <p class="intro">
+          A 3D map of <strong>{{ eventName }}</strong> with its schedule. No account, no app
+          store<template v-if="installable">: it runs in this browser</template>.
+        </p>
 
-      <div class="actions">
-        <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
-        <button class="ui-button" @click="emit('close')">Look around first</button>
-      </div>
+        <ul class="how">
+          <li>
+            <IconMap class="icon" aria-hidden="true" />
+            <span
+              >Drag to move the map, pinch to zoom, twist to turn, slide two fingers up or down to
+              tilt. Change floors on the right.</span
+            >
+          </li>
+          <li>
+            <IconCalendar class="icon" aria-hidden="true" />
+            <span
+              ><strong>Talks</strong> lists what is on, day by day. Tap a talk to see its room and a
+              route there.</span
+            >
+          </li>
+          <li>
+            <IconPin class="icon" aria-hidden="true" />
+            <span
+              ><strong>Me</strong> puts you on the map. Indoors phones rarely know where they are,
+              so you tap where you are (or try <strong>Use my location</strong>);
+              <strong>Follow my steps</strong> then moves it as you walk.</span
+            >
+          </li>
+          <li>
+            <IconUsers class="icon" aria-hidden="true" />
+            <span
+              ><strong>Friends</strong>: add people in person with a code. Seeing each other on the
+              map comes later.</span
+            >
+          </li>
+          <li>
+            <IconShield class="icon" aria-hidden="true" />
+            <span
+              >Your position stays on this device. No analytics, no trackers.
+              <button class="link" @click="privacy.show">
+                What the server and friends can see
+              </button></span
+            >
+          </li>
+        </ul>
+
+        <button v-if="installable" class="link install" @click="showPage('install')">
+          {{ computer ? 'Open it on your phone' : 'How to install the app' }}
+        </button>
+
+        <div class="actions">
+          <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
+          <button class="ui-button" @click="emit('close')">Look around first</button>
+        </div>
+      </template>
     </section>
   </div>
 </template>
@@ -133,6 +186,12 @@ header {
 }
 p {
   margin: 0;
+}
+.muted {
+  opacity: 0.75;
+}
+.install {
+  align-self: flex-start;
 }
 .how {
   list-style: none;

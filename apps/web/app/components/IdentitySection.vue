@@ -82,17 +82,18 @@ async function forgetHere() {
         >). Try again; if it keeps failing, please report this message.
       </p>
       <template v-if="install.iosBrowser.value && !createInBrowser">
-        <p><strong>Add Event Map to your Home Screen first.</strong></p>
+        <p><strong>Install Event Map first.</strong></p>
         <p>
-          On iPhone and iPad, the Home Screen app and Safari keep separate data. An identity created
-          here stays in Safari, and Safari may delete it after a few weeks without use.
+          On iPhone and iPad, the Home Screen app and {{ install.browser }} keep separate data. An
+          identity created here stays in {{ install.browser
+          }}<template v-if="install.platform.browser === 'safari'"
+            >, which may delete it after a few weeks without use</template
+          >. Install the app, open it from your Home Screen and create your identity there.
         </p>
-        <p class="muted">
-          Tap the Share button (the square with an arrow), choose
-          <em>Add to Home Screen</em>, then open Event Map from the Home Screen and create your
-          identity there.
-        </p>
-        <button class="link" @click="createInBrowser = true">Create it in Safari anyway</button>
+        <InstallGuide />
+        <button class="link" @click="createInBrowser = true">
+          Create it in {{ install.browser }} anyway
+        </button>
       </template>
       <template v-else-if="!confirming">
         <p>
@@ -148,8 +149,11 @@ async function forgetHere() {
         <button v-if="identity.state.value !== 'signed-in'" @click="identity.retry()">Retry</button>
       </p>
       <p v-if="install.iosBrowser.value" class="warn small">
-        This identity lives in Safari, which may delete it after a few weeks without use. Open Event
-        Map regularly; the Home Screen app would have its own, separate identity.
+        This identity lives in {{ install.browser }}.
+        <template v-if="install.platform.browser === 'safari'">
+          Safari may delete it after a few weeks without use: open Event Map regularly.
+        </template>
+        The Home Screen app would have its own, separate identity.
       </p>
       <button
         class="primary"
