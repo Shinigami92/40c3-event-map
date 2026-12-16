@@ -27,6 +27,8 @@ function setup() {
   const fingerprintText = ref<string | null>(null);
   /** The own public identity and fingerprint (for invitations and safety numbers). */
   const me = shallowRef<Me | null>(null);
+  /** Why the last attempt to create the identity failed, for the user to see and report. */
+  const createError = ref<string | null>(null);
   const manager = new IdentityManager(
     new IndexedDbIdentityStore(),
     new AuthClient({ baseUrl: API_BASE, origin: window.location.origin }),
@@ -58,13 +60,19 @@ function setup() {
   /** Creates the identity; `acknowledged` is the user's no-recovery confirmation. */
   async function create(acknowledged: true) {
     state.value = 'creating';
+    createError.value = null;
     try {
       const result = await manager.create(acknowledged);
       // Ask the browser not to evict the keys (granted more readily for installed apps).
       void navigator.storage?.persist?.();
       await describe();
       state.value = result.state;
-    } catch {
+    } catch (error) {
+      // Never fail silently: the form would just come back, which looks like a loop. The
+      // message comes from the browser (Web Crypto, IndexedDB) and holds no key material.
+      console.error('Creating the identity failed', error);
+      createError.value =
+        error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       await connect();
     }
   }
@@ -108,6 +116,7 @@ function setup() {
     identityId: computed(() => identityId.value),
     fingerprint: computed(() => fingerprintText.value),
     me: computed(() => me.value),
+    createError: computed(() => createError.value),
     retry: connect,
     recover,
     create,

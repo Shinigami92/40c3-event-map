@@ -22,17 +22,29 @@ export interface AuthClientOptions {
   /** The origin the signatures are bound to: the page's own (`location.origin`). */
   origin: string;
   fetch?: typeof fetch;
+  /** A request that takes longer counts as "server not reachable" (default 15 s). */
+  timeoutMs?: number;
+}
+
+/** How long a request may take before the app gives up and says the server is unreachable. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/** An abort signal after `ms`, where the browser supports it (Safari 16+). */
+export function timeoutSignal(ms: number): { signal?: AbortSignal } {
+  return typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(ms) } : {};
 }
 
 export class AuthClient {
   readonly #base: string;
   readonly #origin: string;
   readonly #fetch: typeof fetch;
+  readonly #timeoutMs: number;
 
   constructor(options: AuthClientOptions) {
     this.#base = options.baseUrl.replace(/\/$/, '');
     this.#origin = options.origin;
     this.#fetch = options.fetch ?? ((...args) => fetch(...args));
+    this.#timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   #post(path: string, body?: unknown): Promise<Response | null> {
@@ -47,6 +59,7 @@ export class AuthClient {
         // The custom header is the CSRF protection the server insists on.
         headers: { 'content-type': 'application/json', 'x-event-map': '1' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...timeoutSignal(this.#timeoutMs),
       });
     } catch {
       return null;
@@ -59,9 +72,14 @@ export class AuthClient {
     const request: ChallengeRequest | undefined = identityId ? { identityId } : undefined;
     const response = await this.#post('/auth/challenge', request);
     if (!response?.ok) return null;
-    const body = (await response.json()) as AuthChallenge;
-    const nonce = fromBase64url(body.nonce);
-    return nonce.length === 32 ? { id: body.challengeId, nonce } : null;
+    // Not the server's JSON (for example an error page of a proxy): as if unreachable.
+    try {
+      const body = (await response.json()) as AuthChallenge;
+      const nonce = fromBase64url(body.nonce);
+      return nonce.length === 32 ? { id: body.challengeId, nonce } : null;
+    } catch {
+      return null;
+    }
   }
 
   /** The identity of the current session cookie, or null (none, expired, server down). */
@@ -69,6 +87,7 @@ export class AuthClient {
     try {
       const response = await this.#fetch(`${this.#base}/auth/session`, {
         credentials: 'same-origin',
+        ...timeoutSignal(this.#timeoutMs),
       });
       if (!response.ok) return null;
       return ((await response.json()) as SessionInfo).identityId;

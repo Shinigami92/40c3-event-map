@@ -7,6 +7,7 @@ import type {
   InvitationState,
   RedeemInvitation,
 } from '@event-map/protocol';
+import { REQUEST_TIMEOUT_MS, timeoutSignal } from './auth-client.ts';
 
 /*
  * `/invitations` and `/friends` (SPEC.md §10). The server hands out public keys only; what
@@ -36,9 +37,12 @@ export class FriendsClient {
   readonly #base: string;
   readonly #fetch: typeof fetch;
 
-  constructor(options: { baseUrl: string; fetch?: typeof fetch }) {
+  readonly #timeoutMs: number;
+
+  constructor(options: { baseUrl: string; fetch?: typeof fetch; timeoutMs?: number }) {
     this.#base = options.baseUrl.replace(/\/$/, '');
     this.#fetch = options.fetch ?? ((...args) => fetch(...args));
+    this.#timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   async #request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
@@ -50,6 +54,7 @@ export class FriendsClient {
         // The custom header is the CSRF protection the server insists on.
         headers: { 'content-type': 'application/json', 'x-event-map': '1' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...timeoutSignal(this.#timeoutMs),
       });
     } catch {
       return { ok: false, error: 'unreachable' };
@@ -59,8 +64,13 @@ export class FriendsClient {
         errors[response.status] ?? (response.status >= 500 ? 'unreachable' : 'rejected');
       return { ok: false, error };
     }
-    const value = (response.status === 204 ? undefined : await response.json()) as T;
-    return { ok: true, value };
+    try {
+      const value = (response.status === 204 ? undefined : await response.json()) as T;
+      return { ok: true, value };
+    } catch {
+      // A body that is cut off or not the server's JSON: as if unreachable.
+      return { ok: false, error: 'unreachable' };
+    }
   }
 
   /** The token stays on this device: only its hash is sent. */

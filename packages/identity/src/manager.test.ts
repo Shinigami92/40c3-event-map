@@ -118,4 +118,11 @@ describe('IdentityManager.delete', () => {
     server.state.up = true;
     expect(await manager.delete()).toBe('deleted');
   });
+
+  it('fails loudly when the storage keeps nothing', async () => {
+    const forgetful = new MemoryIdentityStore();
+    forgetful.save = async () => {};
+    const manager = new IdentityManager(forgetful, fakeAuth().auth);
+    await expect(manager.create(true)).rejects.toThrow(/did not keep the identity/);
+  });
 });

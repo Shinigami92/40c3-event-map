@@ -46,6 +46,11 @@ export class IdentityManager {
     // Stored before registering, so a network failure cannot lose the keys.
     const identity: StoredIdentity = { ...keys, createdAt: this.#now(), registered: false };
     await this.#store.save(identity);
+    // Some browsers accept the write and keep nothing (storage blocked or full, private
+    // browsing): say so, instead of showing the empty form again.
+    if (!(await this.#store.load())) {
+      throw new Error('this browser did not keep the identity in its storage (IndexedDB)');
+    }
     return { identity, state: await this.connect() };
   }
 

@@ -77,6 +77,10 @@ async function forgetHere() {
     </template>
 
     <template v-else-if="identity.state.value === 'none'">
+      <p v-if="identity.createError.value" class="warn" role="alert">
+        Creating the identity failed (<code>{{ identity.createError.value }}</code
+        >). Try again; if it keeps failing, please report this message.
+      </p>
       <template v-if="install.iosBrowser.value && !createInBrowser">
         <p><strong>Add Event Map to your Home Screen first.</strong></p>
         <p>
@@ -200,6 +204,9 @@ async function forgetHere() {
 </template>
 
 <style scoped>
+.warn code {
+  overflow-wrap: anywhere;
+}
 .identity {
   display: flex;
   flex-direction: column;
