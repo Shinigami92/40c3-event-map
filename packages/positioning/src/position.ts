@@ -3,8 +3,9 @@ import type { Point2D } from '@event-map/venue-model';
 /**
  * Where a position estimate comes from. The UI must always show this to the user.
  * `steps`: set manually, then moved by counting the user's steps (dead reckoning).
+ * `location`: from the device's location service (satellites, Wi-Fi, cell towers), taken once.
  */
-export type PositionSource = 'manual' | 'steps' | 'sensor' | 'simulated';
+export type PositionSource = 'manual' | 'location' | 'steps' | 'sensor' | 'simulated';
 
 /**
  * A position estimate in venue coordinates (SPEC.md §7). Never exact: `accuracyMeters`
@@ -58,7 +59,9 @@ export function fixAgeMinutes(position: Position, now: number): number {
 
 export function isPossiblyOutdated(position: Position, now: number): boolean {
   return (
-    (position.source === 'manual' || position.source === 'steps') &&
+    (position.source === 'manual' ||
+      position.source === 'location' ||
+      position.source === 'steps') &&
     fixAgeMinutes(position, now) >= MANUAL_REVIEW_AFTER_MINUTES
   );
 }

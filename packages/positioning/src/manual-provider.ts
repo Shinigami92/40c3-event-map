@@ -68,8 +68,16 @@ export class ManualPositionProvider implements PositionProvider {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Sets (or moves) the position. Keeps the previous accuracy unless one is given. */
-  set(levelId: string, point: Point2D, accuracyMeters?: number): Position {
+  /**
+   * Sets (or moves) the position. Keeps the previous accuracy unless one is given.
+   * `location`: the point came from the device's location service instead of a tap.
+   */
+  set(
+    levelId: string,
+    point: Point2D,
+    accuracyMeters?: number,
+    source: 'manual' | 'location' = 'manual',
+  ): Position {
     if (!isPoint(point)) throw new Error('invalid point');
     const position: Position = {
       levelId,
@@ -81,7 +89,7 @@ export class ManualPositionProvider implements PositionProvider {
           MANUAL_ACCURACY.default,
       ),
       timestamp: this.#now(),
-      source: 'manual',
+      source,
     };
     this.#emit(position);
     return position;
@@ -167,7 +175,7 @@ export class ManualPositionProvider implements PositionProvider {
         isPoint(value.point) &&
         typeof value.accuracyMeters === 'number' &&
         typeof value.timestamp === 'number' &&
-        (value.source === 'manual' || value.source === 'steps') &&
+        (value.source === 'manual' || value.source === 'location' || value.source === 'steps') &&
         (value.fixedAt === undefined || typeof value.fixedAt === 'number') &&
         this.#now() - value.timestamp <= this.#maxStoredAgeMs;
       if (valid) return value as Position;

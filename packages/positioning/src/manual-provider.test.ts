@@ -105,6 +105,26 @@ describe('ManualPositionProvider', () => {
     expect(storage.data.size).toBe(0);
   });
 
+  it('takes a position from the location service, which walking and confirming turn into steps and a manual fix', async () => {
+    const storage = new MemoryStorage();
+    const time = clock();
+    const provider = new ManualPositionProvider({ storage, now: time.now });
+    const located = provider.set('L0', [5, 6], 18, 'location');
+    expect(located).toMatchObject({ source: 'location', accuracyMeters: 18 });
+
+    const restored = new ManualPositionProvider({ storage, now: time.now });
+    await restored.start();
+    expect(restored.getCurrentPosition()).toMatchObject({ source: 'location', point: [5, 6] });
+
+    time.advance(31);
+    expect(isPossiblyOutdated(restored.getCurrentPosition()!, time.now())).toBe(true);
+    expect(restored.walk([6, 6], 19)).toMatchObject({
+      source: 'steps',
+      fixedAt: located.timestamp,
+    });
+    expect(restored.confirm()?.source).toBe('manual');
+  });
+
   it('discards stored positions that are too old or malformed', async () => {
     const storage = new MemoryStorage();
     const time = clock();

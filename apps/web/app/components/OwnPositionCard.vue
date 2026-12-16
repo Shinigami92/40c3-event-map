@@ -42,6 +42,10 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         <span class="tag">moved by your steps</span>
         since you set it {{ age }}
       </template>
+      <template v-else-if="position.source === 'location'">
+        <span class="tag">from your phone's location</span>
+        {{ age }}
+      </template>
       <template v-else>
         <span class="tag">set manually</span>
         {{ age }}

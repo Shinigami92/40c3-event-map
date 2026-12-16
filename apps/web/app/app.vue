@@ -20,6 +20,7 @@ import {
 } from '@event-map/schedule';
 import {
   buildLocationIndex,
+  pointInPolygon,
   validateVenueModel,
   type Point2D,
   type VenueModel,
@@ -27,6 +28,7 @@ import {
 import {
   angleDifference,
   isPossiblyOutdated,
+  LOCATION_FIX,
   normalizeDegrees,
   type Step,
 } from '@event-map/positioning';
@@ -281,6 +283,9 @@ const realNow = useRealTime();
 const placing = ref(false);
 const selfSelected = ref(false);
 const placedOffFloor = ref(false);
+const deviceLocation = useDeviceLocation(() => model.value);
+/** Why the last "Use my location" did not set the position (shown while placing). */
+const locationMessage = ref<string | null>(null);
 
 // ---------------------------------------------------------------------------- friends
 
@@ -421,6 +426,7 @@ const friendNear = computed(() => {
 
 function startPlacing() {
   placing.value = true;
+  locationMessage.value = null;
   selectedEvent.value = null;
   selectedLocationId.value = null;
   selectedFriendId.value = null;
@@ -429,6 +435,7 @@ function startPlacing() {
 
 function cancelPlacing() {
   placing.value = false;
+  locationMessage.value = null;
   pendingRouteTarget.value = null;
   movingSimId.value = null;
 }
@@ -445,8 +452,19 @@ function onPlace(hit: FloorPick) {
     simulator.value?.refresh();
     return;
   }
-  own.set(hit.levelId, hit.point);
-  placedOffFloor.value = !hit.onFloor;
+  placeOwn(hit.levelId, hit.point, hit.onFloor);
+}
+
+/** Sets the own position (tapped, or from the device location) and goes on from there. */
+function placeOwn(
+  level: string,
+  point: Point2D,
+  onFloor: boolean,
+  located?: { accuracyMeters: number },
+) {
+  if (located) own.set(level, point, located.accuracyMeters, 'location');
+  else own.set(level, point);
+  placedOffFloor.value = !onFloor;
   const pending = pendingRouteTarget.value;
   if (pending) {
     // The user wanted a route but had no position yet: continue with the route.
@@ -457,6 +475,47 @@ function onPlace(hit: FloorPick) {
   } else {
     selfSelected.value = true;
   }
+}
+
+/** Sets the own position from the device's location, on the floor shown. */
+async function placeFromDeviceLocation() {
+  const level = levelId.value;
+  const venue = model.value;
+  if (!level || !venue) return;
+  locationMessage.value = null;
+  const result = await deviceLocation.locate();
+  if (!placing.value) return; // Cancelled while locating.
+  if (!result.ok) {
+    locationMessage.value = locationFailure(result);
+    return;
+  }
+  placing.value = false;
+  const onFloor = venue.floors.some(
+    (f) => f.levelId === level && pointInPolygon(result.point, f.polygon),
+  );
+  placeOwn(level, result.point, onFloor, { accuracyMeters: result.accuracyMeters });
+  await nextTick();
+  viewer.value?.focusOn(level, result.point);
+}
+
+function locationFailure(
+  result: Exclude<Awaited<ReturnType<typeof deviceLocation.locate>>, { ok: true }>,
+): string {
+  switch (result.reason) {
+    case 'denied':
+      return 'Location access is off for this site. Allow it in the browser settings, or tap where you are.';
+    case 'timeout':
+    case 'unavailable':
+      return 'Your phone could not find its location. Tap where you are.';
+    case 'imprecise':
+      return `Your phone's location is too imprecise (±\u00a0${Math.round(result.accuracyMeters)}\u00a0m, ${LOCATION_FIX.maxAccuracy}\u00a0m at most), as is common indoors. Tap where you are.`;
+    case 'away':
+      return `Your phone's location is ${formatDistance(result.distanceMeters)} away from the venue. Tap where you are.`;
+  }
+}
+
+function formatDistance(meters: number): string {
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
 }
 
 // ---------------------------------------------------------------------------- routing
@@ -920,8 +979,11 @@ onMounted(async () => {
             <template v-if="own.position.value">
               <span class="label">Level {{ levelShort(own.position.value.levelId) }}</span>
               <span class="mode long">{{
-                (own.position.value.source === 'steps' ? 'steps' : 'manual') +
-                (ownOutdated ? ' · old' : '')
+                (own.position.value.source === 'steps'
+                  ? 'steps'
+                  : own.position.value.source === 'location'
+                    ? 'location'
+                    : 'manual') + (ownOutdated ? ' · old' : '')
               }}</span>
             </template>
             <span v-else class="label"
@@ -1128,8 +1190,21 @@ onMounted(async () => {
         <template v-else>Tap where you are on</template>
         {{ ' ' }}<strong>{{ levelId ? levelName(levelId) : 'the map' }}</strong
         >. Change the floor with the level buttons.
+        <span v-if="locationMessage" class="location-message" role="alert">{{
+          locationMessage
+        }}</span>
       </span>
-      <button @click="cancelPlacing">Cancel</button>
+      <span class="banner-actions">
+        <button
+          v-if="deviceLocation.available.value && !movingSimName"
+          :disabled="deviceLocation.locating.value"
+          title="Asks your phone where it is, once. Indoors this is often too imprecise."
+          @click="placeFromDeviceLocation"
+        >
+          {{ deviceLocation.locating.value ? 'Locating…' : 'Use my location' }}
+        </button>
+        <button @click="cancelPlacing">Cancel</button>
+      </span>
     </div>
 
     <section
@@ -1613,6 +1688,17 @@ body,
   justify-content: space-between;
   border-color: rgb(43 140 255 / 0.7);
   z-index: 3;
+}
+.banner-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.location-message {
+  display: block;
+  margin-top: 0.4rem;
+  color: #fbbf24;
 }
 .banner.follow {
   font-size: 0.85rem;

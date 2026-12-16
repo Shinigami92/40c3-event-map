@@ -28,14 +28,17 @@ Sections below say "planned" for what describes the design rather than the runni
 
 ## What stays on your device
 
-| What                                                                                                                   | Where                                           | How long                                       |
-| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
-| Your identity: ID, private and public keys                                                                             | IndexedDB                                       | Until you delete it, or the browser deletes it |
-| Your friends: their ID, public keys, the name you gave them, whether you verified them, your sharing settings for them | IndexedDB                                       | Until you remove them or delete your identity  |
-| Your position when you set it on the map                                                                               | Memory and `sessionStorage`, current value only | Until the tab closes; discarded after 2 hours  |
-| Step counting and compass readings                                                                                     | Memory only                                     | While the app is open; never stored or sent    |
-| Route preference (step-free), compass correction, last-known retention choice, whether you stopped sharing             | `localStorage`                                  | Until you clear the site's data                |
-| The app and the map data, for offline use                                                                              | Service worker cache                            | Until a newer version replaces it              |
+| What                                                                                                                   | Where                                           | How long                                                     |
+| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------ |
+| Your identity: ID, private and public keys                                                                             | IndexedDB                                       | Until you delete it, or the browser deletes it               |
+| Your friends: their ID, public keys, the name you gave them, whether you verified them, your sharing settings for them | IndexedDB                                       | Until you remove them or delete your identity                |
+| Your position when you set it on the map, or from your phone's location                                                | Memory and `sessionStorage`, current value only | Until the tab closes; discarded after 2 hours                |
+| Step counting and compass readings                                                                                     | Memory only                                     | While the app is open; never stored or sent                  |
+| Your phone's location ("Use my location", only when you tap it)                                                        | Memory only                                     | Until it is turned into a map position; never stored or sent |
+| Route preference (step-free), compass correction, last-known retention choice, whether you stopped sharing             | `localStorage`                                  | Until you clear the site's data                              |
+| The app and the map data, for offline use                                                                              | Service worker cache                            | Until a newer version replaces it                            |
+
+Your phone works out its location with its own location service (Apple's or Google's, from satellites, Wi-Fi and cell towers), as for any map app; this app asks for it only when you tap "Use my location" and does not keep watching it.
 
 Private keys never leave the device. The names you give friends never leave the device. There is no location history: only the current position is kept. All of this is stored unencrypted in the browser's storage; see "If your phone is stolen or seized".
 

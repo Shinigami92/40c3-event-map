@@ -64,15 +64,16 @@ export function contentSecurityPolicy(scriptHashes: readonly string[], meta = fa
 }
 
 /**
- * Powerful features the app does not use are switched off; the camera (QR codes) and the
- * motion sensors (compass, step counting) only for the app itself.
+ * Powerful features the app does not use are switched off; the camera (QR codes), the
+ * motion sensors (compass, step counting) and the location ("Use my location") only for
+ * the app itself.
  */
 export const PERMISSIONS_POLICY = [
   'accelerometer=(self)',
   'camera=(self)',
   'gyroscope=(self)',
   'magnetometer=(self)',
-  'geolocation=()',
+  'geolocation=(self)',
   'microphone=()',
   'payment=()',
   'usb=()',

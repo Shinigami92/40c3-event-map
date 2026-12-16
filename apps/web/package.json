@@ -21,6 +21,7 @@
     "@event-map/simulator": "workspace:*",
     "@event-map/venue-model": "workspace:*",
     "@event-map/venue-scene": "workspace:*",
+    "@vueuse/core": "^15.1.0",
     "jsqr": "1.4.0",
     "nuxt": "^4.7.1",
     "three": "^0.187.0",

@@ -20,7 +20,12 @@ export function useManualPosition() {
   return {
     /** Read-only view; change it through the methods below. */
     position: computed(() => position.value),
-    set: (levelId: string, point: Point2D) => provider.set(levelId, point),
+    set: (
+      levelId: string,
+      point: Point2D,
+      accuracyMeters?: number,
+      source?: 'manual' | 'location',
+    ) => provider.set(levelId, point, accuracyMeters, source),
     /** Moves the position after walking (dead reckoning). */
     walk: (point: Point2D, accuracyMeters: number) => provider.walk(point, accuracyMeters),
     setAccuracy: (meters: number) => provider.setAccuracy(meters),
