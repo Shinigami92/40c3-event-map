@@ -3,7 +3,7 @@
  * (docs/HARDENING.md, "Release checks"):
  *
  * - the web app with the simulator (`EVENT_MAP_SIMULATOR=1`), which sends positions
- *   unencrypted to a `dev-auth` server;
+ *   unencrypted to a `dev-auth` server, or with the field recorder (development builds);
  * - the server built with `dev-auth`, which lets anyone create identities.
  *
  *   node scripts/check-release.ts --web apps/web/.output/public --server target/release/event-map-server
@@ -27,6 +27,10 @@ export const WEB_MARKERS: readonly Marker[] = [
     meaning: 'the unencrypted development payload (simulator build, EVENT_MAP_SIMULATOR=1)',
   },
   { text: '/dev/identities', meaning: 'the dev-auth sign-in (simulator build)' },
+  {
+    text: 'event-map/field-log/v1',
+    meaning: 'the field recorder, which records real coordinates (development build)',
+  },
 ];
 
 /** In the server binary: the `dev-auth` feature. */

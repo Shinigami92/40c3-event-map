@@ -7,6 +7,7 @@ export default defineConfig({
       'apps/web/service-worker/**/*.test.ts',
       'apps/web/security-headers/**/*.test.ts',
       'apps/web/install/**/*.test.ts',
+      'apps/web/field/**/*.test.ts',
       'scripts/**/*.test.ts',
     ],
   },

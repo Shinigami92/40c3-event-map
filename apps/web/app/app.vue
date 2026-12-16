@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import IconCalendar from '~icons/lucide/calendar-days';
 import IconFlask from '~icons/lucide/flask-conical';
+import IconRecord from '~icons/lucide/circle-dot';
 import IconFollow from '~icons/lucide/compass';
 import IconInfo from '~icons/lucide/info';
 import IconLayers from '~icons/lucide/layers';
@@ -328,6 +329,28 @@ const SimulatorPanel = __SIMULATOR__
   : null;
 const simulator = shallowRef<SimulatorController | null>(null);
 const simPanelOpen = ref(false);
+
+/** Development only: the field recorder (`field/`); production builds drop this code. */
+const fieldRecorderAvailable = import.meta.dev;
+const FieldRecorderPanel = import.meta.dev
+  ? defineAsyncComponent(() => import('./field/FieldRecorderPanel.vue'))
+  : null;
+const fieldPanelOpen = ref(false);
+const fieldRecording = ref(false);
+if (import.meta.dev) {
+  void import('./field/recorder').then(({ useFieldRecorder }) => {
+    const recorder = useFieldRecorder();
+    watch(recorder.recording, (on) => (fieldRecording.value = on), { immediate: true });
+    // Every position the user sets (or the app estimates) is recorded next to the sensors.
+    watch(own.position, (position) => {
+      if (position && recorder.recording.value) recorder.recordOwn(position);
+    });
+  });
+}
+function fieldPlace() {
+  if (isNarrow()) fieldPanelOpen.value = false;
+  startPlacing();
+}
 /** Simulated attendee to put where the next tap on the map lands. */
 const movingSimId = ref<string | null>(null);
 onBeforeUnmount(() => simulator.value?.dispose());
@@ -732,13 +755,14 @@ async function showFriend(id: string) {
   viewer.value?.focusOn(p.levelId, p.point);
 }
 
-type SidePanel = 'schedule' | 'friends' | 'simulator';
+type SidePanel = 'schedule' | 'friends' | 'simulator' | 'field';
 /** The side panels share the column, so only one is open at a time. */
 function togglePanel(panel: SidePanel) {
   const open = {
     schedule: schedulePanelOpen,
     friends: friendsPanelOpen,
     simulator: simPanelOpen,
+    field: fieldPanelOpen,
   };
   const next = !open[panel].value;
   for (const flag of Object.values(open)) flag.value = false;
@@ -1086,6 +1110,18 @@ onMounted(async () => {
               ><span class="long">Simulator</span><span class="short">Sim</span></span
             >
           </button>
+          <button
+            v-if="fieldRecorderAvailable && model"
+            class="chip tool sim"
+            :class="{ active: fieldPanelOpen, recording: fieldRecording }"
+            title="Field recorder (development only)"
+            @click="togglePanel('field')"
+          >
+            <IconRecord class="icon" aria-hidden="true" />
+            <span class="label"
+              ><span class="long">Recorder</span><span class="short">Rec</span></span
+            >
+          </button>
           <span v-if="schedule" class="legend"
             ><i class="dot now" /> now <i class="dot soon" /> within 30 min</span
           >
@@ -1126,6 +1162,15 @@ onMounted(async () => {
         @close="simPanelOpen = false"
         @move="startMovingSim"
         @show="showFriend"
+      />
+      <component
+        :is="FieldRecorderPanel"
+        v-if="FieldRecorderPanel && fieldPanelOpen"
+        class="panel side"
+        :event-id="EVENT_ID"
+        :venue-origin="model?.source.kind === 'osm' ? model.source.origin : null"
+        @close="fieldPanelOpen = false"
+        @place="fieldPlace"
       />
       <SchedulePanel
         v-if="schedule && schedulePanelOpen"
@@ -1737,6 +1782,9 @@ body,
   cursor: default;
   border-color: rgb(244 200 74 / 0.7);
   color: #f4c84a;
+}
+.chip.recording .icon {
+  color: #ef4444;
 }
 .chip.sim {
   border-color: rgb(167 139 250 / 0.6);

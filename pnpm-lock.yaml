@@ -255,6 +255,9 @@ importers:
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
+      h3:
+        specifier: 1.15.11
+        version: 1.15.11
       typescript:
         specifier: ~6.0.3
         version: 6.0.3

@@ -86,6 +86,10 @@ With **server: real** in the panel (or `&server=real` in the URL) the simulated 
 
 Production builds (`pnpm --filter @event-map/web build`) contain no simulator code. To test a static build with the simulator, build with `EVENT_MAP_SIMULATOR=1`, and never deploy that build. Before deploying, `node scripts/check-release.ts --web apps/web/.output/public --server target/release/event-map-server` fails if the web build contains the simulator or the server was built with `dev-auth`; CI runs it on every push. A server without `dev-auth` also refuses the simulator's unencrypted positions.
 
+## Field recorder
+
+`pnpm dev:web` (also with `EVENT_MAP_SIMULATOR=0`) has a field recorder for tests in the venue ("Recorder" in the header, "Rec" on phones). It records location fixes, the compass, the accelerometer and steps, every position set by hand as the true one, and notes, and keeps the screen on. The phone saves the recording every few seconds; **Send to Mac** stores it in `.cache/field-logs/` of the development machine, **Share** hands it to AirDrop or Files. The logs contain real coordinates: they stay out of git, and production builds contain neither the recorder nor its route (`scripts/check-release.ts` checks). The format is `apps/web/field/log.ts`.
+
 ## Server
 
 The server relays encrypted location envelopes between friends over `/ws` (SPEC.md §12–13). It never decrypts them, keeps them only in memory, and never logs them. It checks the authorization conditions of §11, message age, sequence numbers, sizes and a per-connection rate limit, holds the last known position per friend for the sender's retention, and announces presence with a 15 s TTL. The WebSocket handshake needs an allowed `Origin` (`ALLOWED_ORIGINS`, comma-separated, default `http://localhost:3040`) and a session cookie.
