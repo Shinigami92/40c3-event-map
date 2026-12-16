@@ -228,6 +228,8 @@ interface ServerSender {
   lastTimestamp: number;
   /** The held last known position (SPEC.md §11). */
   held: Extract<FriendEvent, { kind: 'position' }> | null;
+  /** The global switch as the server knows it. Off hides presence too. */
+  sharing: boolean;
 }
 
 type Hop = 'send' | 'to-server' | 'to-viewer';
@@ -793,6 +795,7 @@ export class Simulation {
         goneAt: null,
         lastTimestamp: -Infinity,
         held: null,
+        sharing: true,
       };
       this.#server.set(id, sender);
     }
@@ -836,7 +839,8 @@ export class Simulation {
   #forward(event: FriendEvent, always = false) {
     if (!this.#viewer.connected) return;
     const a = this.#attendees.get(event.friendId);
-    if (!always && a && !this.#visible(a)) return;
+    const stopped = this.#server.get(event.friendId)?.sharing === false;
+    if (!always && ((a && !this.#visible(a)) || stopped)) return;
     const arrivals = this.#viewer.downlink.schedule(this.#elapsedMs);
     this.#stats.duplicated += arrivals.length - 1;
     for (const at of arrivals) {
@@ -860,8 +864,24 @@ export class Simulation {
       }
       sender.lastTimestamp = timestamp;
       sender.held = event.retainUntil === null ? null : event;
+      if (!sender.sharing) {
+        // Sharing again (the real client sends `startSharing` first): presence is back.
+        sender.sharing = true;
+        if (sender.present) {
+          this.#forward({ kind: 'presence', friendId: message.attendeeId, connected: true });
+        }
+      }
     } else if (event.kind === 'stopped') {
       sender.held = null;
+      if (sender.sharing) {
+        sender.sharing = false;
+        this.#forward(event, true);
+        // Friends must not keep seeing the sender as online.
+        if (sender.present) {
+          this.#forward({ kind: 'presence', friendId: message.attendeeId, connected: false }, true);
+        }
+      }
+      return;
     }
     this.#forward(event);
   }

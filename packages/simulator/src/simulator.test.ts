@@ -161,10 +161,19 @@ describe('Simulation', () => {
     sim.setOnline('a', true);
     sim.setSharing('a', false);
     sim.advance(5_000);
+    // Stopping hides presence too.
     expect(events).toEqual([
       { kind: 'presence', friendId: 'a', connected: true },
       { kind: 'stopped', friendId: 'a' },
+      { kind: 'presence', friendId: 'a', connected: false },
     ]);
+
+    // Sharing again brings presence back before the positions.
+    events.length = 0;
+    sim.setSharing('a', true);
+    sim.advance(5_000);
+    expect(events[0]).toEqual({ kind: 'presence', friendId: 'a', connected: true });
+    expect(events.some((e) => e.kind === 'position')).toBe(true);
   });
 
   it('keeps or hides the last known position after a connection loss', () => {

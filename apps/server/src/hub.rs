@@ -448,11 +448,15 @@ impl Inner {
     }
 
     /// Authorization conditions 1–3 of SPEC.md §11 (4–6 are checked by the caller).
+    /// Whether `recipient` may see `sender`'s positions and presence: the sender shares at
+    /// all (the global switch), and both sides' settings for the friendship allow it.
     fn may_see(&self, sender: Uuid, recipient: Uuid) -> bool {
-        self.friendships
-            .get(&pair(sender, recipient))
-            .copied()
-            .unwrap_or(false)
+        self.identities.get(&sender).is_some_and(|s| s.sharing)
+            && self
+                .friendships
+                .get(&pair(sender, recipient))
+                .copied()
+                .unwrap_or(false)
             && self
                 .permissions
                 .get(&(sender, recipient))
@@ -497,24 +501,45 @@ impl Inner {
         for ((sender, recipient), was_visible) in [(a, b), (b, a)].into_iter().zip(before) {
             let visible = self.may_see(sender, recipient);
             if !was_visible && visible {
-                if self.identities.get(&sender).is_some_and(|s| s.online) {
-                    self.send(
-                        recipient,
-                        &ServerMessage::Presence {
-                            identity_id: sender,
-                            online: true,
-                        },
-                    );
-                }
+                self.reveal(sender, recipient);
             } else if was_visible && !visible {
-                self.held.remove(&(sender, recipient));
-                self.send(
-                    recipient,
-                    &ServerMessage::SharingStopped {
-                        identity_id: sender,
-                    },
-                );
+                self.hide(sender, recipient);
             }
+        }
+    }
+
+    /// `sender` became visible to `recipient`: tells it whether the sender is online.
+    fn reveal(&mut self, sender: Uuid, recipient: Uuid) {
+        if self.identities.get(&sender).is_some_and(|s| s.online) {
+            self.send(
+                recipient,
+                &ServerMessage::Presence {
+                    identity_id: sender,
+                    online: true,
+                },
+            );
+        }
+    }
+
+    /// `sender` is no longer visible to `recipient`: deletes the held position and tells it
+    /// that sharing stopped and, so it does not keep showing the sender as online, that the
+    /// sender is offline.
+    fn hide(&mut self, sender: Uuid, recipient: Uuid) {
+        self.held.remove(&(sender, recipient));
+        self.send(
+            recipient,
+            &ServerMessage::SharingStopped {
+                identity_id: sender,
+            },
+        );
+        if self.identities.get(&sender).is_some_and(|s| s.online) {
+            self.send(
+                recipient,
+                &ServerMessage::Presence {
+                    identity_id: sender,
+                    online: false,
+                },
+            );
         }
     }
 
@@ -895,23 +920,13 @@ impl Hub {
         if !inner.friendships.contains_key(&pair(owner, friend)) {
             return false;
         }
-        let owner_was_visible = inner.may_see(owner, friend);
-        let friend_was_visible = inner.may_see(friend, owner);
+        let before = inner.visibility(owner, friend);
         inner.permissions.insert((owner, friend), permissions);
         inner.mark_friendship(owner, friend);
         if permissions.share_only_while_active {
             inner.held.remove(&(owner, friend));
         }
-        if owner_was_visible && !inner.may_see(owner, friend) {
-            inner.held.remove(&(owner, friend));
-            inner.send(
-                friend,
-                &ServerMessage::SharingStopped { identity_id: owner },
-            );
-        }
-        if friend_was_visible && !inner.may_see(friend, owner) {
-            inner.held.remove(&(friend, owner));
-        }
+        inner.announce_changes(owner, friend, before);
         true
     }
 
@@ -1143,15 +1158,31 @@ impl Hub {
 
     /// The global switch. Stopping deletes every held position of the identity and tells
     /// the friends who could see it (SPEC.md §11).
+    /// The global switch. Stopping hides positions and presence from every friend at once.
     pub fn set_sharing(&self, identity_id: Uuid, active: bool) {
-        if active {
-            let mut inner = self.lock();
-            if let Some(state) = inner.identities.get_mut(&identity_id) {
-                state.sharing = true;
-                inner.mark(DirtyKey::Identity(identity_id));
+        let mut inner = self.lock();
+        let friends = inner.friends_of(identity_id);
+        let before: Vec<bool> = friends
+            .iter()
+            .map(|&friend| inner.may_see(identity_id, friend))
+            .collect();
+        let Some(state) = inner.identities.get_mut(&identity_id) else {
+            return;
+        };
+        if state.sharing == active {
+            return;
+        }
+        state.sharing = active;
+        inner.mark(DirtyKey::Identity(identity_id));
+        if !active {
+            inner.held.retain(|&(sender, _), _| sender != identity_id);
+        }
+        for (friend, was_visible) in friends.into_iter().zip(before) {
+            if !was_visible && inner.may_see(identity_id, friend) {
+                inner.reveal(identity_id, friend);
+            } else if was_visible && !active {
+                inner.hide(identity_id, friend);
             }
-        } else {
-            self.stop_sharing(identity_id);
         }
     }
 
@@ -1323,19 +1354,6 @@ impl Hub {
                 Vec::new()
             }
             ClientMessage::Location { envelopes } => self.relay(identity_id, connection, envelopes),
-        }
-    }
-
-    fn stop_sharing(&self, identity_id: Uuid) {
-        let mut inner = self.lock();
-        let Some(state) = inner.identities.get_mut(&identity_id) else {
-            return;
-        };
-        state.sharing = false;
-        inner.mark(DirtyKey::Identity(identity_id));
-        inner.held.retain(|&(sender, _), _| sender != identity_id);
-        for viewer in inner.viewers(identity_id) {
-            inner.send(viewer, &ServerMessage::SharingStopped { identity_id });
         }
     }
 
@@ -1613,6 +1631,17 @@ mod tests {
     }
 
     /// Alice and Bob are friends; Mallory knows Alice's ID but is not her friend.
+    /// What a friend gets when `id` is no longer visible to them while online.
+    fn hidden(id: Uuid) -> Vec<S> {
+        vec![
+            S::SharingStopped { identity_id: id },
+            S::Presence {
+                identity_id: id,
+                online: false,
+            },
+        ]
+    }
+
     fn setup() -> (Hub, Device, Device, Device) {
         let hub = Hub::new(Config::default());
         let (a, b, m) = (
@@ -1791,12 +1820,7 @@ mod tests {
         bob.drain();
         hub.handle(alice.id, alice.connection, ClientMessage::StopSharing);
         assert_eq!(hub.held_count(), 0);
-        assert_eq!(
-            bob.drain(),
-            vec![S::SharingStopped {
-                identity_id: alice.id
-            }]
-        );
+        assert_eq!(bob.drain(), hidden(alice.id));
         assert_eq!(
             codes(&send(&hub, &alice, vec![envelope(&alice, bob.id, 2)])),
             vec![RejectCode::NotSharing]
@@ -1838,12 +1862,7 @@ mod tests {
                 ..Permissions::DEFAULT
             },
         );
-        assert_eq!(
-            bob.drain(),
-            vec![S::SharingStopped {
-                identity_id: alice.id
-            }]
-        );
+        assert_eq!(bob.drain(), hidden(alice.id));
         assert_eq!(hub.held_count(), 0);
     }
 
@@ -1874,17 +1893,25 @@ mod tests {
         hub.set_sharing(alice.id, false);
         assert_eq!(hub.sharing(alice.id), Some(false));
         assert_eq!(hub.held_count(), 0);
-        assert_eq!(
-            bob.drain(),
-            vec![S::SharingStopped {
-                identity_id: alice.id
-            }]
-        );
+        assert_eq!(bob.drain(), hidden(alice.id));
         assert_eq!(
             codes(&send(&hub, &alice, vec![envelope(&alice, bob.id, 2)])),
             vec![RejectCode::NotSharing]
         );
+        // While stopped, Alice's presence is hidden too, also from a new connection.
+        let mut bob_again = connect(&hub, bob.id);
+        assert!(!bob_again.drain().iter().any(|m| matches!(
+            m,
+            S::Presence { identity_id, .. } if *identity_id == alice.id
+        )));
         hub.set_sharing(alice.id, true);
+        assert_eq!(
+            bob.drain(),
+            vec![S::Presence {
+                identity_id: alice.id,
+                online: true
+            }]
+        );
         send(&hub, &alice, vec![envelope(&alice, bob.id, 3)]);
         assert_eq!(bob.locations().len(), 1);
     }
@@ -1897,18 +1924,8 @@ mod tests {
         assert_eq!(hub.held_count(), 1);
         assert!(hub.unfriend(bob.id, alice.id));
         assert_eq!(hub.held_count(), 0);
-        assert_eq!(
-            bob.drain(),
-            vec![S::SharingStopped {
-                identity_id: alice.id
-            }]
-        );
-        assert_eq!(
-            alice.drain(),
-            vec![S::SharingStopped {
-                identity_id: bob.id
-            }]
-        );
+        assert_eq!(bob.drain(), hidden(alice.id));
+        assert_eq!(alice.drain(), hidden(bob.id));
         send(&hub, &alice, vec![envelope(&alice, bob.id, 2)]);
         assert!(bob.locations().is_empty());
         assert!(!hub.unfriend(bob.id, alice.id));
@@ -1925,12 +1942,7 @@ mod tests {
 
         assert!(hub.delete_identity(alice.id));
         assert_eq!(hub.held_count(), 0);
-        assert_eq!(
-            bob.drain(),
-            vec![S::SharingStopped {
-                identity_id: alice.id
-            }]
-        );
+        assert_eq!(bob.drain(), hidden(alice.id));
         assert!(hub.friends(bob.id).is_empty());
         assert_eq!(hub.authenticate(&token), None);
         assert_eq!(hub.identity_keys(alice.id), None);

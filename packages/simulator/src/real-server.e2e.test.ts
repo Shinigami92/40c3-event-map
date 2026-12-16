@@ -94,7 +94,11 @@ describe.skipIf(!SERVER)('simulation through the real server', () => {
       sim.setSharing('pixel', false);
       await run(500);
       expect(statuses()['pixel']).toBe('hidden');
-      expect(events.at(-1)).toEqual({ kind: 'stopped', friendId: 'pixel' });
+      // Pixel no longer appears online either.
+      expect(events.slice(-2)).toEqual([
+        { kind: 'stopped', friendId: 'pixel' },
+        { kind: 'presence', friendId: 'pixel', connected: false },
+      ]);
       expect(bridge.snapshot().stats.rejected).toEqual({});
     } finally {
       bridge.dispose();

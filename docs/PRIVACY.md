@@ -59,14 +59,14 @@ These records stay until you delete your identity, until the friendship ends (ei
 
 The server also holds, in **memory only** (gone when it restarts, never written to the database or logs):
 
-| What                                                  | How long                                                                       |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Sign-in sessions (as a hash of the cookie)            | 24 hours, or 2 hours without use; or until you sign out or delete the identity |
-| Sign-in challenges                                    | 60 seconds, used once                                                          |
-| Invitations (a hash of the token, and the short code) | 5 minutes, used once; then up to 10 minutes for both sides to confirm          |
-| Presence: whether one of your devices is connected    | While connected; friends see you as gone 15 seconds after the connection ends  |
-| Last known positions, encrypted (planned)             | Until the time you chose (see below), at most 7 days                           |
-| Rate limit counters per identity                      | While the server runs                                                          |
+| What                                                  | How long                                                                                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in sessions (as a hash of the cookie)            | 24 hours, or 2 hours without use; or until you sign out or delete the identity                                                                                |
+| Sign-in challenges                                    | 60 seconds, used once                                                                                                                                         |
+| Invitations (a hash of the token, and the short code) | 5 minutes, used once; then up to 10 minutes for both sides to confirm                                                                                         |
+| Presence: whether one of your devices is connected    | While connected; friends see you as gone 15 seconds after the connection ends. Only friends who may see your position see it; "Stop sharing" hides it at once |
+| Last known positions, encrypted (planned)             | Until the time you chose (see below), at most 7 days                                                                                                          |
+| Rate limit counters per identity                      | While the server runs                                                                                                                                         |
 
 Your device creates the invitation token and sends the server only its hash. The server sees the token for the first time when your friend redeems it, and keeps only the hash.
 
