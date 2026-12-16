@@ -18,6 +18,8 @@ GitHub Actions (`.github/workflows/images.yml`) builds both images on every push
 - `ghcr.io/shinigami92/40c3-event-map-web`
 - `ghcr.io/shinigami92/40c3-event-map-relay`
 
+The base images (Node, Rust, distroless, Caddy, PostgreSQL) are pinned by digest, so a rebuild uses exactly the same ones; Dependabot (`.github/dependabot.yml`) proposes updates weekly.
+
 Tags: `latest` (main), `sha-<commit>` for every build, and the version for a `v*` release tag. Pin a deployment to `sha-<commit>` or a version with `IMAGE_TAG` in `.env`, so that what runs is what was reviewed. Each image has a signed build provenance attestation; check it before deploying:
 
 ```sh

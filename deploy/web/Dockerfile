@@ -4,7 +4,7 @@
 #
 #   docker build -f deploy/web/Dockerfile -t event-map-web .
 
-FROM node:26-alpine AS build
+FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS build
 WORKDIR /app
 RUN npm install --global pnpm@12.29.0
 COPY . .
@@ -20,7 +20,7 @@ RUN pnpm --filter @event-map/web build \
   && node scripts/check-release.ts --web apps/web/.output/public \
   && node scripts/caddy-headers.ts apps/web/.output/security-headers.json > /security-headers.caddy
 
-FROM caddy:2-alpine
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /security-headers.caddy /etc/caddy/security-headers.caddy
 COPY --from=build /app/apps/web/.output/public /srv

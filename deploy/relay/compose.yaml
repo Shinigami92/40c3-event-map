@@ -5,7 +5,7 @@ name: event-map-relay
 
 services:
   postgres:
-    image: postgres:19-alpine
+    image: postgres:19-alpine@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b
     environment:
       POSTGRES_USER: event_map
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -43,7 +43,7 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     environment:
       RELAY_DOMAIN: ${RELAY_DOMAIN:?set RELAY_DOMAIN in .env}
       WEB_PROXY_IPS: ${WEB_PROXY_IPS:?set WEB_PROXY_IPS in .env}
