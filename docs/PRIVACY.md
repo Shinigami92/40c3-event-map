@@ -18,7 +18,7 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 | ---------------------------------------------------------- | -------------------------------------------------------- |
 | Map, routing, your own position, schedule                  | Built; all on your device                                |
 | Identity, sign-in, friends by QR code, link or code        | Built                                                    |
-| Sharing settings per friend, global stop                   | Built; enforced by the server (see below)                |
+| Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server    |
 | Positions between friends (end-to-end encrypted)           | Not yet: waits for the review of the cryptography        |
 | Display name and avatar for friends (end-to-end encrypted) | Not yet                                                  |
 | Linked devices                                             | Not yet                                                  |
@@ -28,14 +28,14 @@ Sections below say "planned" for what describes the design rather than the runni
 
 ## What stays on your device
 
-| What                                                                                   | Where                                           | How long                                       |
-| -------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
-| Your identity: ID, private and public keys                                             | IndexedDB                                       | Until you delete it, or the browser deletes it |
-| Your friends: their ID, public keys, the name you gave them, whether you verified them | IndexedDB                                       | Until you remove them or delete your identity  |
-| Your position when you set it on the map                                               | Memory and `sessionStorage`, current value only | Until the tab closes; discarded after 2 hours  |
-| Step counting and compass readings                                                     | Memory only                                     | While the app is open; never stored or sent    |
-| Route preference (step-free), compass correction, last-known retention choice          | `localStorage`                                  | Until you clear the site's data                |
-| The app and the map data, for offline use                                              | Service worker cache                            | Until a newer version replaces it              |
+| What                                                                                                                   | Where                                           | How long                                       |
+| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
+| Your identity: ID, private and public keys                                                                             | IndexedDB                                       | Until you delete it, or the browser deletes it |
+| Your friends: their ID, public keys, the name you gave them, whether you verified them, your sharing settings for them | IndexedDB                                       | Until you remove them or delete your identity  |
+| Your position when you set it on the map                                                                               | Memory and `sessionStorage`, current value only | Until the tab closes; discarded after 2 hours  |
+| Step counting and compass readings                                                                                     | Memory only                                     | While the app is open; never stored or sent    |
+| Route preference (step-free), compass correction, last-known retention choice, whether you stopped sharing             | `localStorage`                                  | Until you clear the site's data                |
+| The app and the map data, for offline use                                                                              | Service worker cache                            | Until a newer version replaces it              |
 
 Private keys never leave the device. The names you give friends never leave the device. There is no location history: only the current position is kept. All of this is stored unencrypted in the browser's storage; see "If your phone is stolen or seized".
 
@@ -50,7 +50,7 @@ With a database (PostgreSQL), the server keeps two kinds of record:
 
 So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names, contact data, IP addresses, positions or location history.
 
-Today the app also reads your sharing settings back from the server, so a dishonest server could change what the app shows. That does not leak anything yet, because no positions are sent. Before positions are shared, the settings will be decided on your device: the server keeps a copy to enforce them, but a value from the server can never make you share more, or more precisely, than you chose.
+Your sharing settings are decided on your device and kept there. The server gets a copy so that it can enforce them, but the app never takes them from the server: if the server's copy differs, the app sends your settings again and warns you. So a value from the server can never make you share more, or more precisely, than you chose. Settings from an older version of the app, which were kept only on the server, are taken over once, and only as far as the defaults allow.
 
 These records stay until you delete your identity, until the friendship ends (either side removes it), or until all data is deleted after the event. Removing a friendship deletes its record with both sides' settings. An identity that has not signed in for 60 days is deleted as if you had deleted it, with its friendships; the app signs in whenever it is opened. If you open it again later, it registers the same identity again, but you have to connect with your friends again.
 

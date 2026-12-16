@@ -61,7 +61,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <summary>What stays on this device</summary>
         <ul>
           <li>Your keys and ID. The private key never leaves the device.</li>
-          <li>Your friends: their keys and the names you gave them.</li>
+          <li>
+            Your friends: their keys, the names you gave them and your sharing settings for them.
+          </li>
           <li>Your current position, only until the tab closes (at most 2 hours). No history.</li>
           <li>Step counting and compass readings: in memory only, never stored or sent.</li>
           <li>Settings such as step-free routes.</li>
@@ -93,9 +95,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <li>Never: names, contact data, IP addresses, positions or location history.</li>
         </ul>
         <p>
-          Today the app reads your sharing settings back from the server. Before positions are
-          shared, they will be decided on this phone, so the server can never make you share more
-          than you chose.
+          Your sharing settings are decided on this phone. The server only gets a copy to enforce
+          them: if its copy differs, the app sends yours again and warns you, so the server can
+          never make you share more than you chose.
         </p>
       </details>
 

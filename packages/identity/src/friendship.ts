@@ -6,9 +6,15 @@ import {
   responseCommitment,
   type PublicIdentity,
 } from '@event-map/crypto';
-import type { FriendInfo, InvitationState, PublicIdentityBundle } from '@event-map/protocol';
+import type {
+  FriendInfo,
+  FriendPermissions,
+  InvitationState,
+  PublicIdentityBundle,
+} from '@event-map/protocol';
 import type { ApiError, FriendsClient } from './friends-client.ts';
 import { invitationLink, responseLink, type ScannedLink } from './invite-links.ts';
+import { DEFAULT_PERMISSIONS, devicePermissions } from './sharing.ts';
 import type { PinnedFriend, PinStore } from './store.ts';
 
 /*
@@ -66,8 +72,11 @@ export interface FriendEntry {
   name: string;
   status: FriendStatus;
   pin: PinnedFriend | null;
-  /** The keys the server reports now. */
+  /** The keys the server reports now, and its copy of the sharing settings. */
   server: FriendInfo | null;
+  /** This user's sharing settings, as this device decides them. Null for a friendship this
+   * device never confirmed. */
+  permissions: FriendPermissions | null;
 }
 
 /** How long a confirmed invitation may wait for the other side (the server allows 10 min). */
@@ -91,7 +100,14 @@ export function reconcile(
       status = 'key-changed';
     else if (!pin.verified) status = 'unverified';
     else status = info.verifiedByThem ? 'verified' : 'awaiting-their-check';
-    return { identityId: pin.identityId, name: pin.name, status, pin, server: info };
+    return {
+      identityId: pin.identityId,
+      name: pin.name,
+      status,
+      pin,
+      server: info,
+      permissions: devicePermissions(pin, info?.permissions ?? null),
+    };
   });
   for (const info of byId.values()) {
     entries.push({
@@ -100,6 +116,7 @@ export function reconcile(
       status: 'unknown',
       pin: null,
       server: info,
+      permissions: null,
     });
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -289,6 +306,9 @@ export class InvitationFlow {
       name: this.#name,
       verified: state.verified,
       addedAt: this.#now(),
+      // The server starts a new friendship with the same default.
+      permissions: DEFAULT_PERMISSIONS,
+      permissionsSynced: true,
     };
     await this.#pins.save(pin);
     const result = await this.#client.confirm(state.invitationId, state.verified);

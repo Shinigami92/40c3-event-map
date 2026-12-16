@@ -428,7 +428,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | --- | -------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | A1  | critical | Link confirmation code could be ground by the server; camera-free path leaked the identity keys | Design: commit-before-reveal, typed code, one attempt                               |
 | A2  | high     | The server that delivers the code can read the keys; not stated                                 | Design: "Code delivery", limitations, threat table. PRIVACY.md still to update      |
-| A3  | high     | Sharing settings came from the server                                                           | Design: settings live on the device. Code: C1                                       |
+| A3  | high     | Sharing settings came from the server                                                           | Design: settings live on the device. Code: done (C1)                                |
 | A4  | high     | Stolen phone: no protection at rest, no remote revocation                                       | Design: revocation certificate, optional app lock, limitations                      |
 | A5  | medium   | Forward-secrecy mitigation did not apply to the attacker                                        | Design: signed location keys rotated every 12 h                                     |
 | A6  | medium   | Cost of extractable keys understated                                                            | Design: cost stated; **decision open** (copy, per-device keys, or no linking in v1) |
@@ -449,7 +449,7 @@ Not an independent review in the sense of SPEC.md §12. Read the design, SPEC.md
 | Q1  | question | Deniability                                                                                     | Decided: keep signatures                                                            |
 | Q2  | question | `@hpke/core` with non-extractable X25519 keys                                                   | Open: check before writing end-to-end code                                          |
 | Q3  | question | Re-adding a friend after server data loss                                                       | Design: "Re-adding a friend"                                                        |
-| C1  | high     | `useSharing` takes the audience and global switch from the server                               | Code: open                                                                          |
+| C1  | high     | `useSharing` takes the audience and global switch from the server                               | Code: done; linked devices not built yet                                            |
 | C2  | medium   | No CSP, HSTS or other security headers                                                          | Code: open (headers listed in "Code delivery")                                      |
 | C3  | medium   | Authentication rate limit is global only                                                        | Code: open                                                                          |
 | C4  | medium   | WebSockets survive sign-out, expiry and revocation                                              | Code: open                                                                          |

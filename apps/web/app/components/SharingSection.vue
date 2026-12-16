@@ -3,17 +3,23 @@ import type { Retention } from '~/composables/useSharing';
 
 /*
  * Whether this user shares their location and with whom, with the global stop (SPEC.md §11,
- * "Changing permissions"). Shown once there are friends.
+ * "Changing permissions"). Shown once there are friends. Everything here is decided on this
+ * device; the server's copy only follows it.
  */
 const sharing = useSharing();
 const friendships = useFriendships();
-const failed = ref(false);
 
 const verified = computed(() => friendships.entries.value.some((e) => e.status === 'verified'));
 const names = computed(() => sharing.audience.value.map((e) => e.name).join(', '));
+const changedNames = computed(() => friendships.changedByServer.value);
 
-async function toggle() {
-  failed.value = !(await sharing.setActive(!sharing.active.value));
+function dismissChanged() {
+  friendships.changedByServer.value = [];
+  sharing.changedByServer.value = false;
+}
+
+function toggle() {
+  void sharing.setActive(!sharing.active.value);
 }
 
 const retentions: { value: Retention; label: string }[] = [
@@ -46,7 +52,19 @@ const retentions: { value: Retention; label: string }[] = [
         {{ sharing.active.value ? 'Stop sharing' : 'Share again' }}
       </button>
     </div>
-    <p v-if="failed" class="warn">The server could not be reached. Try again.</p>
+    <p v-if="sharing.unsynced.value && !sharing.busy.value" class="warn">
+      Saved on this phone. The server could not be reached; it is updated when it can be.
+    </p>
+    <div v-if="changedNames.length || sharing.changedByServer.value" class="warn changed">
+      <p>
+        The server reported different sharing settings than the ones on this phone<template
+          v-if="changedNames.length"
+        >
+          (for {{ changedNames.join(', ') }})</template
+        >. The settings on this phone were sent again: the server cannot make you share more.
+      </p>
+      <button class="ui-link" @click="dismissChanged">OK</button>
+    </div>
     <label class="retention">
       <span class="nowrap">Last known position</span>
       <select v-model="sharing.retention.value">
@@ -55,8 +73,8 @@ const retentions: { value: Retention; label: string }[] = [
     </label>
     <p class="muted">
       No positions are sent to real friends yet: that needs the end-to-end encryption, which waits
-      for its security review. Stopping and the settings per friend already take effect on the
-      server.
+      for its security review. These settings are kept on this phone; the server gets a copy so that
+      stopping and the settings per friend take effect there too.
     </p>
   </section>
 </template>
@@ -115,5 +133,14 @@ select {
 }
 .warn {
   color: #ffcf70;
+}
+.changed {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.changed button {
+  flex-shrink: 0;
+  color: inherit;
 }
 </style>

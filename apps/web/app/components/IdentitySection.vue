@@ -8,6 +8,7 @@ const install = useInstall();
 /** On iOS in Safari: the user chose to create the identity here anyway. */
 const createInBrowser = ref(false);
 const friendships = useFriendships();
+const sharing = useSharing();
 const emit = defineEmits<{ addFriend: [] }>();
 const privacy = usePrivacyScreen();
 const confirming = ref(false);
@@ -37,6 +38,7 @@ async function deleteEverywhere() {
     const result = await identity.deleteEverywhere();
     if (result === 'deleted') {
       await friendships.forgetLocal();
+      sharing.forget();
       cancelDelete();
     } else {
       deleteFailed.value = result;
@@ -49,6 +51,7 @@ async function deleteEverywhere() {
 /** When the server cannot help: this device only. */
 async function forgetHere() {
   await friendships.forgetLocal();
+  sharing.forget();
   await identity.forget();
   cancelDelete();
 }

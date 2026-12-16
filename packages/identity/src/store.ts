@@ -1,4 +1,5 @@
 import type { IdentityKeys } from '@event-map/crypto';
+import type { FriendPermissions } from '@event-map/protocol';
 
 /*
  * Where the identity and the pinned friend keys live on the device (SPEC.md §9, "Local key
@@ -26,6 +27,11 @@ export interface PinnedFriend {
    * safety number. Nothing is ever encrypted to an unverified key. */
   verified: boolean;
   addedAt: number;
+  /** This user's sharing settings for the friend, decided here (`sharing.ts`). Missing in
+   * pins saved before they were kept on the device. */
+  permissions?: FriendPermissions;
+  /** The server confirmed `permissions`. */
+  permissionsSynced?: boolean;
 }
 
 export interface IdentityStore {

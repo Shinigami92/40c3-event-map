@@ -1,5 +1,5 @@
 import { fingerprint, formatFingerprint, safetyNumber } from '@event-map/crypto';
-import type { FriendPermissions } from '@event-map/protocol';
+import type { FriendInfo, FriendPermissions } from '@event-map/protocol';
 import {
   FriendsClient,
   IndexedDbPinStore,
@@ -7,6 +7,7 @@ import {
   decodeBundle,
   pinnedIdentity,
   reconcile,
+  syncPermissions,
   type FriendEntry,
 } from '@event-map/identity';
 
@@ -14,6 +15,10 @@ import {
  * Friends connected through invitations (SPEC.md §10): the server's list checked against
  * the keys pinned on this device. No positions are exchanged with them yet: that needs the
  * end-to-end encryption, which waits for the review of docs/CRYPTOGRAPHY.md.
+ *
+ * The sharing settings per friend are kept with the pinned keys and decided here; the
+ * server's copy is only made to match (docs/CRYPTOGRAPHY.md, "Sharing settings live on the
+ * sender's device").
  */
 
 function setup() {
@@ -22,8 +27,21 @@ function setup() {
   const pins = new IndexedDbPinStore();
   const entries = ref<FriendEntry[]>([]);
   const loaded = ref(false);
+  /** Names of friends whose settings the server had changed; restored from this device. */
+  const changedByServer = ref<string[]>([]);
 
-  async function refresh() {
+  // One at a time, so that a sync never writes back settings older than a change just made.
+  let queue: Promise<unknown> = Promise.resolve();
+  function serial<T>(task: () => Promise<T>): Promise<T> {
+    const next = queue.then(task, task);
+    queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** The server's friend list from the last successful load. */
+  let last: FriendInfo[] | null = null;
+
+  async function load() {
     if (identity.state.value !== 'signed-in') {
       entries.value = reconcile([], await pins.all(), Date.now());
       return;
@@ -33,11 +51,25 @@ function setup() {
       await identity.retry();
       result = await client.friends();
     }
-    // Offline: show the pinned friends as they are rather than as ended.
-    if (!result.ok) return;
+    // Offline: show the pinned friends as they are rather than as ended, with this device's
+    // settings as they are now.
+    if (!result.ok) {
+      if (last) entries.value = reconcile(last, await pins.all(), Date.now());
+      return;
+    }
+    last = result.value;
+    const fresh = reconcile(result.value, await pins.all(), Date.now());
+    const sync = await syncPermissions(fresh, pins, client);
+    const names = new Map(fresh.map((e) => [e.identityId, e.name]));
+    const changed = sync.changedByServer.map((id) => names.get(id) ?? id);
+    if (changed.length)
+      changedByServer.value = [...new Set([...changedByServer.value, ...changed])];
     entries.value = reconcile(result.value, await pins.all(), Date.now());
     loaded.value = true;
   }
+
+  const refresh = () => serial(load);
+  window.addEventListener('online', () => void refresh());
 
   watch(identity.state, (state) => {
     if (state === 'signed-in' || state === 'none') void refresh();
@@ -67,31 +99,49 @@ function setup() {
   }
 
   /** The users compared the safety number in person. */
-  async function markVerified(entry: FriendEntry) {
-    if (!entry.pin || entry.status === 'key-changed') return;
-    await pins.save({ ...entry.pin, verified: true });
-    await client.verify(entry.identityId);
-    await refresh();
+  function markVerified(entry: FriendEntry) {
+    return serial(async () => {
+      if (entry.status === 'key-changed') return;
+      const pin = (await pins.all()).find((p) => p.identityId === entry.identityId);
+      if (!pin) return;
+      await pins.save({ ...pin, verified: true });
+      await client.verify(entry.identityId);
+      await load();
+    });
   }
 
-  /** Saves one friend's permissions; revoking takes effect on the server at once. */
-  async function setPermissions(entry: FriendEntry, permissions: FriendPermissions) {
-    const result = await client.setPermissions(entry.identityId, permissions);
-    await refresh();
-    return result.ok;
+  /**
+   * Saves one friend's permissions on this device, then on the server, where revoking takes
+   * effect at once. False: saved here only; the server is updated on the next refresh.
+   */
+  function setPermissions(entry: FriendEntry, permissions: FriendPermissions) {
+    return serial(async () => {
+      const pin = (await pins.all()).find((p) => p.identityId === entry.identityId);
+      if (!pin) return false;
+      await pins.save({ ...pin, permissions, permissionsSynced: false });
+      const result = await client.setPermissions(entry.identityId, permissions);
+      if (result.ok) await pins.save({ ...pin, permissions, permissionsSynced: true });
+      await load();
+      return result.ok;
+    });
   }
 
-  async function remove(entry: FriendEntry) {
-    if (entry.server) await client.remove(entry.identityId);
-    await pins.remove(entry.identityId);
-    await refresh();
+  function remove(entry: FriendEntry) {
+    return serial(async () => {
+      if (entry.server) await client.remove(entry.identityId);
+      await pins.remove(entry.identityId);
+      await load();
+    });
   }
 
-  /** Ends every friendship on the server (before the identity is deleted). */
   /** Forgets the pinned friends on this device (after the identity was deleted). */
-  async function forgetLocal() {
-    await pins.clear();
-    entries.value = [];
+  function forgetLocal() {
+    return serial(async () => {
+      await pins.clear();
+      entries.value = [];
+      last = null;
+      changedByServer.value = [];
+    });
   }
 
   void refresh();
@@ -99,6 +149,7 @@ function setup() {
     client,
     entries,
     loaded,
+    changedByServer,
     refresh,
     newFlow,
     details,

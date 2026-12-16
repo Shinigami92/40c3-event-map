@@ -4,3 +4,4 @@ export * from './manager.ts';
 export * from './invite-links.ts';
 export * from './friends-client.ts';
 export * from './friendship.ts';
+export * from './sharing.ts';

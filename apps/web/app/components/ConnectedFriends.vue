@@ -43,15 +43,16 @@ async function act(action: () => Promise<void>) {
   }
 }
 
-const saveFailed = ref(false);
-
-/** Saves one change at once; revoking takes effect on the server immediately. */
+/**
+ * Saves one change on this device, then on the server, where revoking takes effect at once.
+ * The settings shown are this device's, never the server's copy.
+ */
 async function update(entry: FriendEntry, change: Partial<FriendPermissions>) {
-  const current = entry.server?.permissions;
+  const current = entry.permissions;
   if (!current) return;
   busy.value = true;
   try {
-    saveFailed.value = !(await friendships.setPermissions(entry, { ...current, ...change }));
+    await friendships.setPermissions(entry, { ...current, ...change });
   } finally {
     busy.value = false;
   }
@@ -105,7 +106,7 @@ onMounted(() => void friendships.refresh());
             <p class="fingerprint">{{ details.fingerprint }}</p>
           </template>
           <fieldset
-            v-if="entry.server && entry.status !== 'key-changed'"
+            v-if="entry.server && entry.permissions && entry.status !== 'key-changed'"
             class="permissions"
             :disabled="busy"
           >
@@ -113,7 +114,7 @@ onMounted(() => void friendships.refresh());
             <label>
               <input
                 type="checkbox"
-                :checked="entry.server.permissions.shareMyLocation"
+                :checked="entry.permissions.shareMyLocation"
                 @change="update(entry, { shareMyLocation: checked($event) })"
               />
               Share my location with {{ entry.name }}
@@ -121,8 +122,8 @@ onMounted(() => void friendships.refresh());
             <label class="indent">
               Precision
               <select
-                :value="entry.server.permissions.locationPrecision"
-                :disabled="!entry.server.permissions.shareMyLocation"
+                :value="entry.permissions.locationPrecision"
+                :disabled="!entry.permissions.shareMyLocation"
                 @change="update(entry, { locationPrecision: precision($event) })"
               >
                 <option value="precise">Precise</option>
@@ -132,8 +133,8 @@ onMounted(() => void friendships.refresh());
             <label class="indent">
               <input
                 type="checkbox"
-                :checked="entry.server.permissions.shareOnlyWhileActive"
-                :disabled="!entry.server.permissions.shareMyLocation"
+                :checked="entry.permissions.shareOnlyWhileActive"
+                :disabled="!entry.permissions.shareMyLocation"
                 @change="update(entry, { shareOnlyWhileActive: checked($event) })"
               />
               Only while I share (no last known position)
@@ -141,13 +142,13 @@ onMounted(() => void friendships.refresh());
             <label>
               <input
                 type="checkbox"
-                :checked="entry.server.permissions.allowViewingTheirLocation"
+                :checked="entry.permissions.allowViewingTheirLocation"
                 @change="update(entry, { allowViewingTheirLocation: checked($event) })"
               />
               Show me where {{ entry.name }} is
             </label>
-            <p v-if="saveFailed" class="danger small">
-              Not saved: the server could not be reached.
+            <p v-if="entry.pin?.permissionsSynced === false" class="warn small">
+              Saved on this phone. The server could not be reached; it is updated when it can be.
             </p>
           </fieldset>
           <p class="muted small">
@@ -255,6 +256,9 @@ p {
 }
 .danger {
   color: #ff8a8a;
+}
+.warn {
+  color: #ffcf70;
 }
 .permissions {
   display: flex;
