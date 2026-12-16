@@ -25,24 +25,35 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:19-alpine
-        env:
-          POSTGRES_USER: event_map
-          POSTGRES_PASSWORD: event_map
-          POSTGRES_DB: event_map
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U event_map" --health-interval 2s --health-timeout 2s
-          --health-retries 15
     env:
       DATABASE_URL: postgres://event_map:event_map@127.0.0.1:5432/event_map
       # The PostgreSQL tests fail instead of skipping when the database is missing.
       REQUIRE_DATABASE: '1'
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Docker Hub limits anonymous pulls per address, and runners share theirs: log in where
+      # the repository has a token (DOCKERHUB_TOKEN secret, DOCKERHUB_USERNAME variable).
+      # Forks and Dependabot have none and pull anonymously.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.DOCKERHUB_TOKEN != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+      # A step rather than a service container: services start before any step, so they could
+      # not use the login.
+      - name: Start PostgreSQL
+        run: |
+          docker run -d --name postgres -p 5432:5432 \
+            -e POSTGRES_USER=event_map -e POSTGRES_PASSWORD=event_map -e POSTGRES_DB=event_map \
+            --health-cmd "pg_isready -U event_map" --health-interval 2s --health-timeout 2s \
+            --health-retries 15 postgres:19-alpine
+          for _ in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' postgres)" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
