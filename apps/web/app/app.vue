@@ -12,6 +12,7 @@ import IconLayers from '~icons/lucide/layers';
 import IconLabels from '~icons/lucide/case-sensitive';
 import IconPin from '~icons/lucide/map-pin';
 import IconReset from '~icons/lucide/scan';
+import IconSearch from '~icons/lucide/search';
 import IconUsers from '~icons/lucide/users';
 import {
   createFormatters,
@@ -84,6 +85,7 @@ const showLabels = ref(true);
 const selectedLocationId = ref<string | null>(null);
 const selectedEvent = shallowRef<ScheduleEvent | null>(null);
 const schedulePanelOpen = ref(false);
+const searchPanelOpen = ref(false);
 
 const viewer = useTemplateRef<{
   resetView(): void;
@@ -175,6 +177,11 @@ const tourSteps = (narrow: boolean): TourStep[] => [
     target: 'levels',
     title: 'Floors and view',
     text: 'Switch the floor here. Below: floors underneath see-through, names, follow view, reset and north.',
+  },
+  {
+    target: 'search',
+    title: 'Search',
+    text: 'Find a room, a place, a talk, a speaker or a friend, and see it on the map.',
   },
   {
     target: 'talks',
@@ -907,7 +914,7 @@ async function showFriend(id: string) {
   selectedLocationId.value = null;
   selfSelected.value = false;
   selectedFriendId.value = id;
-  if (isNarrow()) friendsPanelOpen.value = false;
+  if (isNarrow()) friendsPanelOpen.value = searchPanelOpen.value = false;
   const p = friend?.status !== 'hidden' ? friend?.position : null;
   if (!p) return;
   levelId.value = floorIdOf(p.levelId);
@@ -917,6 +924,7 @@ async function showFriend(id: string) {
 
 /** The side panels share the column, so only one is open at a time. */
 const sidePanels = {
+  search: searchPanelOpen,
   schedule: schedulePanelOpen,
   friends: friendsPanelOpen,
   simulator: simPanelOpen,
@@ -929,6 +937,13 @@ function togglePanel(panel: keyof typeof sidePanels) {
   const next = !sidePanels[panel].value;
   closeSidePanels();
   sidePanels[panel].value = next;
+}
+/** A place chosen in the search: its card, its floor, and the map centred on it. */
+function openLocation(locationId: string) {
+  selectedEvent.value = null;
+  // On narrow screens the list would cover the map.
+  if (isNarrow()) searchPanelOpen.value = false;
+  void focusLocation(locationId);
 }
 
 const cardOpen = computed(
@@ -1008,6 +1023,15 @@ const movingSimName = computed(
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') cancelPlacing();
+  // "/" opens the search, as on many sites, unless it is being typed somewhere.
+  const typing = (event.target as HTMLElement | null)?.closest?.(
+    'input, textarea, select, [contenteditable]',
+  );
+  if (event.key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!model.value || searchPanelOpen.value) return;
+    event.preventDefault();
+    togglePanel('search');
+  }
 }
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
@@ -1103,7 +1127,7 @@ function openEvent(event: ScheduleEvent, fromList = false) {
   selectedEvent.value = event;
   if (fromList) {
     // On narrow screens the list would cover the map.
-    if (isNarrow()) schedulePanelOpen.value = false;
+    if (isNarrow()) schedulePanelOpen.value = searchPanelOpen.value = false;
     void showOnMap(event);
   }
 }
@@ -1257,6 +1281,17 @@ onMounted(async () => {
           <nav v-if="model || schedule" class="toolbar" aria-label="Main">
             <button
               v-if="model"
+              class="chip tool"
+              :class="{ active: searchPanelOpen }"
+              data-tour="search"
+              title="Search places, talks and friends (/)"
+              @click="togglePanel('search')"
+            >
+              <IconSearch class="icon" aria-hidden="true" />
+              <span class="label">Search</span>
+            </button>
+            <button
+              v-if="model"
               class="chip tool own"
               data-tour="me"
               :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
@@ -1358,6 +1393,22 @@ onMounted(async () => {
         v-model:preferences="routePreferences"
         @close="routeTarget = null"
         @step="goToStep"
+      />
+      <SearchPanel
+        v-if="model && searchPanelOpen"
+        class="panel side"
+        :model="model"
+        :schedule="schedule"
+        :friends="friends.friends.value"
+        :now="clock.now.value"
+        :room-names="roomNames"
+        :format="format"
+        :level-name="levelName"
+        :time="friendTime"
+        @location="openLocation"
+        @event="openEvent($event, true)"
+        @friend="showFriend"
+        @close="searchPanelOpen = false"
       />
       <FriendsPanel
         v-if="friendsPanelOpen"
