@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { angleDifference, lerpAngle } from '@event-map/positioning';
-import type { Point2D, VenueModel } from '@event-map/venue-model';
+import { mapToTrueHeading, type Point2D, type VenueModel } from '@event-map/venue-model';
 import {
   buildVenueScene,
   layoutLabels,
@@ -58,7 +58,7 @@ const emit = defineEmits<{
   place: [hit: FloorPick];
   /** Degrees to add to the heading (follow view: the user dragged sideways). */
   turn: [degrees: number];
-  /** The camera turned: the way it looks, in degrees clockwise from north (for a compass). */
+  /** The camera turned: the way it looks, in degrees clockwise from true north (a compass). */
   heading: [degrees: number];
 }>();
 
@@ -167,23 +167,26 @@ function cameraHeading(): number {
   return (MathUtils.radToDeg(Math.atan2(dx, -dz)) + 360) % 360;
 }
 
+/**
+ * The map heading of true north: 0 on north-up maps; c3nav maps may be drawn turned
+ * (`compass.mapBearing`). The map is shown north-up, like a paper map.
+ */
+const north = () => -(props.model.compass?.mapBearing ?? 0);
+
 let emittedHeading: number | null = null;
 function emitHeading() {
   const heading = cameraHeading();
   if (emittedHeading !== null && Math.abs(angleDifference(emittedHeading, heading)) < 0.5) return;
   emittedHeading = heading;
-  emit('heading', heading);
+  emit('heading', mapToTrueHeading(props.model.compass, heading));
 }
 
 let northFrame = 0;
-/**
- * Turns the map view to face north, keeping the centre, distance and tilt. `north` is the
- * map heading of true north: 0 for north-up maps.
- */
-function faceNorth(north = 0) {
+/** Turns the map view to face north, keeping the centre, distance and tilt. */
+function faceNorth() {
   if (!camera || !controls || props.follow) return;
   cancelAnimationFrame(northFrame);
-  const start = MathUtils.degToRad(angleDifference(north, cameraHeading()));
+  const start = MathUtils.degToRad(angleDifference(north(), cameraHeading()));
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const duration = reduceMotion ? 0 : 350;
   const began = performance.now();
@@ -234,9 +237,16 @@ function resetView() {
   const center = bounds.getCenter(new Vector3());
   center.y = bounds.min.y + 0.2;
   const size = bounds.getSize(new Vector3());
-  const radius = Math.max(size.x, size.z / Math.min(camera.aspect, 1)) / 2;
+  // Facing north on a turned map, the bounds' box is seen turned too.
+  const turn = MathUtils.degToRad(north());
+  const [cos, sin] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
+  const width = size.x * cos + size.z * sin;
+  const depth = size.x * sin + size.z * cos;
+  const radius = Math.max(width, depth / Math.min(camera.aspect, 1)) / 2;
   const distance = (radius / Math.tan(MathUtils.degToRad(camera.fov / 2))) * 0.75;
   camera.position.set(center.x, center.y + distance * 0.8, center.z + distance * 0.6);
+  // The camera now looks along map north; rotating about the centre turns it to true north.
+  rotateAbout(camera.position, center, turn);
   controls.target.copy(center);
   controls.update();
   requestRender();

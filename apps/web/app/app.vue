@@ -22,7 +22,6 @@ import {
 import {
   buildLocationIndex,
   compassToMapHeading,
-  mapToTrueHeading,
   pointInPolygon,
   validateVenueModel,
   type Point2D,
@@ -84,8 +83,7 @@ const viewer = useTemplateRef<{
   focusOn(levelId: string, point: [number, number]): void;
   setHeading(degrees: number | null): void;
   cameraHeading(): number;
-  /** `north`: the map heading of true north. */
-  faceNorth(north?: number): void;
+  faceNorth(): void;
 }>('viewer');
 /** Which way the map view looks (degrees clockwise from true north), for the compass. */
 const mapHeading = ref(0);
@@ -1031,7 +1029,7 @@ onMounted(async () => {
       @pick="onPick"
       @turn="onTurn"
       @place="onPlace"
-      @heading="mapHeading = mapToTrueHeading(model?.compass, $event)"
+      @heading="mapHeading = $event"
     />
 
     <div class="column">
@@ -1314,7 +1312,7 @@ onMounted(async () => {
             ? `${compassLabel}. In follow view the map turns with you.`
             : `${compassLabel}. Turn the map to face north`
         "
-        @click="viewer?.faceNorth(-(model?.compass?.mapBearing ?? 0))"
+        @click="viewer?.faceNorth()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g :style="{ transform: `rotate(${-mapHeading}deg)` }">

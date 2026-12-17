@@ -216,7 +216,7 @@ Compass headings and the "face north" button need to know where north is on the 
 - `mapBearing`: the bearing of the map's +y axis, degrees clockwise from true north. 0 for OSM outlines. c3nav can publish a projection (`/api/v2/map/projection/`), but 39C3 has none (`{"pipeline": null}`), so it is measured: **53°** for 39C3, from the angle between the CCH outline in OpenStreetMap and the c3nav ground floor (best fit 50–52°) and from a walk around the CCH comparing GPS with positions set on the map (55°). Only this angle is taken from the comparison, no geometry.
 - `declination`: the magnetic declination at the venue, degrees east. Phones report headings from magnetic north; in Hamburg it is about 4° E.
 
-A compass heading becomes a map heading by adding the declination and subtracting `mapBearing` (`compassToMapHeading`).
+A compass heading becomes a map heading by adding the declination and subtracting `mapBearing` (`compassToMapHeading`). The map opens, resets and "faces north" with true north at the top, whichever way the source was drawn.
 
 ## 39C3 development fixture
 
