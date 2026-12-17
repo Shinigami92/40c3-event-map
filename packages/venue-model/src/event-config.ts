@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compassSchema } from './schema.ts';
 
 /** Event-specific configuration (see SPEC.md section 18). Lives in `events/<id>/event.json`. */
 export const eventConfigSchema = z.object({
@@ -20,6 +21,11 @@ export const eventConfigSchema = z.object({
       refreshIntervalSeconds: z.number().int().positive(),
     })
     .optional(),
+  /**
+   * Where north is on the venue map, copied into the venue model. c3nav maps carry no
+   * georeference, so `mapBearing` is measured (docs/VENUE-DATA.md, "Where north is").
+   */
+  compass: compassSchema.optional(),
   /** Development-only events (fixtures) must never be enabled in production. */
   developmentOnly: z.boolean(),
   features: z.object({

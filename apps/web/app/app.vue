@@ -21,6 +21,8 @@ import {
 } from '@event-map/schedule';
 import {
   buildLocationIndex,
+  compassToMapHeading,
+  mapToTrueHeading,
   pointInPolygon,
   validateVenueModel,
   type Point2D,
@@ -82,9 +84,10 @@ const viewer = useTemplateRef<{
   focusOn(levelId: string, point: [number, number]): void;
   setHeading(degrees: number | null): void;
   cameraHeading(): number;
-  faceNorth(): void;
+  /** `north`: the map heading of true north. */
+  faceNorth(north?: number): void;
 }>('viewer');
-/** Which way the map view looks (degrees clockwise from north), for the compass. */
+/** Which way the map view looks (degrees clockwise from true north), for the compass. */
 const mapHeading = ref(0);
 const COMPASS_POINTS = [
   'north',
@@ -219,7 +222,12 @@ const compassCorrection = useCompassCorrection(() => model.value?.id);
 const manualHeading = ref(0);
 const viewHeading = computed<number | null>(() => {
   const compass = deviceHeading.heading.value;
-  if (compass !== null) return normalizeDegrees(compass + compassCorrection.value);
+  // The compass points to magnetic north; the map's +y may point elsewhere (`compass`).
+  if (compass !== null) {
+    return normalizeDegrees(
+      compassToMapHeading(model.value?.compass, compass) + compassCorrection.value,
+    );
+  }
   return following.value ? manualHeading.value : null;
 });
 watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
@@ -1023,7 +1031,7 @@ onMounted(async () => {
       @pick="onPick"
       @turn="onTurn"
       @place="onPlace"
-      @heading="mapHeading = $event"
+      @heading="mapHeading = mapToTrueHeading(model?.compass, $event)"
     />
 
     <div class="column">
@@ -1306,7 +1314,7 @@ onMounted(async () => {
             ? `${compassLabel}. In follow view the map turns with you.`
             : `${compassLabel}. Turn the map to face north`
         "
-        @click="viewer?.faceNorth()"
+        @click="viewer?.faceNorth(-(model?.compass?.mapBearing ?? 0))"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g :style="{ transform: `rotate(${-mapHeading}deg)` }">
@@ -1344,7 +1352,13 @@ onMounted(async () => {
           title="Asks your phone where it is, once. Indoors this is often too imprecise."
           @click="placeFromDeviceLocation"
         >
-          {{ deviceLocation.locating.value ? 'Locating…' : 'Use my location' }}
+          {{
+            !deviceLocation.locating.value
+              ? 'Use my location'
+              : deviceLocation.bestAccuracy.value === null
+                ? 'Locating…'
+                : `Locating… ±${deviceLocation.bestAccuracy.value} m`
+          }}
         </button>
         <button @click="cancelPlacing">Cancel</button>
       </span>

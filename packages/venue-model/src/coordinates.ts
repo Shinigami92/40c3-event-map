@@ -47,3 +47,24 @@ export function localProjection(origin: { lat: number; lon: number }) {
 
 /** Centimetres are plenty and keep the JSON small. */
 const roundCentimetres = (value: number) => Math.round(value * 100) / 100;
+
+const normalize = (degrees: number) => ((degrees % 360) + 360) % 360;
+
+/**
+ * A compass heading (degrees clockwise from magnetic north, as phones report it) as a map
+ * heading (degrees clockwise from the model's +y axis), using the model's `compass`.
+ */
+export function compassToMapHeading(
+  compass: { mapBearing: number; declination: number } | undefined,
+  heading: number,
+): number {
+  return normalize(heading + (compass?.declination ?? 0) - (compass?.mapBearing ?? 0));
+}
+
+/** A map heading (degrees clockwise from the model's +y axis) as a true bearing. */
+export function mapToTrueHeading(
+  compass: { mapBearing: number } | undefined,
+  heading: number,
+): number {
+  return normalize(heading + (compass?.mapBearing ?? 0));
+}

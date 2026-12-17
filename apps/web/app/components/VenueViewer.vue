@@ -176,11 +176,14 @@ function emitHeading() {
 }
 
 let northFrame = 0;
-/** Turns the map view to face north, keeping the centre, distance and tilt. */
-function faceNorth() {
+/**
+ * Turns the map view to face north, keeping the centre, distance and tilt. `north` is the
+ * map heading of true north: 0 for north-up maps.
+ */
+function faceNorth(north = 0) {
   if (!camera || !controls || props.follow) return;
   cancelAnimationFrame(northFrame);
-  const start = MathUtils.degToRad(angleDifference(0, cameraHeading()));
+  const start = MathUtils.degToRad(angleDifference(north, cameraHeading()));
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const duration = reduceMotion ? 0 : 350;
   const began = performance.now();

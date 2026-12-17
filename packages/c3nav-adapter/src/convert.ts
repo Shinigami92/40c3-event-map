@@ -1,4 +1,5 @@
 import type {
+  Compass,
   LineString,
   Point2D,
   Polygon,
@@ -14,6 +15,8 @@ export interface ConvertOptions {
   venueId: string;
   venueName: string;
   syntheticFloors?: SyntheticFloorOptions;
+  /** Where north is on this map (the event's `compass`); c3nav does not say. */
+  compass?: Compass;
 }
 
 export interface ConvertResult {
@@ -318,6 +321,7 @@ export function convertC3navBundle(
     elevators,
     labels,
     aliases,
+    ...(options.compass ? { compass: options.compass } : {}),
   };
   return { model, warnings };
 }

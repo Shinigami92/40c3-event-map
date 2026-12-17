@@ -12,10 +12,14 @@ export type LocateResult = LocationFix | { ok: false; reason: LocationFailure };
 
 type Reading = { point: Point2D; accuracy: number } | { error: LocationFailure };
 
+/*
+ * The first reading is often a rough one (±20 m outdoors in a field test, the satellites not
+ * yet in use); outdoors it settled to ±4 m within 10 s and ±2 m within 30 s.
+ */
 /** Stop waiting for a better reading once one is this precise (metres). */
-const GOOD_ENOUGH = 20;
+const GOOD_ENOUGH = 10;
 /** After the first reading, wait this long for a more precise one (ms). */
-const IMPROVE_FOR = 6_000;
+const IMPROVE_FOR = 15_000;
 /** Give up when there is no reading at all after this long (ms). */
 const GIVE_UP_AFTER = 20_000;
 
@@ -36,11 +40,14 @@ export function useDeviceLocation(model: () => VenueModel | null) {
   const geo = useGeolocation({
     immediate: false,
     enableHighAccuracy: true,
-    maximumAge: 10_000,
+    // A remembered reading may be from somewhere else in the venue.
+    maximumAge: 0,
     timeout: GIVE_UP_AFTER,
   });
   const visibility = useDocumentVisibility();
   const locating = ref(false);
+  /** While locating: the accuracy of the best reading so far (metres), to show progress. */
+  const bestAccuracy = ref<number | null>(null);
   const tracking = ref(false);
   let onTrack: ((result: LocateResult) => void) | null = null;
   let onLocate: ((reading: Reading) => void) | null = null;
@@ -122,12 +129,14 @@ export function useDeviceLocation(model: () => VenueModel | null) {
           if ('error' in reading)
             return finish(best ? fromBest() : { ok: false, reason: reading.error });
           if (!best || reading.accuracy < best.accuracy) best = reading;
+          bestAccuracy.value = Math.round(best.accuracy);
           if (best.accuracy <= GOOD_ENOUGH) return finish(fromBest());
           improveTimer ??= setTimeout(() => finish(fromBest()), IMPROVE_FOR);
         };
       });
     } finally {
       locating.value = false;
+      bestAccuracy.value = null;
     }
   }
 
@@ -146,6 +155,7 @@ export function useDeviceLocation(model: () => VenueModel | null) {
   return {
     available,
     locating: readonly(locating),
+    bestAccuracy: readonly(bestAccuracy),
     tracking: readonly(tracking),
     locate,
     startTracking,

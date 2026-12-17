@@ -203,11 +203,20 @@ Drawn so far:
 
 Implemented in `packages/venue-model` (`venueToWorld`, `worldToVenue`).
 
-- **Venue coordinates:** metres on the horizontal plane, x pointing east and y pointing north, in the source's local frame. For c3nav this is the instance's own metric frame; 39C3 has no WGS84 georeference. For OSM outlines it is a local tangent plane around `source.origin`.
+- **Venue coordinates:** metres on the horizontal plane, in the source's local frame, y pointing to "map north". For OSM outlines it is a local tangent plane around `source.origin`, x east and y true north. For c3nav it is the instance's own metric frame, drawn however the map was drawn; 39C3 has no WGS84 georeference and is not north-up (see "Where north is").
 - **Altitude:** metres, in the source's reference (c3nav `base_altitude`; 39C3 ranges from 10.0 m on level -1 to 35.0 m on level 4).
 - **Levels** are ordered by base altitude. c3nav intermediate levels (`on_top_of` set, for example "Level 0 → 1") have kind `intermediate`.
-- **World space (Three.js):** x = east, y = up (altitude minus a scene origin), z = south. North points along -z.
+- **World space (Three.js):** x = venue x, y = up (altitude minus a scene origin), z = minus venue y. Map north points along -z.
 - **Feature IDs:** c3nav locations (spaces, areas, POIs) share one ID space and become `c3nav:<id>`. Other features are prefixed by type (`c3nav:obstacle:<id>`, `c3nav:level:<id>`, …). c3nav holes have no ID and use their list index.
+
+### Where north is
+
+Compass headings and the "face north" button need to know where north is on the map. `compass` in `events/<id>/event.json` records it and is copied into the model:
+
+- `mapBearing`: the bearing of the map's +y axis, degrees clockwise from true north. 0 for OSM outlines. c3nav can publish a projection (`/api/v2/map/projection/`), but 39C3 has none (`{"pipeline": null}`), so it is measured: **53°** for 39C3, from the angle between the CCH outline in OpenStreetMap and the c3nav ground floor (best fit 50–52°) and from a walk around the CCH comparing GPS with positions set on the map (55°). Only this angle is taken from the comparison, no geometry.
+- `declination`: the magnetic declination at the venue, degrees east. Phones report headings from magnetic north; in Hamburg it is about 4° E.
+
+A compass heading becomes a map heading by adding the declination and subtracting `mapBearing` (`compassToMapHeading`).
 
 ## 39C3 development fixture
 

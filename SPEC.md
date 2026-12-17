@@ -528,7 +528,7 @@ Do not assume that GPS or browser geolocation will provide useful indoor positio
 
 #### Device location (implemented, on request)
 
-- While placing the own position, "Use my location" asks once the browser for the device's location (Geolocation API, through VueUse `useGeolocation`, high accuracy). It takes the most precise reading within about 6 seconds of the first one, stopping early at ±20 m.
+- While placing the own position, "Use my location" asks once the browser for the device's location (Geolocation API, through VueUse `useGeolocation`, high accuracy). It takes the most precise reading within about 15 seconds of the first one, stopping early at ±10 m, and shows the best accuracy so far while it waits (the first reading is often rough: in a field test ±21 m, then ±4 m after 10 s). It never uses a remembered reading.
 - The reading is turned into venue coordinates on the device, with the outline model's geographic origin; the c3nav model has none, so the button is not offered there. It goes on the floor shown, because the location service does not know floors.
 - A reading is refused when it claims to be less precise than ±50 m (the largest accuracy a position set by hand can have) or lies more than 250 m from every floor; the user is told why and taps instead. Indoors, refusals are expected.
 - The position is labelled "from your phone's location" with its age and becomes "possibly outdated" after 30 minutes, like a manual one. Steps, Move and confirming work as for a manual position.

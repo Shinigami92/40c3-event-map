@@ -29,7 +29,10 @@ try {
   });
 }
 const osm = osmBundleSchema.parse(raw);
-const { model, warnings } = convertOsmVenue(facts, osm, { venueId: config.venueId });
+const { model, warnings } = convertOsmVenue(facts, osm, {
+  venueId: config.venueId,
+  ...(config.compass ? { compass: config.compass } : {}),
+});
 const halls = await loadHallDetails(config);
 if (halls.length > 0) {
   const { toLocal } = localProjection(facts.origin);

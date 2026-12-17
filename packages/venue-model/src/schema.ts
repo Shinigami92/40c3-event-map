@@ -8,8 +8,9 @@ z.config({ jitless: true });
  * Generic, renderer-independent venue model.
  *
  * Coordinate system (see docs/VENUE-DATA.md, "Internal coordinate system"):
- * - x/y in metres on the horizontal plane, x pointing east, y pointing north,
- *   in the source's local frame (c3nav: no WGS84 georeference; OSM: around `source.origin`).
+ * - x/y in metres on the horizontal plane, in the source's local frame (c3nav: no WGS84
+ *   georeference; OSM: around `source.origin`). y points to "map north": true north for OSM
+ *   models, for c3nav whatever way the map was drawn (`compass.mapBearing` says which).
  * - Altitudes in metres, using the source's altitude reference.
  */
 
@@ -175,6 +176,18 @@ export const venueSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type VenueSource = z.infer<typeof venueSourceSchema>;
 
+/**
+ * Where north is, for turning compass headings into map headings (`compassToMapHeading`).
+ * Recorded by hand per event (`compass` in `events/<id>/event.json`).
+ */
+export const compassSchema = z.object({
+  /** Bearing of the model's +y axis, degrees clockwise from true north: 0 when north-up. */
+  mapBearing: z.number().min(-360).max(360),
+  /** Magnetic declination at the venue, degrees east: compasses point to magnetic north. */
+  declination: z.number().min(-30).max(30),
+});
+export type Compass = z.infer<typeof compassSchema>;
+
 export const venueModelSchema = z.object({
   schemaVersion: z.literal(1),
   id: idSchema,
@@ -197,5 +210,7 @@ export const venueModelSchema = z.object({
   labels: z.array(labelSchema).default([]),
   /** Alternative identifiers (for example Hub UUIDs) → location ID (space, area or POI). */
   aliases: z.record(z.string(), idSchema),
+  /** Absent: the map is north-up and the declination is unknown (taken as 0). */
+  compass: compassSchema.optional(),
 });
 export type VenueModel = z.infer<typeof venueModelSchema>;

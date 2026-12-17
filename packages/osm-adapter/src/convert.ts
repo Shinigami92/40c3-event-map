@@ -1,4 +1,5 @@
 import type {
+  Compass,
   Point2D,
   Polygon,
   VenueArea,
@@ -23,6 +24,8 @@ export const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 
 export interface ConvertOptions {
   venueId: string;
+  /** Where north is (the event's `compass`); OSM models are north-up, so only the declination. */
+  compass?: Compass;
 }
 
 export interface ConvertResult {
@@ -196,6 +199,7 @@ export function convertOsmVenue(
     elevators: [],
     labels,
     aliases: {},
+    ...(options.compass ? { compass: options.compass } : {}),
   };
   return { model, warnings };
 }

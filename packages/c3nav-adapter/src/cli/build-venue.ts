@@ -57,6 +57,7 @@ const bundle: RawBundle = { ...mapdata, locations };
 const { model, warnings } = convertC3navBundle(bundle, meta, {
   venueId: config.venueId,
   venueName: config.name,
+  ...(config.compass ? { compass: config.compass } : {}),
 });
 const { errors } = validateVenueModel(model);
 
