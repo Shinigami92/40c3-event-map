@@ -612,11 +612,13 @@ function placeOwn(
   point: Point2D,
   onFloor: boolean,
   located?: { accuracyMeters: number },
+  /** For a position that is not a tapped spot ("I'm near…"). */
+  accuracyMeters?: number,
 ) {
   if (located) {
     own.set(level, point, located.accuracyMeters, 'location');
   } else {
-    own.set(level, point);
+    own.set(level, point, accuracyMeters);
     // Placing by hand means the user knows better than the location service.
     if (deviceLocation.tracking.value) {
       deviceLocation.stopTracking();
@@ -635,6 +637,39 @@ function placeOwn(
   } else {
     selfSelected.value = true;
   }
+}
+
+/**
+ * "I'm near…": instead of finding the own spot on the map, the user names a place and stands
+ * there, approximately. The search lists places only meanwhile; closing it without choosing
+ * goes back to tapping.
+ */
+const NEAR_ACCURACY_METERS = 20;
+const searchForPosition = ref(false);
+function startNearSearch() {
+  searchForPosition.value = true;
+  // Not `cancelPlacing`: a route that waits for the position keeps waiting.
+  placing.value = false;
+  locationMessage.value = null;
+  closeSidePanels();
+  searchPanelOpen.value = true;
+}
+watch(searchPanelOpen, (open) => {
+  if (open || !searchForPosition.value) return;
+  searchForPosition.value = false;
+  startPlacing();
+});
+async function placeNear(locationId: string) {
+  const anchor = locations.value?.anchor(locationId);
+  if (!anchor) return;
+  searchForPosition.value = false;
+  searchPanelOpen.value = false;
+  const routing = pendingRouteTarget.value !== null;
+  levelId.value = floorOf.value.get(anchor.levelId) ?? anchor.levelId;
+  placeOwn(anchor.levelId, anchor.point, true, undefined, NEAR_ACCURACY_METERS);
+  if (routing) return; // The route shows its start itself.
+  await nextTick();
+  viewer.value?.focusOn(anchor.levelId, anchor.point);
 }
 
 /** Sets the own position from the device's location, on the floor shown; true when it did. */
@@ -1405,7 +1440,9 @@ onMounted(async () => {
         :format="format"
         :level-name="levelName"
         :time="friendTime"
-        @location="openLocation"
+        :purpose="searchForPosition ? 'position' : 'find'"
+        :usable="(id: string) => !!locations?.anchor(id)"
+        @location="searchForPosition ? placeNear($event) : openLocation($event)"
         @event="openEvent($event, true)"
         @friend="showFriend"
         @close="searchPanelOpen = false"
@@ -1593,6 +1630,13 @@ onMounted(async () => {
                 ? 'Locating…'
                 : `Locating… ±${deviceLocation.bestAccuracy.value} m`
           }}
+        </button>
+        <button
+          v-if="!movingSimName"
+          title="Choose a room or place you are at, instead of finding your spot on the map."
+          @click="startNearSearch"
+        >
+          I'm near…
         </button>
         <button @click="cancelPlacing">Cancel</button>
       </span>
