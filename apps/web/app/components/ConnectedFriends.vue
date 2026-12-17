@@ -32,7 +32,14 @@ async function toggle(entry: FriendEntry) {
   open.value = entry.identityId;
   details.value = null;
   details.value = await friendships.details(entry);
+  // The safety number must be on the screen to be compared: on a phone the row may be low.
+  await nextTick();
+  list.value?.querySelector('.details')?.parentElement?.scrollIntoView({
+    block: 'nearest',
+    behavior: 'smooth',
+  });
 }
+const list = useTemplateRef<HTMLElement>('list');
 
 async function act(action: () => Promise<void>) {
   busy.value = true;
@@ -88,7 +95,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
 
 <template>
   <section v-if="friendships.entries.value.length" class="connected" aria-label="Connected friends">
-    <ul>
+    <ul ref="list">
       <li v-for="entry in friendships.entries.value" :key="entry.identityId">
         <button class="row" :aria-expanded="open === entry.identityId" @click="toggle(entry)">
           <span class="name">{{ entry.name }}</span>
@@ -215,17 +222,26 @@ ul {
   justify-content: space-between;
   gap: 0.5rem;
   align-items: baseline;
-  padding: 0.35rem 0.4rem;
+  padding: 0.35rem 0.25rem;
   border: 0;
   border-radius: calc(6px * var(--rounding));
-  background: var(--tint-1);
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
+@media (hover: hover) {
+  .row:hover {
+    background: var(--tint-1);
+  }
+}
+.row[aria-expanded='true'] {
+  background: var(--tint-1);
+}
 .name {
   font-weight: 600;
+  font-size: var(--text-lg);
 }
 .status {
   font-size: var(--text-sm);
@@ -248,7 +264,7 @@ ul {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  padding: 0.45rem 0.4rem 0.6rem;
+  padding: 0.45rem 0.25rem 0.6rem;
   align-items: flex-start;
 }
 p {

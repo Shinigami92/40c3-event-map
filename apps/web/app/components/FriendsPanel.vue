@@ -11,6 +11,11 @@ defineEmits<{ select: [id: string]; close: []; addFriend: [] }>();
 
 const connected = useFriendships().entries;
 const privacy = usePrivacyScreen();
+const identity = useIdentity();
+const hasIdentity = computed(
+  () => !['loading', 'creating', 'unsupported', 'none'].includes(identity.state.value),
+);
+const simulated = __SIMULATOR__;
 
 const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
 const sorted = computed(() =>
@@ -28,35 +33,43 @@ const sorted = computed(() =>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
     <IdentitySection @add-friend="$emit('addFriend')" />
-    <SharingSection />
-    <ConnectedFriends />
-    <button class="privacy" @click="privacy.show">What the server and friends can see</button>
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.
     </p>
-    <p v-if="!friends.length && !connected.length" class="muted empty">
-      No friends yet. In development, the simulator adds simulated friends.
-    </p>
-    <ul>
-      <li v-for="friend in sorted" :key="friend.profile.id">
-        <button :class="friend.status" @click="$emit('select', friend.profile.id)">
-          <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
-          <span class="text">
-            <span class="name">
-              {{ friend.profile.name }}
-              <span v-if="friend.profile.simulated" class="sim">simulated</span>
+    <!-- One list: the friends connected by invitation, then those with a position on the map. -->
+    <div v-if="friends.length || connected.length" class="people">
+      <ConnectedFriends />
+      <ul>
+        <li v-for="friend in sorted" :key="friend.profile.id">
+          <button :class="friend.status" @click="$emit('select', friend.profile.id)">
+            <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
+            <span class="text">
+              <span class="name">
+                {{ friend.profile.name }}
+                <span v-if="friend.profile.simulated" class="sim">simulated</span>
+              </span>
+              <span class="status">{{ friendStatusText(friend, { levelName, time }) }}</span>
             </span>
-            <span class="status">{{ friendStatusText(friend, { levelName, time }) }}</span>
-          </span>
-        </button>
-      </li>
-    </ul>
+          </button>
+        </li>
+      </ul>
+    </div>
+    <p v-else-if="hasIdentity" class="muted empty">
+      No friends yet. Meet one and tap “Add a friend”.<template v-if="simulated">
+        In development, the simulator adds simulated friends.</template
+      >
+    </p>
+    <SharingSection />
+    <IdentityDetails />
+    <button class="privacy" @click="privacy.show">What the server and friends can see</button>
   </section>
 </template>
 
 <style scoped>
+/* As high as its content, up to the column: a few friends do not need the whole side. */
 .friends {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -64,14 +77,23 @@ const sorted = computed(() =>
 }
 /*
  * Only the friend list shrinks and scrolls; on a short screen (a phone held sideways) the
- * whole panel scrolls once the list is down to a few rows.
+ * whole panel scrolls once the list is down to a few rows. With a friend's details open (the
+ * safety number, the sharing settings) the list keeps its height and the panel scrolls: a
+ * safety number is not compared through a slit.
  */
 .friends > * {
   flex-shrink: 0;
 }
-.friends > ul {
+.friends > .people {
   flex-shrink: 1;
+  min-height: 2.2rem;
+  overflow-y: auto;
+}
+.friends > .people:has(li:nth-child(3)) {
   min-height: 7rem;
+}
+.friends > .people:has(.details) {
+  flex-shrink: 0;
 }
 header {
   display: flex;
@@ -114,7 +136,6 @@ ul {
   list-style: none;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
 }
 li button {
   width: 100%;
