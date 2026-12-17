@@ -69,17 +69,43 @@ export interface OrientationSample extends OrientationAngles {
 }
 
 /**
+ * How the iOS heading combines the gyroscope with the compass. Tuned on a walk along the CCH
+ * (field recorder, SPEC.md, follow view "Heading"): the compass swung 30-60° next to the facade while the
+ * gyroscope kept the walking direction within a few degrees for minutes.
+ */
+export const HEADING_FUSION = {
+  /** After the first compass reading, align quickly for this long (ms)… */
+  settleMs: 5_000,
+  /** …with this time constant (ms). */
+  quickTauMs: 1_000,
+  /** Then the compass corrects the gyroscope's drift slowly, with this time constant (ms). */
+  tauMs: 30_000,
+  /** Compass readings this far from the current heading are disturbances and ignored (°)… */
+  gateDegrees: 25,
+  /** …unless they disagree for this long: then the heading slowly follows them again (ms). */
+  realignAfterMs: 30_000,
+  /** Longest gap between readings that counts as elapsed time (ms). */
+  maxStepMs: 1_000,
+} as const;
+
+/**
  * Turns orientation events into a heading relative to north.
  *
  * - Absolute events (Android): directly.
- * - iOS: `alpha` has an arbitrary zero, and `webkitCompassHeading` follows only the top edge.
- *   While the phone is roughly flat both describe the same direction, which gives the offset
- *   of the `alpha` frame; the offset is then used for any tilt.
+ * - iOS: `alpha` comes from the gyroscope and has an arbitrary zero; `webkitCompassHeading`
+ *   follows only the top edge and is disturbed by steel and walls. While the phone is roughly
+ *   flat both describe the same direction, which gives the offset of the `alpha` frame. Turns
+ *   come from `alpha`; the compass only corrects the offset, slowly, and not when it jumps
+ *   (`HEADING_FUSION`). The offset is used for any tilt.
  */
 export class HeadingEstimator {
   #offset: number | null = null;
+  #since = 0;
+  #last = 0;
+  #disagreeSince: number | null = null;
 
-  update(sample: OrientationSample, screenAngle = 0): number | null {
+  /** `timestamp`: the event's time in milliseconds (`event.timeStamp`). */
+  update(sample: OrientationSample, screenAngle = 0, timestamp?: number): number | null {
     const relative = headingFromOrientation(sample, screenAngle);
     if (sample.absolute) return relative;
     const compass = sample.webkitCompassHeading;
@@ -88,10 +114,7 @@ export class HeadingEstimator {
     const flat = Math.abs(sample.beta) < 30 && Math.abs(sample.gamma) < 30;
     if (calibrated && flat) {
       const topEdge = headingFromOrientation(sample, 0);
-      if (topEdge !== null) {
-        const offset = normalizeDegrees(compass - topEdge);
-        this.#offset = this.#offset === null ? offset : lerpAngle(this.#offset, offset, 0.1);
-      }
+      if (topEdge !== null) this.#correct(normalizeDegrees(compass - topEdge), timestamp);
     }
     if (this.#offset === null || relative === null) {
       return normalizeDegrees(compass + screenAngle);
@@ -99,7 +122,30 @@ export class HeadingEstimator {
     return normalizeDegrees(relative + this.#offset);
   }
 
+  #correct(measured: number, timestamp: number | undefined) {
+    const f = HEADING_FUSION;
+    const now = timestamp ?? this.#last + 1000 / 60;
+    if (this.#offset === null) {
+      this.#offset = measured;
+      this.#since = this.#last = now;
+      return;
+    }
+    const dt = Math.min(Math.max(now - this.#last, 0), f.maxStepMs);
+    this.#last = now;
+    const error = angleDifference(this.#offset, measured);
+    const settled = now - this.#since > f.settleMs;
+    if (settled && Math.abs(error) > f.gateDegrees) {
+      this.#disagreeSince ??= now;
+      if (now - this.#disagreeSince < f.realignAfterMs) return;
+    } else {
+      this.#disagreeSince = null;
+    }
+    const tau = settled ? f.tauMs : f.quickTauMs;
+    this.#offset = normalizeDegrees(this.#offset + error * (1 - Math.exp(-dt / tau)));
+  }
+
   reset() {
     this.#offset = null;
+    this.#disagreeSince = null;
   }
 }

@@ -65,4 +65,67 @@ describe('HeadingEstimator', () => {
     close(estimator.update(sample(85, 200)), 90); // upright: the iOS compass reading is ignored
     expect(estimator.update({ alpha: 0, beta: 0, gamma: 0, absolute: false })).toBeNull();
   });
+
+  // Flat phone, top edge at alpha's zero: the compass reading is the offset itself.
+  const flat = (alpha: number, compass: number) => ({
+    alpha,
+    beta: 0,
+    gamma: 0,
+    absolute: false,
+    webkitCompassHeading: compass,
+    webkitCompassAccuracy: 10,
+  });
+  /** Feeds 20 readings a second from `from` to `to` ms; returns the last heading. */
+  const feed = (
+    estimator: HeadingEstimator,
+    from: number,
+    to: number,
+    reading: (t: number) => ReturnType<typeof flat>,
+  ) => {
+    let heading: number | null = null;
+    for (let t = from; t <= to; t += 50) heading = estimator.update(reading(t), 0, t);
+    return heading;
+  };
+
+  it('turns with the gyroscope and ignores compass jumps next to steel', () => {
+    const estimator = new HeadingEstimator();
+    close(
+      feed(estimator, 0, 10_000, () => flat(0, 100)),
+      100,
+    );
+    // The compass swings 50° for 20 s while the phone keeps pointing the same way.
+    close(
+      feed(estimator, 10_050, 30_000, () => flat(0, 150)),
+      100,
+    );
+    // A real turn of 90° to the right (alpha counts counter-clockwise) shows at once.
+    close(estimator.update(flat(270, 190), 0, 30_050), 190);
+  });
+
+  it('lets a steady compass correct the gyroscope slowly', () => {
+    const estimator = new HeadingEstimator();
+    feed(estimator, 0, 10_000, () => flat(0, 100));
+    // The compass agrees on 110° from now on: within the gate, it is followed slowly.
+    const after10s = feed(estimator, 10_050, 20_000, () => flat(0, 110))!;
+    expect(angleDifference(100, after10s)).toBeGreaterThan(2);
+    expect(angleDifference(100, after10s)).toBeLessThan(4);
+    close(
+      feed(estimator, 20_050, 200_000, () => flat(0, 110)),
+      110,
+    );
+  });
+
+  it('follows a compass that disagrees for a long time', () => {
+    const estimator = new HeadingEstimator();
+    feed(estimator, 0, 10_000, () => flat(0, 100));
+    // 60° off for half a minute is not a passing disturbance: start following it.
+    close(
+      feed(estimator, 10_050, 39_000, () => flat(0, 160)),
+      100,
+    );
+    close(
+      feed(estimator, 39_050, 300_000, () => flat(0, 160)),
+      160,
+    );
+  });
 });

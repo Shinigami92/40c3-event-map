@@ -91,6 +91,7 @@ function createRecorder() {
   let t0 = 0;
   let events: FieldEvent[] = [];
   let motion: number[] = [];
+  let imu: number[] = [];
   let watchId: number | null = null;
   let flushTimer: ReturnType<typeof setInterval> | undefined;
   let lastOrientation = -Infinity;
@@ -140,7 +141,7 @@ function createRecorder() {
       webkitCompassAccuracy: e.webkitCompassAccuracy ?? null,
     };
     const angle = screenAngle();
-    const heading = estimator.update(sample, angle);
+    const heading = estimator.update(sample, angle, event.timeStamp);
     live.value.heading = heading === null ? null : Math.round(heading);
     live.value.compassAccuracy = sample.webkitCompassAccuracy;
     const t = performance.now();
@@ -167,6 +168,16 @@ function createRecorder() {
     sensors.value.motion = 'active';
     const magnitude = Math.hypot(a.x, a.y, a.z);
     motion.push(round(event.timeStamp - t0, 1), round(magnitude, 3));
+    const r = event.rotationRate;
+    imu.push(
+      round(event.timeStamp - t0, 1),
+      round(a.x, 3),
+      round(a.y, 3),
+      round(a.z, 3),
+      round(r?.alpha ?? Number.NaN, 2),
+      round(r?.beta ?? Number.NaN, 2),
+      round(r?.gamma ?? Number.NaN, 2),
+    );
     live.value.motionSamples += 1;
     for (const step of steps.update(event.timeStamp, magnitude)) {
       live.value.steps += 1;
@@ -201,9 +212,10 @@ function createRecorder() {
 
   async function flush() {
     if (!session.value || (!events.length && !motion.length)) return;
-    const chunk: Chunk = { sessionId: session.value.id, events, motion };
+    const chunk: Chunk = { sessionId: session.value.id, events, motion, imu };
     events = [];
     motion = [];
+    imu = [];
     try {
       await request((await store(CHUNKS, 'readwrite')).add(chunk));
       live.value.savedEvents += chunk.events.length;
@@ -212,6 +224,7 @@ function createRecorder() {
       // Keep the data in memory for the next attempt.
       events = [...chunk.events, ...events];
       motion = [...chunk.motion, ...motion];
+      imu = [...(chunk.imu ?? []), ...imu];
     }
   }
 
@@ -230,6 +243,7 @@ function createRecorder() {
     t0 = performance.now();
     events = [];
     motion = [];
+    imu = [];
     estimator.reset();
     steps.reset();
     error.value = null;

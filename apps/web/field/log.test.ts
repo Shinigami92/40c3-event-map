@@ -37,6 +37,7 @@ describe('field log', () => {
     expect(log.format).toBe('event-map/field-log/v1');
     expect(log.events.map((e) => e.t)).toEqual([0, 2000]);
     expect(log.motion).toEqual([2000, 9.8, 0, 9.7]);
+    expect(log.imu).toEqual([]); // chunks from before the gyroscope was recorded
   });
 
   it('summarizes the fixes and counts', () => {

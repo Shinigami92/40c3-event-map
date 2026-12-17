@@ -66,13 +66,25 @@ export interface Chunk {
   events: FieldEvent[];
   /** Acceleration magnitude (m/s², with gravity): `[t, value, t, value, …]`. */
   motion: number[];
+  /** Every motion event in full, `IMU_FIELDS` numbers each (absent in older recordings). */
+  imu?: number[];
 }
+
+/**
+ * The numbers of one motion event in `imu`, in order: time (ms since start), acceleration
+ * with gravity along the device's x, y, z (m/s²), rotation rate around z, x, y (°/s,
+ * the gyroscope: `rotationRate.alpha`, `beta`, `gamma`; null without a gyroscope).
+ */
+export const IMU_FIELDS = ['t', 'ax', 'ay', 'az', 'gAlpha', 'gBeta', 'gGamma'] as const;
 
 export interface FieldLog {
   format: typeof FORMAT;
   session: SessionInfo;
   events: FieldEvent[];
   motion: number[];
+  /** See `IMU_FIELDS`. */
+  imu: number[];
+  imuFields: typeof IMU_FIELDS;
 }
 
 /** One log from the saved chunks, in recording order. */
@@ -83,6 +95,8 @@ export function assemble(session: SessionInfo, chunks: readonly Chunk[]): FieldL
     session,
     events: own.flatMap((chunk) => chunk.events).sort((a, b) => a.t - b.t),
     motion: own.flatMap((chunk) => chunk.motion),
+    imu: own.flatMap((chunk) => chunk.imu ?? []),
+    imuFields: IMU_FIELDS,
   };
 }
 

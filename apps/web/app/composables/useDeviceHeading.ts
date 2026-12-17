@@ -44,7 +44,7 @@ export function useDeviceHeading() {
       webkitCompassHeading: e.webkitCompassHeading ?? null,
       webkitCompassAccuracy: e.webkitCompassAccuracy ?? null,
     };
-    const value = estimator.update(sample, screenAngle());
+    const value = estimator.update(sample, screenAngle(), event.timeStamp);
     if (value === null) return;
     heading.value = value;
     if (status.value !== 'active') {
