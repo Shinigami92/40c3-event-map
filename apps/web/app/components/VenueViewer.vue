@@ -3,8 +3,11 @@ import { angleDifference, lerpAngle } from '@event-map/positioning';
 import { mapToTrueHeading, type Point2D, type VenueModel } from '@event-map/venue-model';
 import {
   buildVenueScene,
+  frameView,
   layoutLabels,
+  NO_INSETS,
   palette,
+  type ViewInsets,
   type PlacedLabel,
   type EventMarker,
   type FloorPick,
@@ -51,6 +54,11 @@ const props = defineProps<{
    * (see `setHeading`). Dragging sideways emits `turn`; pinching or the wheel zooms.
    */
   follow: boolean;
+  /**
+   * The part of the view no panel covers, asked for whenever the camera is placed (`resetView`,
+   * `focusOn`, `fitPoints`): the picture is fitted to it and centred in it.
+   */
+  freeArea?: () => ViewInsets;
 }>();
 
 const emit = defineEmits<{
@@ -230,26 +238,86 @@ function activeBounds(): Box3 | undefined {
   return venue?.displayLevels.find((d) => d.id === props.levelId)?.bounds;
 }
 
-/** Looks at the whole active level from the south, at an angle. */
-function resetView() {
+function viewSize() {
+  const box = container.value;
+  return { width: box?.clientWidth || 1, height: box?.clientHeight || 1 };
+}
+const insets = () => props.freeArea?.() ?? NO_INSETS;
+/**
+ * Space kept around a fitted picture (CSS pixels): little around a floor, more around points,
+ * whose markers and pins reach beyond them.
+ */
+const FIT_PADDING = { level: 16, points: 48 };
+/** How far zooming out goes (metres), and how far a fitted view may stand: inside `far`. */
+const MAX_ZOOM_OUT = 1500;
+const FIT_MAX_DISTANCE = 4000;
+
+/**
+ * What the active level shows, as points on its floor: the outlines of its floors (the
+ * surroundings drawn around them would make the venue small), or its bounds without any.
+ */
+function levelOutline(): Vector3[] {
+  const display = venue?.displayLevels.find((d) => d.id === props.levelId);
+  if (!display || !venue) return [];
+  const members = new Set(display.members.map((level) => level.id));
+  const points: Vector3[] = [];
+  for (const floor of props.model.floors) {
+    if (!members.has(floor.levelId)) continue;
+    for (const point of floor.polygon[0]!) points.push(venue.worldPosition(floor.levelId, point));
+  }
+  if (points.length) return points;
+  const { min, max } = display.bounds;
+  return [
+    new Vector3(min.x, min.y, min.z),
+    new Vector3(max.x, min.y, min.z),
+    new Vector3(max.x, min.y, max.z),
+    new Vector3(min.x, min.y, max.z),
+  ];
+}
+
+/** Places the camera so that `points` fill the free part of the view; false if it cannot. */
+function placeToFit(
+  points: Vector3[],
+  direction: Vector3,
+  minDistance: number,
+  padding = FIT_PADDING.points,
+): boolean {
   const bounds = activeBounds();
-  if (!bounds || !camera || !controls) return;
-  const center = bounds.getCenter(new Vector3());
-  center.y = bounds.min.y + 0.2;
-  const size = bounds.getSize(new Vector3());
-  // Facing north on a turned map, the bounds' box is seen turned too.
-  const turn = MathUtils.degToRad(north());
-  const [cos, sin] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
-  const width = size.x * cos + size.z * sin;
-  const depth = size.x * sin + size.z * cos;
-  const radius = Math.max(width, depth / Math.min(camera.aspect, 1)) / 2;
-  const distance = (radius / Math.tan(MathUtils.degToRad(camera.fov / 2))) * 0.75;
-  camera.position.set(center.x, center.y + distance * 0.8, center.z + distance * 0.6);
-  // The camera now looks along map north; rotating about the centre turns it to true north.
-  rotateAbout(camera.position, center, turn);
-  controls.target.copy(center);
+  if (!bounds || !camera || !controls) return false;
+  const framing = frameView(camera, direction, points, bounds.min.y + 0.2, {
+    view: viewSize(),
+    insets: insets(),
+    padding,
+    minDistance,
+    maxDistance: FIT_MAX_DISTANCE,
+  });
+  if (!framing) return false;
+  camera.position.copy(framing.position);
+  controls.target.copy(framing.target);
+  // A large venue on a narrow phone needs more distance than zooming out allows by default.
+  controls.maxDistance = Math.max(MAX_ZOOM_OUT, framing.position.distanceTo(framing.target) * 1.25);
   controls.update();
   requestRender();
+  return true;
+}
+
+/** Looks at the whole active level from the south, at an angle. */
+function resetView() {
+  // Along map north first; turned about the vertical axis it faces true north.
+  const direction = new Vector3(0, -0.8, -0.6);
+  rotateAbout(direction, new Vector3(), MathUtils.degToRad(north()));
+  placeToFit(levelOutline(), direction, 20, FIT_PADDING.level);
+}
+
+/** Shows these points of a level as large as they fit, keeping the viewing angle. */
+function fitPoints(levelId: string, points: Point2D[]) {
+  if (!venue || !camera || !controls || !points.length) return;
+  const direction = controls.target.clone().sub(camera.position);
+  placeToFit(
+    points.map((point) => venue!.worldPosition(levelId, point)),
+    direction,
+    45,
+  );
 }
 
 /** Keeps the camera's view direction when switching levels; only moves it vertically. */
@@ -562,7 +630,7 @@ onMounted(() => {
   controls = new MapControls(camera, canvas.value!);
   controls.maxPolarAngle = MathUtils.degToRad(80);
   controls.minDistance = 5;
-  controls.maxDistance = 1500;
+  controls.maxDistance = MAX_ZOOM_OUT;
   controls.zoomToCursor = true;
   // One finger pans; two-finger gestures are ours (see `moveMapGesture`).
   controls.touches = { ONE: TOUCH.PAN, TWO: null };
@@ -655,20 +723,25 @@ watch(
   },
 );
 
-/** Centres a venue point, keeping the viewing angle and zooming in if far away. */
+/**
+ * Centres a venue point in the free part of the view, keeping the viewing angle and zooming
+ * in if far away.
+ */
 function focusOn(levelId: string, point: Point2D) {
   if (!venue || !camera || !controls) return;
   const target = venue.worldPosition(levelId, point);
   const offset = camera.position.clone().sub(controls.target);
   const MAX_DISTANCE = 90;
   if (offset.length() > MAX_DISTANCE) offset.setLength(MAX_DISTANCE);
-  controls.target.copy(target);
-  camera.position.copy(target).add(offset);
-  controls.update();
-  requestRender();
+  if (!placeToFit([target], offset.clone().negate(), offset.length())) {
+    controls.target.copy(target);
+    camera.position.copy(target).add(offset);
+    controls.update();
+    requestRender();
+  }
 }
 
-defineExpose({ resetView, focusOn, setHeading, cameraHeading, faceNorth });
+defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNorth });
 </script>
 
 <template>

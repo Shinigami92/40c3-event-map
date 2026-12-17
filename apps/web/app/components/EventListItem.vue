@@ -93,6 +93,34 @@ const status = computed(() =>
   margin-right: 0.25rem;
   vertical-align: 1px;
 }
+/*
+ * Phones: the time and the room share one line and the title has the whole width below, so
+ * long titles wrap into two lines, not five.
+ */
+@media (max-width: 700px) {
+  .item {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .time {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .day {
+    display: inline;
+  }
+  .detail {
+    grid-row: 1;
+    grid-column: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
 .tag.now {
   background: #e8505b;
   color: #fff;

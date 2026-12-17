@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useElementSize } from '@vueuse/core';
+import { useElementSize, useMediaQuery } from '@vueuse/core';
 import IconCalendar from '~icons/lucide/calendar-days';
 import IconCollapse from '~icons/lucide/chevron-up';
 import IconExpand from '~icons/lucide/chevron-down';
@@ -49,7 +49,9 @@ import {
   type RouteStep,
 } from '@event-map/routing';
 import {
+  freeInsets,
   groupDisplayLevels,
+  NO_INSETS,
   pickLocationId,
   type EventMarker,
   type FloorPick,
@@ -57,6 +59,7 @@ import {
   type OwnPositionMarker,
   type Pick,
   type RouteDisplay,
+  type ViewInsets,
 } from '@event-map/venue-scene';
 import { parseLink, type ScannedLink } from '@event-map/identity';
 import type { SimulatorController } from './simulator/controller';
@@ -85,10 +88,35 @@ const schedulePanelOpen = ref(false);
 const viewer = useTemplateRef<{
   resetView(): void;
   focusOn(levelId: string, point: [number, number]): void;
+  fitPoints(levelId: string, points: [number, number][]): void;
   setHeading(degrees: number | null): void;
   cameraHeading(): number;
   faceNorth(): void;
 }>('viewer');
+const appEl = useTemplateRef<HTMLElement>('app');
+/**
+ * The part of the map that the header, the floor buttons, the side panel and the card leave
+ * free, measured when the map asks: it fits and centres its picture there, not under them.
+ */
+function mapFreeArea(): ViewInsets {
+  const root = appEl.value;
+  if (!root) return NO_INSETS;
+  const view = root.getBoundingClientRect();
+  const panels = [
+    ...root.querySelectorAll(
+      '.column > .panel, .panel.levels, .panel.bottom-nav, .panel.card, .panel.banner',
+    ),
+  ]
+    .map((panel) => panel.getBoundingClientRect())
+    .filter((rect) => rect.width > 0 && rect.height > 0)
+    .map((rect) => ({
+      left: rect.left - view.left,
+      top: rect.top - view.top,
+      right: rect.right - view.left,
+      bottom: rect.bottom - view.top,
+    }));
+  return freeInsets(view, panels);
+}
 /** Which way the map view looks (degrees clockwise from true north), for the compass. */
 const mapHeading = ref(0);
 const COMPASS_POINTS = [
@@ -173,9 +201,7 @@ const TOUR_STEPS = shallowRef<TourStep[]>([]);
 function welcomeTour() {
   welcome.hide();
   // The side panels would cover the controls the tour points at.
-  for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
-    panel.value = false;
-  }
+  closeSidePanels();
   TOUR_STEPS.value = tourSteps(isNarrow());
   tourOpen.value = true;
 }
@@ -334,10 +360,22 @@ const FOLLOW_TIP_KEY = 'event-map/follow-tip-hidden';
  */
 const LEVELS_COLLAPSED_KEY = 'event-map/levels-collapsed';
 const levelsCollapsed = ref(false);
-/** Folded, the tab is as high as the header beside it. */
+/**
+ * Phones: a card takes the lower part of the screen and would cover half of the bar, so the bar
+ * folds while a card is open. The fold button still unfolds it, until the card changes.
+ */
+const levelsOpenOverCard = ref(false);
+const levelsFolded = computed(() =>
+  narrow.value && cardOpen.value ? !levelsOpenOverCard.value : levelsCollapsed.value,
+);
+/** Folded, the tab is at least as high as the header beside it. */
 const headerEl = ref<HTMLElement | null>(null);
 const { height: headerHeight } = useElementSize(headerEl, undefined, { box: 'border-box' });
 function toggleLevelsCollapsed() {
+  if (narrow.value && cardOpen.value) {
+    levelsOpenOverCard.value = !levelsOpenOverCard.value;
+    return;
+  }
   levelsCollapsed.value = !levelsCollapsed.value;
   window.localStorage.setItem(LEVELS_COLLAPSED_KEY, levelsCollapsed.value ? '1' : '0');
 }
@@ -586,6 +624,7 @@ function placeOwn(
     routeTarget.value = pending;
     if (pending.kind === 'location') selectedLocationId.value = pending.id;
     else selectedFriendId.value = pending.id;
+    void showRouteStart();
   } else {
     selfSelected.value = true;
   }
@@ -714,12 +753,22 @@ watch(routeFriend, (friend) => {
   }
 });
 
+/** The route's friend by name, kept for the route bar when they leave the friend list. */
+const routeFriendName = ref('');
+watch(
+  routeFriend,
+  (friend) => {
+    if (friend) routeFriendName.value = friend.profile.name;
+  },
+  { immediate: true },
+);
+
 const routeTargetName = computed(() => {
   const target = routeTarget.value;
   if (!target) return '';
   if (target.kind === 'location') return locations.value?.displayName(target.id) ?? '';
   const friend = routeFriend.value;
-  if (!friend) return '';
+  if (!friend) return routeFriendName.value;
   return friend.status === 'last-known'
     ? `${friend.profile.name} (last known position)`
     : friend.profile.name;
@@ -728,7 +777,9 @@ const routeTargetName = computed(() => {
 const routeUnavailable = computed(() => {
   const friend = routeFriend.value;
   if (routeTarget.value?.kind !== 'friend') return null;
-  if (!friend) return 'This friend is gone from your friend list.';
+  if (!friend) {
+    return `${routeFriendName.value || 'This friend'} is no longer in your friend list, so there is no position to route to.`;
+  }
   return friend.status === 'hidden'
     ? `${friend.profile.name}'s position is not shared with you right now.`
     : null;
@@ -763,12 +814,28 @@ async function startRoute(target: RouteTarget) {
   if (!position) {
     startPlacing();
     pendingRouteTarget.value = target;
+    // The view is usually close up on the destination: step back to find oneself.
+    await nextTick();
+    viewer.value?.resetView();
     return;
   }
   routeTarget.value = target;
-  levelId.value = floorIdOf(position.levelId);
+  await showRouteStart();
+}
+
+/**
+ * Shows the floor the user is on with the part of the route on it, or just the user when
+ * there is no route. After the panels changed, so that the picture fits what they leave free.
+ */
+async function showRouteStart() {
+  const position = own.position.value;
+  if (!position) return;
+  const floor = floorIdOf(position.levelId);
+  levelId.value = floor;
   await nextTick();
-  viewer.value?.focusOn(position.levelId, position.point);
+  const leg = routeDisplay.value?.legs.find((l) => floorIdOf(l.levelId) === floor);
+  if (leg && leg.points.length > 1) viewer.value?.fitPoints(leg.levelId, leg.points);
+  else viewer.value?.focusOn(position.levelId, position.point);
 }
 
 function routeToEvent(event: ScheduleEvent) {
@@ -808,6 +875,14 @@ function removeOwnPosition() {
 function isNarrow() {
   return window.matchMedia('(max-width: 700px)').matches;
 }
+/** The same, for the template. */
+const narrow = useMediaQuery('(max-width: 700px)');
+/**
+ * Phones: the main buttons are a bar at the bottom, within reach of the thumb, and everything
+ * that ends at the bottom (cards, banners, side panels) ends above it.
+ */
+const bottomNavEl = ref<HTMLElement | null>(null);
+const { height: bottomNavHeight } = useElementSize(bottomNavEl, undefined, { box: 'border-box' });
 
 /**
  * Screens where a side panel (left, 26rem) and the card (bottom right, 26rem, beside the
@@ -840,18 +915,20 @@ async function showFriend(id: string) {
   viewer.value?.focusOn(p.levelId, p.point);
 }
 
-type SidePanel = 'schedule' | 'friends' | 'simulator' | 'field';
 /** The side panels share the column, so only one is open at a time. */
-function togglePanel(panel: SidePanel) {
-  const open = {
-    schedule: schedulePanelOpen,
-    friends: friendsPanelOpen,
-    simulator: simPanelOpen,
-    field: fieldPanelOpen,
-  };
-  const next = !open[panel].value;
-  for (const flag of Object.values(open)) flag.value = false;
-  open[panel].value = next;
+const sidePanels = {
+  schedule: schedulePanelOpen,
+  friends: friendsPanelOpen,
+  simulator: simPanelOpen,
+  field: fieldPanelOpen,
+};
+function closeSidePanels() {
+  for (const open of Object.values(sidePanels)) open.value = false;
+}
+function togglePanel(panel: keyof typeof sidePanels) {
+  const next = !sidePanels[panel].value;
+  closeSidePanels();
+  sidePanels[panel].value = next;
 }
 
 const cardOpen = computed(
@@ -863,10 +940,8 @@ const cardOpen = computed(
       (selfSelected.value && own.position.value)
     ),
 );
-const sidePanelOpen = computed(
-  () =>
-    schedulePanelOpen.value || friendsPanelOpen.value || simPanelOpen.value || fieldPanelOpen.value,
-);
+watch(cardOpen, () => (levelsOpenOverCard.value = false));
+const sidePanelOpen = computed(() => Object.values(sidePanels).some((open) => open.value));
 // Where they would overlap, whichever opens last closes the other (sidePanelOpen first: a
 // panel and a card opened in the same tick keep the card, like an event chosen in the list).
 watch(sidePanelOpen, (open) => {
@@ -876,19 +951,22 @@ watch(sidePanelOpen, (open) => {
   if (placing.value) cancelPlacing();
 });
 watch(placing, (on) => {
-  if (!on || !panelAndCardOverlap()) return;
-  for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
-    panel.value = false;
-  }
+  if (on && panelAndCardOverlap()) closeSidePanels();
 });
-// Phones held sideways and small tablets: the route panel (left) and the card (right) meet
-// too, so starting a route closes the card; the route panel names the target.
+// Where the route panel and the card meet (phones held sideways, small tablets) or together
+// cover the map (phones), starting a route closes the card: the route panel names the target
+// and the map marks it (`highlightedLocationId`).
 watch(
   () => routeTarget.value !== null,
   (routing) => {
-    if (routing && panelAndCardOverlap() && !isNarrow()) closeCard();
+    if (routing && panelAndCardOverlap()) closeCard();
   },
 );
+/** Marked on the map: the selected location, else the one the route leads to. */
+const highlightedLocationId = computed(() => {
+  if (selectedLocationId.value) return selectedLocationId.value;
+  return routeTarget.value?.kind === 'location' ? routeTarget.value.id : null;
+});
 watch(cardOpen, (open) => {
   if (!open || !panelAndCardOverlap()) return;
   for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
@@ -1089,7 +1167,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="app" :class="{ attributed: model?.source.kind === 'osm' }">
+  <main
+    ref="app"
+    class="app"
+    :class="{ attributed: model?.source.kind === 'osm', 'side-open': sidePanelOpen }"
+    :style="{ '--nav-height': `${narrow ? bottomNavHeight : 0}px` }"
+  >
     <VenueViewer
       v-if="model && levelId"
       ref="viewer"
@@ -1097,13 +1180,14 @@ onMounted(async () => {
       :level-id="levelId"
       :show-below="showBelow"
       :labels="showLabels"
-      :selected-id="selectedLocationId"
+      :selected-id="highlightedLocationId"
       :markers="markers"
       :own-position="ownMarker"
       :route="routeDisplay"
       :friends="friendMarkers"
       :placing="placing"
       :follow="following"
+      :free-area="mapFreeArea"
       @pick="onPick"
       @turn="onTurn"
       @place="onPlace"
@@ -1166,95 +1250,98 @@ onMounted(async () => {
             ⟳ Update
           </button>
         </div>
-        <!-- One row of buttons. Wide screens show chips with a long label; phones show a toolbar
-             with an icon over a short label, so the header covers less of the map. -->
-        <nav v-if="model || schedule" class="toolbar" aria-label="Main">
-          <button
-            v-if="model"
-            class="chip tool own"
-            data-tour="me"
-            :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
-            :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
-            @click="own.position.value ? showSelf() : startPlacing()"
-          >
-            <IconPin class="icon" aria-hidden="true" />
-            <template v-if="own.position.value">
-              <span class="label">Level {{ levelShort(own.position.value.levelId) }}</span>
-              <span class="mode long">{{
-                (own.position.value.source === 'steps'
-                  ? 'steps'
-                  : own.position.value.source === 'location'
-                    ? 'location'
-                    : 'manual') +
-                (deviceLocation.tracking.value ? ' · live' : '') +
-                (ownOutdated ? ' · old' : '')
-              }}</span>
-            </template>
-            <span v-else class="label"
-              ><span class="long">Set my position</span><span class="short">Me</span></span
+        <!-- One row of buttons. Wide screens show chips with a long label in the header; phones
+             show a bar at the bottom with an icon over a short label, where the thumb reaches
+             and the header covers less of the map. -->
+        <Teleport defer to="#bottom-nav" :disabled="!narrow">
+          <nav v-if="model || schedule" class="toolbar" aria-label="Main">
+            <button
+              v-if="model"
+              class="chip tool own"
+              data-tour="me"
+              :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
+              :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
+              @click="own.position.value ? showSelf() : startPlacing()"
             >
-          </button>
-          <button
-            v-if="model"
-            class="chip tool"
-            :class="{ active: friendsPanelOpen }"
-            data-tour="friends"
-            @click="togglePanel('friends')"
-          >
-            <IconUsers class="icon" aria-hidden="true" />
-            <span class="label">Friends</span>
-            <span v-if="friends.friends.value.length" class="mode"
-              >{{ liveFriends }}/{{ friends.friends.value.length
-              }}<span class="long"> live</span></span
+              <IconPin class="icon" aria-hidden="true" />
+              <template v-if="own.position.value">
+                <span class="label">Level {{ levelShort(own.position.value.levelId) }}</span>
+                <span class="mode long">{{
+                  (own.position.value.source === 'steps'
+                    ? 'steps'
+                    : own.position.value.source === 'location'
+                      ? 'location'
+                      : 'manual') +
+                  (deviceLocation.tracking.value ? ' · live' : '') +
+                  (ownOutdated ? ' · old' : '')
+                }}</span>
+              </template>
+              <span v-else class="label"
+                ><span class="long">Set my position</span><span class="short">Me</span></span
+              >
+            </button>
+            <button
+              v-if="model"
+              class="chip tool"
+              :class="{ active: friendsPanelOpen }"
+              data-tour="friends"
+              @click="togglePanel('friends')"
             >
-          </button>
-          <button
-            v-if="schedule"
-            class="chip tool"
-            :class="{ active: schedulePanelOpen }"
-            data-tour="talks"
-            @click="togglePanel('schedule')"
-          >
-            <IconCalendar class="icon" aria-hidden="true" />
-            <span class="label"
-              ><span class="long">Schedule</span><span class="short">Talks</span></span
+              <IconUsers class="icon" aria-hidden="true" />
+              <span class="label">Friends</span>
+              <span v-if="friends.friends.value.length" class="mode"
+                >{{ liveFriends }}/{{ friends.friends.value.length
+                }}<span class="long"> live</span></span
+              >
+            </button>
+            <button
+              v-if="schedule"
+              class="chip tool"
+              :class="{ active: schedulePanelOpen }"
+              data-tour="talks"
+              @click="togglePanel('schedule')"
             >
-            <span
-              v-if="!clock.live.value"
-              class="mode time"
-              :title="`The map shows ${format.dayTime(clock.now.value)} (simulated)`"
-              ><span class="long">{{ format.dayTime(clock.now.value) }} simulated</span
-              ><span class="short">{{ format.time(clock.now.value) }}</span></span
+              <IconCalendar class="icon" aria-hidden="true" />
+              <span class="label"
+                ><span class="long">Schedule</span><span class="short">Talks</span></span
+              >
+              <span
+                v-if="!clock.live.value"
+                class="mode time"
+                :title="`The map shows ${format.dayTime(clock.now.value)} (simulated)`"
+                ><span class="long">{{ format.dayTime(clock.now.value) }} simulated</span
+                ><span class="short">{{ format.time(clock.now.value) }}</span></span
+              >
+            </button>
+            <button
+              v-if="simulatorAvailable && model"
+              class="chip tool sim"
+              :class="{ active: simPanelOpen }"
+              title="Development simulator (not in production builds)"
+              @click="toggleSimulator"
             >
-          </button>
-          <button
-            v-if="simulatorAvailable && model"
-            class="chip tool sim"
-            :class="{ active: simPanelOpen }"
-            title="Development simulator (not in production builds)"
-            @click="toggleSimulator"
-          >
-            <IconFlask class="icon" aria-hidden="true" />
-            <span class="label"
-              ><span class="long">Simulator</span><span class="short">Sim</span></span
+              <IconFlask class="icon" aria-hidden="true" />
+              <span class="label"
+                ><span class="long">Simulator</span><span class="short">Sim</span></span
+              >
+            </button>
+            <button
+              v-if="fieldRecorderAvailable && model"
+              class="chip tool sim"
+              :class="{ active: fieldPanelOpen, recording: fieldRecording }"
+              title="Field recorder (development only)"
+              @click="togglePanel('field')"
             >
-          </button>
-          <button
-            v-if="fieldRecorderAvailable && model"
-            class="chip tool sim"
-            :class="{ active: fieldPanelOpen, recording: fieldRecording }"
-            title="Field recorder (development only)"
-            @click="togglePanel('field')"
-          >
-            <IconRecord class="icon" aria-hidden="true" />
-            <span class="label"
-              ><span class="long">Recorder</span><span class="short">Rec</span></span
+              <IconRecord class="icon" aria-hidden="true" />
+              <span class="label"
+                ><span class="long">Recorder</span><span class="short">Rec</span></span
+              >
+            </button>
+            <span v-if="schedule" class="legend"
+              ><i class="dot now" /> now <i class="dot soon" /> within 30 min</span
             >
-          </button>
-          <span v-if="schedule" class="legend"
-            ><i class="dot now" /> now <i class="dot soon" /> within 30 min</span
-          >
-        </nav>
+          </nav>
+        </Teleport>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
       </header>
       <RouteBar
@@ -1267,6 +1354,7 @@ onMounted(async () => {
         :unavailable="routeUnavailable"
         :elevators-known="(model?.elevators.length ?? 0) > 0"
         :landmarks="landmarks"
+        :compact="narrow"
         v-model:preferences="routePreferences"
         @close="routeTarget = null"
         @step="goToStep"
@@ -1317,13 +1405,15 @@ onMounted(async () => {
       />
     </div>
 
+    <div v-show="narrow" id="bottom-nav" ref="bottomNavEl" class="panel bottom-nav" />
+
     <p v-if="loadError" class="panel message error">{{ loadError }}</p>
     <p v-else-if="!model" class="panel message">Loading venue…</p>
 
     <nav
       v-if="model"
       class="panel levels"
-      :class="{ collapsed: levelsCollapsed }"
+      :class="{ collapsed: levelsFolded }"
       :style="{ '--header-height': `${headerHeight}px` }"
       data-tour="levels"
       aria-label="Levels"
@@ -1410,11 +1500,11 @@ onMounted(async () => {
       </button>
       <button
         class="fold"
-        :aria-expanded="!levelsCollapsed"
-        :title="levelsCollapsed ? 'Show the floor and view buttons' : 'Hide to see more of the map'"
+        :aria-expanded="!levelsFolded"
+        :title="levelsFolded ? 'Show the floor and view buttons' : 'Hide to see more of the map'"
         @click="toggleLevelsCollapsed"
       >
-        <IconExpand v-if="levelsCollapsed" aria-hidden="true" />
+        <IconExpand v-if="levelsFolded" aria-hidden="true" />
         <IconCollapse v-else aria-hidden="true" />
       </button>
     </nav>
@@ -1582,6 +1672,9 @@ onMounted(async () => {
  */
 :root {
   --rounding: 0;
+  /* The app is dark only: scrollbars, checkboxes and selects follow instead of staying light. */
+  color-scheme: dark;
+  accent-color: #6fa8dc;
 }
 html,
 body,
@@ -1598,11 +1691,18 @@ body,
   inset: 0;
   --gap: 0.75rem;
   --top: calc(env(safe-area-inset-top) + var(--gap));
+  /* What the phones' bar of main buttons takes at the bottom, with the space above it. */
+  --nav: 0px;
   /* Where panels at the bottom end: above the map's attribution, which must stay visible. */
-  --bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+  --bottom: calc(env(safe-area-inset-bottom) + var(--gap) + var(--nav));
 }
 .app.attributed {
-  --bottom: calc(env(safe-area-inset-bottom) + var(--gap) + 1rem);
+  --bottom: calc(env(safe-area-inset-bottom) + var(--gap) + var(--nav) + 1rem);
+}
+@media (max-width: 700px) {
+  .app {
+    --nav: calc(var(--nav-height, 0px) + var(--gap));
+  }
 }
 /*
  * iOS 26 gives an installed app a viewport that is short by the top safe area (WebKit bug
@@ -1733,10 +1833,26 @@ body,
 .header .short {
   display: none;
 }
-/* Phones: one line of title, then a toolbar of icons over short labels. */
+/*
+ * Phones: the header is one line of title; the main buttons are a bar of icons over short
+ * labels at the bottom. A side panel takes the whole width: the floor buttons hide meanwhile.
+ */
 @media (max-width: 700px) {
   .header {
     padding-inline: 0.5rem;
+  }
+  .bottom-nav {
+    left: var(--gap);
+    right: var(--gap);
+    bottom: calc(env(safe-area-inset-bottom) + var(--gap));
+    padding: 0.4rem 0.5rem;
+    z-index: 2;
+  }
+  .app.side-open .column {
+    right: var(--gap);
+  }
+  .app.side-open .levels {
+    display: none;
   }
   .title-row {
     flex-wrap: nowrap;
@@ -1783,10 +1899,12 @@ body,
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .header .long {
+  .header .long,
+  .bottom-nav .long {
     display: none;
   }
-  .header .short {
+  .header .short,
+  .bottom-nav .short {
     display: inline;
   }
   /* Live friends as a badge on the icon. */
@@ -1868,7 +1986,7 @@ body,
 .attribution {
   position: absolute;
   right: 0.3rem;
-  bottom: calc(env(safe-area-inset-bottom) + 0.2rem);
+  bottom: calc(env(safe-area-inset-bottom) + var(--nav) + 0.2rem);
   z-index: 1;
   padding: 0.05rem 0.35rem;
   border-radius: calc(4px * var(--rounding));
@@ -2142,6 +2260,12 @@ body,
     left: auto;
     right: 4.5rem;
     width: 26rem;
+  }
+}
+/* Phones: the bar of main buttons is below the card, so the card leaves more of the map. */
+@media (max-width: 700px) {
+  .card {
+    max-height: 45%;
   }
 }
 .card > .close {

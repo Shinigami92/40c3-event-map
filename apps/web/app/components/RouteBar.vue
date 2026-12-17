@@ -19,6 +19,8 @@ const props = defineProps<{
   elevatorsKnown: boolean;
   /** Names the places that steps pass, if given. */
   landmarks?: LandmarkIndex | undefined;
+  /** Phones: the steps start folded and show only the next one, so the map stays visible. */
+  compact?: boolean;
 }>();
 defineEmits<{ close: []; step: [step: RouteStep] }>();
 const preferences = defineModel<RoutePreferences>('preferences', { required: true });
@@ -34,6 +36,9 @@ const minutes = computed(() =>
   props.result.ok ? Math.max(1, Math.round(props.result.route.durationSeconds / 60)) : 0,
 );
 const meters = (value: number) => `${Math.round(value / 5) * 5 || Math.round(value)} m`;
+
+const stepsOpen = ref(!props.compact && steps.value.length > 1);
+const onToggle = (event: Event) => (stepsOpen.value = (event.target as HTMLDetailsElement).open);
 
 const ERRORS: Record<Exclude<RouteResult, { ok: true }>['reason'], string> = {
   'start-off-map': 'Your position is not on a walkable part of the map. Move it and try again.',
@@ -69,7 +74,8 @@ const usesElevator = computed(
   () => props.result.ok && props.result.route.transitions.some((t) => t.kind === 'elevator'),
 );
 
-function describe(step: RouteStep, isLast: boolean): string {
+/** `brief`: without the places passed, for the one line a folded route shows. */
+function describe(step: RouteStep, isLast: boolean, brief = false): string {
   if (step.kind === 'stairs') {
     const near = step.near ? ` near ${step.near}` : '';
     return `Take the stairs${near} ${step.direction} to ${props.levelName(step.toLevelId)}`;
@@ -78,7 +84,7 @@ function describe(step: RouteStep, isLast: boolean): string {
     return `Take ${step.name} ${step.direction} to ${props.levelName(step.toLevelId)}`;
   }
   const where = props.levelName(step.levelId);
-  const via = (step.via ?? []).filter((name) => name !== props.targetName);
+  const via = brief ? [] : (step.via ?? []).filter((name) => name !== props.targetName);
   const past = via.length ? ` via ${via.join(' and ')}` : '';
   return isLast
     ? `Walk ${meters(step.meters)} on ${where}${past} to ${props.targetName}`
@@ -99,7 +105,7 @@ function describe(step: RouteStep, isLast: boolean): string {
       </div>
       <button class="close" aria-label="End route" @click="$emit('close')">×</button>
     </div>
-    <div class="options">
+    <div v-if="!unavailable" class="options">
       <label
         ><input type="checkbox" :checked="preferences.stepFree" @change="set('stepFree', $event)" />
         Step-free</label
@@ -113,11 +119,20 @@ function describe(step: RouteStep, isLast: boolean): string {
         Use elevators</label
       >
     </div>
-    <p v-if="unavailable" class="error">{{ unavailable }}</p>
+    <template v-if="unavailable">
+      <p class="error">{{ unavailable }}</p>
+      <button class="end" @click="$emit('close')">End route</button>
+    </template>
     <p v-else-if="!result.ok" class="error">{{ errorText }}</p>
     <template v-else>
-      <details :open="steps.length > 1">
-        <summary>Steps</summary>
+      <details :open="stepsOpen" @toggle="onToggle">
+        <summary>
+          <template v-if="stepsOpen || !steps[0]">Steps</template>
+          <template v-else>
+            <span class="next">{{ describe(steps[0], steps.length === 1, true) }}</span>
+            <span v-if="steps.length > 1" class="more"> · {{ steps.length - 1 }} more</span>
+          </template>
+        </summary>
         <ol>
           <li v-for="(step, i) in steps" :key="i">
             <button @click="$emit('step', step)">
@@ -126,15 +141,15 @@ function describe(step: RouteStep, isLast: boolean): string {
           </li>
         </ol>
       </details>
-      <p v-if="usesElevator" class="note">
+      <p v-if="usesElevator && (!compact || stepsOpen)" class="note">
         Elevators are taken from public map data and are not confirmed: they may be locked or
         staff-operated. Ask a helper if one is closed.
       </p>
-      <p v-if="result.route.stepFree" class="note">
+      <p v-if="result.route.stepFree && (!compact || stepsOpen)" class="note">
         Step-free as far as the map data knows: it marks stairs, but small steps and thresholds may
         be missing.
       </p>
-      <p v-if="approximate" class="note">
+      <p v-if="approximate && (!compact || stepsOpen)" class="note">
         Approximate: this map has no walls or doors, so the route may cross them. Follow the signs
         on site.
       </p>
@@ -199,7 +214,7 @@ details {
 }
 summary {
   cursor: pointer;
-  opacity: 0.8;
+  color: rgb(232 232 236 / 0.8);
   font-size: 0.85rem;
 }
 ol {
@@ -223,10 +238,27 @@ li button {
     text-decoration: underline;
   }
 }
+summary .next {
+  color: #fff;
+}
+summary .more {
+  white-space: nowrap;
+}
 .error {
   margin: 0.35rem 0 0;
   font-size: 0.85rem;
   color: #ff8a80;
+}
+.end {
+  margin-top: 0.45rem;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  border-radius: calc(6px * var(--rounding));
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
 }
 .note {
   margin: 0.35rem 0 0;
