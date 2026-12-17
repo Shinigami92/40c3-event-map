@@ -176,3 +176,76 @@ export function buildLocationIndex(model: VenueModel): LocationIndex {
     },
   };
 }
+
+/** A location found by `searchLocations`. */
+export interface LocationMatch {
+  locationId: string;
+  kind: VenueLocation['kind'];
+  /** The name to show: its own, otherwise its first group. */
+  name: string;
+  /** What kind of place it is: its first group, if it has a name of its own as well. */
+  group: string | undefined;
+  levelId: string;
+}
+
+/**
+ * Locations matching a search, best first. Every word of the query must occur in the name, a
+ * group or the slug. Names that start with the query come first (the query as whole words before
+ * the start of a longer word), then names in which every word starts a word, then names that
+ * contain the words, then matches by group or slug alone; within a rank shorter names come first. Locations with neither a name nor a group are left out, and
+ * of several with the same name on one level the first stays (rooms before areas before points).
+ */
+export function searchLocations(model: VenueModel, query: string, limit = 30): LocationMatch[] {
+  const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [];
+  const phrase = terms.join(' ');
+  const candidates: (LocationMatch & { groups: readonly string[]; slug: string | undefined })[] = [
+    ...model.spaces.map((l) => ({ kind: 'space' as const, ...named(l) })),
+    ...model.areas.map((l) => ({ kind: 'area' as const, ...named(l) })),
+    ...model.pois.map((l) => ({ kind: 'poi' as const, ...named(l) })),
+  ];
+  const seen = new Set<string>();
+  const ranked: { match: LocationMatch; rank: number }[] = [];
+  for (const { groups, slug, ...match } of candidates) {
+    if (!match.name) continue;
+    const name = match.name.toLocaleLowerCase();
+    const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    let rank: number;
+    if (name.startsWith(phrase)) {
+      // "hall 1" means Hall 1 and its parts before Hall 10.
+      const next = name.charAt(phrase.length);
+      rank = next === '' || !/[\p{L}\p{N}]/u.test(next) ? 0 : 1;
+    } else if (terms.every((term) => words.some((word) => word.startsWith(term)))) rank = 2;
+    else if (terms.every((term) => name.includes(term))) rank = 3;
+    else {
+      const haystack = [name, ...groups, slug ?? ''].join(' ').toLocaleLowerCase();
+      if (!terms.every((term) => haystack.includes(term))) continue;
+      rank = 4;
+    }
+    const key = `${name}\n${match.levelId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ranked.push({ match, rank });
+  }
+  return ranked
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        a.match.name.length - b.match.name.length ||
+        a.match.name.localeCompare(b.match.name),
+    )
+    .slice(0, limit)
+    .map(({ match }) => match);
+}
+
+function named(location: VenueSpace | VenueArea | VenuePoi) {
+  const groups = 'groups' in location ? location.groups : [];
+  return {
+    locationId: location.id,
+    name: location.name ?? groups[0] ?? '',
+    group: location.name ? groups[0] : undefined,
+    levelId: location.levelId,
+    groups,
+    slug: location.slug,
+  };
+}

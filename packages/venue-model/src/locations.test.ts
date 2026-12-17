@@ -4,6 +4,7 @@ import {
   distanceToPolygon,
   pointInPolygon,
   ringCentroid,
+  searchLocations,
 } from './locations.ts';
 import type { VenueModel } from './schema.ts';
 
@@ -140,5 +141,84 @@ describe('polygon helpers', () => {
   it('measures the distance to the outline', () => {
     expect(distanceToPolygon([2, 2], square)).toBe(0);
     expect(distanceToPolygon([13, 14], square)).toBeCloseTo(5);
+  });
+});
+
+describe('searchLocations', () => {
+  const square = (x: number): VenueModel['areas'][number]['polygon'] => [
+    [
+      [x, 0],
+      [x + 1, 0],
+      [x + 1, 1],
+      [x, 1],
+    ],
+  ];
+  const venue: VenueModel = {
+    ...model,
+    spaces: [
+      { id: 's-hall1', levelId: 'L0', outside: false, name: 'Hall 1' },
+      { id: 's-foyer', levelId: 'L0', outside: false, name: 'Hall 1 Foyer' },
+      { id: 's-hall10', levelId: 'L0', outside: false, name: 'Hall 10' },
+      { id: 's-none', levelId: 'L0', outside: false },
+    ],
+    areas: [
+      {
+        id: 'a-stage',
+        levelId: 'L0',
+        groups: ['Lecture Hall'],
+        name: 'Stage Hall 1',
+        polygon: square(0),
+      },
+      { id: 'a-hall1', levelId: 'L0', groups: [], name: 'Hall 1', polygon: square(2) },
+      { id: 'a-toilet', levelId: 'L0', groups: ['Toilets'], polygon: square(4) },
+      { id: 'a-toilet2', levelId: 'L0', groups: ['Toilets'], polygon: square(6) },
+      {
+        id: 'a-bar',
+        levelId: 'L0',
+        groups: ['Bar'],
+        name: 'Rubiks',
+        slug: 'cube-bar',
+        polygon: square(8),
+      },
+    ],
+    pois: [{ id: 'p-chall', levelId: 'L0', groups: [], name: 'Marshall Desk', position: [0, 0] }],
+  };
+  const ids = (query: string, limit?: number) =>
+    searchLocations(venue, query, limit).map((match) => match.locationId);
+
+  it('returns nothing for an empty query', () => {
+    expect(ids('  ')).toEqual([]);
+  });
+
+  it('ranks names that start with the query first, shorter names before longer ones', () => {
+    expect(ids('hall 1')).toEqual(['s-hall1', 's-foyer', 's-hall10', 'a-stage']);
+  });
+
+  it('ranks a word start before a match inside a word', () => {
+    expect(ids('hall')).toEqual(['s-hall1', 's-hall10', 's-foyer', 'a-stage', 'p-chall']);
+  });
+
+  it('keeps one of several locations with the same name on a level', () => {
+    expect(ids('toilets')).toEqual(['a-toilet']);
+    expect(searchLocations(venue, 'toilets')[0]).toStrictEqual({
+      locationId: 'a-toilet',
+      kind: 'area',
+      name: 'Toilets',
+      group: undefined,
+      levelId: 'L0',
+    });
+  });
+
+  it('finds locations by group or slug, after matches by name', () => {
+    expect(ids('bar')).toEqual(['a-bar']);
+    expect(ids('cube')).toEqual(['a-bar']);
+    expect(ids('lecture')).toEqual(['a-stage']);
+    expect(searchLocations(venue, 'lecture')[0]?.group).toBe('Lecture Hall');
+  });
+
+  it('needs every word and honours the limit', () => {
+    expect(ids('hall foyer')).toEqual(['s-foyer']);
+    expect(ids('hall kitchen')).toEqual([]);
+    expect(ids('hall', 2)).toEqual(['s-hall1', 's-hall10']);
   });
 });
