@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useElementSize } from '@vueuse/core';
 import IconCalendar from '~icons/lucide/calendar-days';
+import IconCollapse from '~icons/lucide/chevron-up';
+import IconExpand from '~icons/lucide/chevron-down';
 import IconFlask from '~icons/lucide/flask-conical';
 import IconRecord from '~icons/lucide/circle-dot';
 // Not a compass: the needle below already shows north.
@@ -325,11 +328,25 @@ const followStatus = computed(
     })[deviceHeading.status.value as string] ?? 'No compass: drag to turn',
 );
 const FOLLOW_TIP_KEY = 'event-map/follow-tip-hidden';
+/**
+ * Phones: the level bar folds up into a small tab (the current floor), so more of the map
+ * shows. Kept on the device; wider screens always show the whole bar.
+ */
+const LEVELS_COLLAPSED_KEY = 'event-map/levels-collapsed';
+const levelsCollapsed = ref(false);
+/** Folded, the tab is as high as the header beside it. */
+const headerEl = ref<HTMLElement | null>(null);
+const { height: headerHeight } = useElementSize(headerEl, undefined, { box: 'border-box' });
+function toggleLevelsCollapsed() {
+  levelsCollapsed.value = !levelsCollapsed.value;
+  window.localStorage.setItem(LEVELS_COLLAPSED_KEY, levelsCollapsed.value ? '1' : '0');
+}
 /** The explanation above the follow bar: shown until closed once on this device. */
 const followTipOpen = ref(false);
 onMounted(() => {
   try {
     followTipOpen.value = window.localStorage.getItem(FOLLOW_TIP_KEY) !== '1';
+    levelsCollapsed.value = window.localStorage.getItem(LEVELS_COLLAPSED_KEY) === '1';
   } catch {
     followTipOpen.value = true;
   }
@@ -1077,7 +1094,7 @@ onMounted(async () => {
     />
 
     <div class="column">
-      <header class="panel header">
+      <header ref="headerEl" class="panel header">
         <div class="title-row">
           <strong class="title">{{ model?.name ?? 'Event Map' }}</strong>
           <button
@@ -1286,10 +1303,18 @@ onMounted(async () => {
     <p v-if="loadError" class="panel message error">{{ loadError }}</p>
     <p v-else-if="!model" class="panel message">Loading venue…</p>
 
-    <nav v-if="model" class="panel levels" data-tour="levels" aria-label="Levels">
+    <nav
+      v-if="model"
+      class="panel levels"
+      :class="{ collapsed: levelsCollapsed }"
+      :style="{ '--header-height': `${headerHeight}px` }"
+      data-tour="levels"
+      aria-label="Levels"
+    >
       <button
         v-for="floor in floors"
         :key="floor.id"
+        class="floor"
         :class="{ active: floor.id === levelId, 'on-route': routeFloors.has(floor.id) }"
         :aria-pressed="floor.id === levelId"
         :title="floor.name"
@@ -1365,6 +1390,15 @@ onMounted(async () => {
             <path d="M8.6 14h6.8L12 21.5z" fill="currentColor" opacity="0.6" />
           </g>
         </svg>
+      </button>
+      <button
+        class="fold"
+        :aria-expanded="!levelsCollapsed"
+        :title="levelsCollapsed ? 'Show the floor and view buttons' : 'Hide to see more of the map'"
+        @click="toggleLevelsCollapsed"
+      >
+        <IconExpand v-if="levelsCollapsed" aria-hidden="true" />
+        <IconCollapse v-else aria-hidden="true" />
       </button>
     </nav>
     <p
@@ -1831,14 +1865,71 @@ body,
   right: var(--gap);
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   padding: 0.35rem;
+}
+/* Spacing as margins, not `gap`, so a folded button takes its space with it. */
+.levels > * + * {
+  margin-top: 0.25rem;
+}
+.levels .fold {
+  display: none;
+}
+/* Phones: the bar folds up to the current floor and the unfold button, and back down. */
+@media (max-width: 700px) {
+  .levels .fold {
+    display: block;
+    opacity: 0.75;
+  }
+  .levels > :not(.fold) {
+    transition:
+      height 0.25s ease,
+      min-height 0.25s ease,
+      margin 0.25s ease,
+      padding 0.25s ease,
+      border-width 0.25s ease,
+      opacity 0.2s ease,
+      visibility 0s;
+  }
+  /* The unfold button takes the rest, so the tab ends with the header. */
+  .levels.collapsed {
+    min-height: var(--header-height);
+  }
+  .levels.collapsed .fold {
+    flex-grow: 1;
+  }
+  .levels.collapsed > :not(.fold, .floor.active) {
+    height: 0;
+    min-height: 0; /* touch screens make buttons at least 2.75rem high */
+    margin-block: 0;
+    padding-block: 0;
+    border-top-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    visibility: hidden;
+    transition:
+      height 0.25s ease,
+      min-height 0.25s ease,
+      margin 0.25s ease,
+      padding 0.25s ease,
+      border-width 0.25s ease,
+      opacity 0.2s ease,
+      visibility 0s 0.25s;
+  }
+  .levels.collapsed > .floor.active {
+    pointer-events: none;
+  }
+}
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  .levels > *,
+  .levels.collapsed > * {
+    transition: none;
+  }
 }
 .levels hr {
   width: 100%;
   border: 0;
   border-top: 1px solid rgb(255 255 255 / 0.15);
-  margin: 0.15rem 0;
+  margin: 0.4rem 0 0.15rem;
 }
 .levels button {
   width: 2.75rem;
