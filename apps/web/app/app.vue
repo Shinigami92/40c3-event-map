@@ -2,7 +2,8 @@
 import IconCalendar from '~icons/lucide/calendar-days';
 import IconFlask from '~icons/lucide/flask-conical';
 import IconRecord from '~icons/lucide/circle-dot';
-import IconFollow from '~icons/lucide/compass';
+// Not a compass: the needle below already shows north.
+import IconFollow from '~icons/lucide/navigation';
 import IconInfo from '~icons/lucide/info';
 import IconLayers from '~icons/lucide/layers';
 import IconLabels from '~icons/lucide/case-sensitive';
