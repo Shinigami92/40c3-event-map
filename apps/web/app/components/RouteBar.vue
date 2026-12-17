@@ -207,6 +207,9 @@ ol {
   padding-left: 1.4rem;
 }
 li button {
+  /* A block, so the list number stands at the first line, not the last. */
+  display: block;
+  width: 100%;
   border: 0;
   background: transparent;
   color: inherit;

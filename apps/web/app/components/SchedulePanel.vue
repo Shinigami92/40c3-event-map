@@ -191,6 +191,15 @@ watch([viewIndex, query], () => nextTick(scrollToNow));
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+}
+/* As in the friends panel: the list shrinks to a few rows, then the whole panel scrolls. */
+.schedule > * {
+  flex-shrink: 0;
+}
+.schedule > ul {
+  flex-shrink: 1;
+  min-height: 9rem;
 }
 .head {
   display: flex;

@@ -210,20 +210,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <strong id="welcome-title" class="title">Friends, privately</strong>
               <p>Add friends in person with a code. Seeing each other on the map comes later.</p>
               <template v-if="identity.state.value === 'none'">
-                <p v-if="install.iosBrowser.value" class="muted">
-                  On iPhone, create your identity in the installed app, so it is kept.
+                <template v-if="install.iosBrowser.value">
+                  <p class="muted">
+                    On iPhone, create your identity in the installed app, so it is kept.
+                  </p>
                   <button class="link" @click="showPage('install')">How to install</button>
-                </p>
+                </template>
                 <div v-else class="choices">
                   <button class="ui-button primary" @click="emit('createIdentity')">
                     Create my identity
                   </button>
                 </div>
               </template>
-              <p class="muted">
-                Your position stays on this device. No analytics, no trackers.
-                <button class="link" @click="privacy.show">What the server and friends see</button>
-              </p>
+              <p class="muted">Your position stays on this device. No analytics, no trackers.</p>
+              <button class="link" @click="privacy.show">What the server and friends see</button>
             </template>
           </div>
         </Transition>
@@ -286,6 +286,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   font-size: 0.9rem;
   line-height: 1.4;
   outline: none;
+}
+/* On a short screen the dialog scrolls; nothing in it shrinks under the next part. */
+.dialog > * {
+  flex-shrink: 0;
 }
 header {
   display: flex;
@@ -422,6 +426,15 @@ p {
 .card-back-enter-from {
   opacity: 0;
   transform: translateX(-1.5rem);
+}
+/* A phone held sideways: no pictures, so the buttons stay on the screen. */
+@media (max-height: 500px) {
+  .hero {
+    display: none;
+  }
+  .card {
+    min-height: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .card-forward-enter-active,

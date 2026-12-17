@@ -870,8 +870,25 @@ const sidePanelOpen = computed(
 // Where they would overlap, whichever opens last closes the other (sidePanelOpen first: a
 // panel and a card opened in the same tick keep the card, like an event chosen in the list).
 watch(sidePanelOpen, (open) => {
-  if (open && panelAndCardOverlap()) closeCard();
+  if (!open || !panelAndCardOverlap()) return;
+  closeCard();
+  // The placing bar sits where the card does; tapping the map needs the map anyway.
+  if (placing.value) cancelPlacing();
 });
+watch(placing, (on) => {
+  if (!on || !panelAndCardOverlap()) return;
+  for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
+    panel.value = false;
+  }
+});
+// Phones held sideways and small tablets: the route panel (left) and the card (right) meet
+// too, so starting a route closes the card; the route panel names the target.
+watch(
+  () => routeTarget.value !== null,
+  (routing) => {
+    if (routing && panelAndCardOverlap() && !isNarrow()) closeCard();
+  },
+);
 watch(cardOpen, (open) => {
   if (!open || !panelAndCardOverlap()) return;
   for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
@@ -1410,7 +1427,7 @@ onMounted(async () => {
       {{ toggleHint.text }}
     </p>
 
-    <div v-if="placing" class="panel banner" role="status">
+    <div v-if="placing" class="panel banner" :class="{ beside: sidePanelOpen }" role="status">
       <span>
         <template v-if="movingSimName">Tap where {{ movingSimName }} should be on</template>
         <template v-else-if="pendingRouteTarget">To start the route, tap where you are on</template>
@@ -1496,7 +1513,7 @@ onMounted(async () => {
     </section>
 
     <div v-else-if="following" class="panel banner follow" role="status">
-      <p v-if="followTipOpen" class="follow-tip">
+      <p v-if="followTipOpen && deviceHeading.status.value !== 'starting'" class="follow-tip">
         <span>
           {{ followHint }}
           <template v-if="stepsAvailable && walkWithSteps">
@@ -2019,6 +2036,12 @@ body,
   border-color: rgb(43 140 255 / 0.7);
   z-index: 3;
 }
+/* Wide screens with a side panel open: the bar moves right of it instead of under it. */
+.banner.beside {
+  left: calc(26rem + 2 * var(--gap));
+  transform: none;
+  width: min(30rem, calc(100% - 26rem - 4.5rem - 3 * var(--gap)));
+}
 .banner-actions {
   display: flex;
   flex: none;
@@ -2132,9 +2155,10 @@ body,
   cursor: pointer;
 }
 /*
- * Touch screens: controls at least 2.75rem (44 px) high, the size of a fingertip. Text links keep
- * their look and get a larger invisible hit area; the header chips stay a little smaller so the
- * header does not cover more of the map. Components set none of these properties.
+ * Touch screens: controls at least 2.75rem (44 px) high, the size of a fingertip. Link-styled
+ * buttons look like buttons (below); "Back" keeps its look with a larger invisible hit area; the
+ * header chips stay a little smaller so the header does not cover more of the map. Components
+ * set none of these properties.
  */
 @media (pointer: coarse) {
   button,
@@ -2166,13 +2190,38 @@ body,
   .chip {
     min-height: 2.4rem;
   }
-  button:is(.link, .ui-link, .privacy, .back) {
+  button.back {
     min-height: 0;
   }
-  button:is(.chip, .link, .ui-link, .privacy, .back) {
+  /*
+   * Text links that act (open a screen, show the fingerprint, delete) look like buttons on
+   * touch screens: an underlined line of text is hard to hit and easy to mistake for text.
+   * Doubled :root outranks the components' own scoped link styles.
+   */
+  :root:root button:is(.link, .ui-link, .privacy, .inline) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.85rem;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    border-radius: calc(6px * var(--rounding));
+    background: rgb(255 255 255 / 0.05);
+    color: inherit;
+    font-size: 0.9rem;
+    text-decoration: none;
+    text-align: center;
+    opacity: 1;
+  }
+  :root:root button:is(.link, .ui-link).danger {
+    border-color: rgb(255 138 138 / 0.6);
+    color: #ff8a8a;
+  }
+  button:is(.chip, .back) {
     position: relative;
   }
-  button:is(.chip, .link, .ui-link, .privacy, .back)::after {
+  button:is(.chip, .back)::after {
     content: '';
     position: absolute;
     inset: -0.9rem -0.25rem;

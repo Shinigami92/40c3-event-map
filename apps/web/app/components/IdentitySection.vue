@@ -166,11 +166,12 @@ async function forgetHere() {
         {{ showFingerprint ? 'Hide' : 'Show' }} your key fingerprint
       </button>
       <p v-if="showFingerprint" class="fingerprint">{{ identity.fingerprint.value }}</p>
-      <template v-if="!deleting">
+      <!-- Apart from the everyday buttons, so it is not hit by accident. -->
+      <div v-if="!deleting" class="danger-zone">
         <button class="link danger" @click="deleting = true">
           Delete identity from this device…
         </button>
-      </template>
+      </div>
       <div v-else class="confirm">
         <p>
           This deletes your identity for good, on this device and on the server, and ends all your
@@ -298,6 +299,12 @@ button.link {
 }
 button.danger:not(.link) {
   border-color: #ff8a8a;
+}
+.danger-zone {
+  display: flex;
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
 }
 .fingerprint {
   font-family: ui-monospace, monospace;

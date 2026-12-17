@@ -60,7 +60,18 @@ const sorted = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  overflow: hidden;
+  overflow-y: auto;
+}
+/*
+ * Only the friend list shrinks and scrolls; on a short screen (a phone held sideways) the
+ * whole panel scrolls once the list is down to a few rows.
+ */
+.friends > * {
+  flex-shrink: 0;
+}
+.friends > ul {
+  flex-shrink: 1;
+  min-height: 7rem;
 }
 header {
   display: flex;
