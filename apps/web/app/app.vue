@@ -430,6 +430,7 @@ const visibleFriends = computed(() =>
 const friendMarkers = computed<FriendMarker[]>(() =>
   visibleFriends.value.map((f) => ({
     id: f.profile.id,
+    name: f.profile.name,
     levelId: f.position!.levelId,
     point: f.position!.point,
     accuracyMeters: f.position!.accuracyMeters,
@@ -1407,9 +1408,12 @@ onMounted(async () => {
                 ><span class="long">Recorder</span><span class="short">Rec</span></span
               >
             </button>
-            <span v-if="schedule" class="legend"
-              ><i class="dot now" /> now <i class="dot soon" /> within 30 min</span
-            >
+            <span v-if="schedule || model?.pois.length" class="legend">
+              <template v-if="schedule"
+                ><i class="dot now" /> now <i class="dot soon" /> within 30 min</template
+              >
+              <template v-if="model?.pois.length"><i class="dot poi" /> point of interest</template>
+            </span>
           </nav>
         </Teleport>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
@@ -2062,6 +2066,9 @@ body,
 }
 .dot.soon {
   background: var(--color-soon);
+}
+.dot.poi {
+  background: var(--color-poi);
 }
 .error {
   color: var(--color-danger);

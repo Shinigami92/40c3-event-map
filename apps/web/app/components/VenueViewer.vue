@@ -3,7 +3,10 @@ import { angleDifference, lerpAngle } from '@event-map/positioning';
 import { mapToTrueHeading, type Point2D, type VenueModel } from '@event-map/venue-model';
 import {
   buildVenueScene,
+  boxesOverlap,
   frameView,
+  labelAt,
+  labelBox,
   layoutLabels,
   NO_INSETS,
   palette,
@@ -16,6 +19,7 @@ import {
   type FriendMarker,
   type Pick,
   type VenueScene,
+  type LabelBox,
 } from '@event-map/venue-scene';
 import {
   DirectionalLight,
@@ -220,17 +224,58 @@ function setHeading(degrees: number | null) {
   requestRender();
 }
 
+/** Friends' names: this far above the floor (over the marker's head), in this size. */
+const FRIEND_LABEL = { lift: 4.2, fontSize: 12, padding: 5 };
+interface FriendLabel {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+  color: string;
+  lastKnown: boolean;
+}
+const friendLabels = shallowRef<FriendLabel[]>([]);
+
 function updateLabels() {
   const box = container.value;
   if (!props.labels || !venue || !camera || !box) {
     placedLabels.value = [];
+    friendLabels.value = [];
     return;
   }
   const width = box.clientWidth;
   const height = box.clientHeight;
+  // Friends first: a name over a marker says who it is, and place names keep out of its way.
+  const names: FriendLabel[] = [];
+  const taken: LabelBox[] = [];
+  for (const friend of props.friends) {
+    if (!friend.name || venue.displayLevelOf(friend.levelId)?.id !== props.levelId) continue;
+    const at = venue.worldPosition(friend.levelId, friend.point);
+    at.y += FRIEND_LABEL.lift;
+    at.project(camera);
+    if (Math.abs(at.z) > 1) continue; // behind the camera or beyond its range
+    const x = ((at.x + 1) / 2) * width;
+    const y = ((1 - at.y) / 2) * height;
+    const area = labelBox(friend.name, FRIEND_LABEL.fontSize, x, y, FRIEND_LABEL.padding);
+    if (area.right < 0 || area.left > width || area.bottom < 0 || area.top > height) continue;
+    if (taken.some((other) => boxesOverlap(area, other))) continue;
+    taken.push(area);
+    names.push({
+      id: friend.id,
+      text: friend.name,
+      x,
+      y,
+      fontSize: FRIEND_LABEL.fontSize,
+      color: `#${friend.color.toString(16).padStart(6, '0')}`,
+      lastKnown: friend.lastKnown,
+    });
+  }
+  friendLabels.value = names;
   placedLabels.value = layoutLabels(venue.projectLabels(camera, width, height), {
     width,
     height,
+    reserved: taken,
   });
 }
 
@@ -611,7 +656,26 @@ function onPointerUp(event: PointerEvent) {
     if (hit) emit('place', hit);
     return;
   }
-  emit('pick', venue.pick(raycaster));
+  const view = camera;
+  const pixelsPerMeter = rect.height / (2 * Math.tan(MathUtils.degToRad(view.fov) / 2));
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  const named = labelAt(friendLabels.value, x, y, FRIEND_LABEL.padding);
+  if (named) {
+    emit('pick', { kind: 'friend', friendId: named.id });
+    return;
+  }
+  const pick = venue.pick(raycaster, (distance) => pixelsPerMeter / distance);
+  // A name on the map stands for its place: a tap on it selects that, unless a pin, a point
+  // or a person is under the finger.
+  if (props.labels && (!pick || pick.kind === 'area' || pick.kind === 'location')) {
+    const label = labelAt(placedLabels.value, x, y);
+    if (label) {
+      emit('pick', { kind: 'location', locationId: label.locationId });
+      return;
+    }
+  }
+  emit('pick', pick);
 }
 
 onMounted(() => {
@@ -772,6 +836,18 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
         }"
         >{{ label.text }}</span
       >
+      <span
+        v-for="friend in friendLabels"
+        :key="friend.id"
+        class="label friend"
+        :class="{ 'last-known': friend.lastKnown }"
+        :style="{
+          transform: `translate(${friend.x}px, ${friend.y}px) translate(-50%, -50%)`,
+          fontSize: `${friend.fontSize}px`,
+          borderColor: friend.color,
+        }"
+        >{{ friend.text }}</span
+      >
     </div>
   </div>
 </template>
@@ -803,6 +879,17 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
 }
 .label.selected {
   color: var(--color-route);
+}
+/* A friend's name: a small plate in the marker's colour, unlike the bare names of places. */
+.label.friend {
+  padding: 0.05rem 0.4rem;
+  border: 1px solid;
+  border-radius: calc(999px * var(--rounding));
+  background: color-mix(in srgb, var(--color-ink) 80%, transparent);
+  text-shadow: none;
+}
+.label.friend.last-known {
+  opacity: 0.6;
 }
 .canvas.placing {
   cursor: crosshair;
