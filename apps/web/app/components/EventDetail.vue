@@ -77,7 +77,7 @@ const link = computed(() => props.event.url && webUrl(props.event.url));
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--rounding));
   padding: 0 0.3rem;
   background: #e8505b;
   color: #fff;
@@ -122,7 +122,7 @@ a {
   color: inherit;
   font: inherit;
   font-size: 0.9rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   cursor: pointer;
 }

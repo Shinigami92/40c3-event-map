@@ -116,7 +116,7 @@ li button {
   font: inherit;
   text-align: left;
   padding: 0.35rem 0.25rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   cursor: pointer;
 }
 @media (hover: hover) {
@@ -155,7 +155,7 @@ li button {
   font-size: 0.65rem;
   font-weight: 500;
   padding: 0.05rem 0.35rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   background: rgb(167 139 250 / 0.25);
   color: #c4b5fd;
   vertical-align: 1px;

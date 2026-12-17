@@ -252,7 +252,7 @@ ul {
   flex-direction: column;
   gap: 0.45rem;
   padding: 0.5rem;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: rgb(255 255 255 / 0.05);
 }
 label {
@@ -271,7 +271,7 @@ button {
   background: transparent;
   color: inherit;
   font: inherit;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.3rem 0.7rem;
   cursor: pointer;
 }

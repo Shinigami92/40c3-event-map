@@ -139,7 +139,7 @@ h2 {
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--rounding));
   padding: 0.05rem 0.35rem;
   margin-right: 0.3rem;
   background: #2b8cff;
@@ -162,7 +162,7 @@ dd {
 .accuracy button {
   width: 1.8rem;
   height: 1.8rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   border: 1px solid rgb(255 255 255 / 0.2);
   background: transparent;
   color: inherit;
@@ -189,7 +189,7 @@ dd {
   color: inherit;
   font: inherit;
   font-size: 0.9rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   cursor: pointer;
 }

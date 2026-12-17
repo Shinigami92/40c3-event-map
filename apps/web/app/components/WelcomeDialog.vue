@@ -251,7 +251,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   flex-direction: column;
   gap: 0.7rem;
   padding: 0.9rem 1rem 1rem;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--rounding));
   background: #1c1f27;
   border: 1px solid rgb(255 255 255 / 0.1);
   font-size: 0.9rem;
@@ -290,7 +290,7 @@ p {
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
   padding: 0.55rem 0.7rem;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: rgb(111 168 220 / 0.12);
   border: 1px solid rgb(111 168 220 / 0.35);
 }

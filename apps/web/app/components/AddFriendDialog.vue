@@ -332,7 +332,7 @@ const failures: Record<FlowFailure, string> = {
   align-items: stretch;
   gap: 0.6rem;
   padding: 0.9rem 1rem 1rem;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--rounding));
   background: #1c1f27;
   border: 1px solid rgb(255 255 255 / 0.1);
   font-size: 0.9rem;
@@ -377,7 +377,7 @@ input {
   color: inherit;
   background: rgb(255 255 255 / 0.06);
   border: 1px solid rgb(255 255 255 / 0.2);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.4rem 0.55rem;
 }
 .code {

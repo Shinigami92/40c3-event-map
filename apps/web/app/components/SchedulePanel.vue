@@ -200,7 +200,7 @@ input {
   flex: 1;
   font: inherit;
   padding: 0.4rem 0.6rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   border: 1px solid rgb(255 255 255 / 0.15);
   background: rgb(0 0 0 / 0.25);
   color: inherit;
@@ -238,7 +238,7 @@ input {
   display: grid;
   justify-items: center;
   border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -265,7 +265,7 @@ input {
   gap: 0.5rem;
   margin-top: 0.4rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   background: rgb(255 255 255 / 0.05);
   color: inherit;
   font: inherit;

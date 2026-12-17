@@ -30,6 +30,6 @@ const path = computed(() =>
   display: block;
   width: min(100%, 280px);
   aspect-ratio: 1;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
 }
 </style>

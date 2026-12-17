@@ -47,7 +47,7 @@ h2 {
   font-size: 0.7rem;
   font-weight: 500;
   padding: 0.05rem 0.4rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   background: rgb(167 139 250 / 0.25);
   color: #c4b5fd;
 }
@@ -77,7 +77,7 @@ p {
   color: inherit;
   font: inherit;
   font-size: 0.9rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   cursor: pointer;
 }

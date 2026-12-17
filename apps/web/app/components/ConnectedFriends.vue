@@ -196,7 +196,7 @@ ul {
   align-items: baseline;
   padding: 0.35rem 0.4rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   background: rgb(255 255 255 / 0.04);
   color: inherit;
   font: inherit;
@@ -268,7 +268,7 @@ p {
   margin: 0;
   padding: 0.4rem 0.5rem 0.5rem;
   border: 1px solid rgb(255 255 255 / 0.12);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   align-self: stretch;
 }
 .permissions legend {
@@ -292,7 +292,7 @@ p {
   color: inherit;
   background: rgb(255 255 255 / 0.06);
   border: 1px solid rgb(255 255 255 / 0.2);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.1rem 0.25rem;
 }
 .confirm {

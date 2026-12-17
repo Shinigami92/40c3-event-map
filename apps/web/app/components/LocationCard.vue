@@ -78,7 +78,7 @@ defineEmits<{ selectEvent: [event: ScheduleEvent]; route: [] }>();
 .route-button {
   margin: 0.4rem 0 0.2rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   background: #22d3ee;
   color: #10131a;

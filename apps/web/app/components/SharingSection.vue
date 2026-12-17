@@ -85,7 +85,7 @@ const retentions: { value: Retention; label: string }[] = [
   flex-direction: column;
   gap: 0.4rem;
   padding: 0.5rem;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: rgb(126 224 161 / 0.08);
   border: 1px solid rgb(126 224 161 / 0.25);
   font-size: 0.85rem;
@@ -118,7 +118,7 @@ select {
   color: inherit;
   background: rgb(255 255 255 / 0.06);
   border: 1px solid rgb(255 255 255 / 0.2);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.15rem 0.3rem;
 }
 .nowrap {

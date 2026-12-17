@@ -1480,6 +1480,13 @@ onMounted(async () => {
 </template>
 
 <style>
+/*
+ * Corners: square, like the CCC's event sites (events.ccc.de). 1 brings back the rounded
+ * corners every `border-radius` was drawn with; circles (50 %) stay round either way.
+ */
+:root {
+  --rounding: 0;
+}
 html,
 body,
 #__nuxt {
@@ -1523,7 +1530,7 @@ body,
   background: transparent;
   color: inherit;
   font: inherit;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.75rem;
   cursor: pointer;
 }
@@ -1557,7 +1564,7 @@ body,
   background: rgb(28 31 39 / 0.9);
   backdrop-filter: blur(6px);
   border: 1px solid rgb(255 255 255 / 0.08);
-  border-radius: 10px;
+  border-radius: calc(10px * var(--rounding));
   padding: 0.5rem 0.75rem;
 }
 /* Header and schedule panel stack in one column; empty space passes clicks to the map. */
@@ -1663,7 +1670,7 @@ body,
     flex-direction: column;
     justify-content: center;
     gap: 0.05rem;
-    border-radius: 10px;
+    border-radius: calc(10px * var(--rounding));
     padding: 0.2rem 0.1rem;
     min-height: 2.9rem;
     font-size: 0.68rem;
@@ -1695,7 +1702,7 @@ body,
     font-weight: 700;
     opacity: 1;
     padding: 0 0.2rem;
-    border-radius: 999px;
+    border-radius: calc(999px * var(--rounding));
     background: #ff9f43;
     color: #10131a;
   }
@@ -1707,7 +1714,7 @@ body,
 .badge {
   font-size: 0.75rem;
   padding: 0.1rem 0.45rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   background: rgb(244 180 0 / 0.2);
   color: #f4c84a;
 }
@@ -1717,7 +1724,7 @@ body,
   color: inherit;
   font: inherit;
   font-size: 0.85rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   padding: 0.2rem 0.65rem;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
@@ -1768,7 +1775,7 @@ body,
   bottom: calc(env(safe-area-inset-bottom) + 0.2rem);
   z-index: 1;
   padding: 0.05rem 0.35rem;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--rounding));
   background: rgb(20 22 28 / 0.6);
   color: rgb(255 255 255 / 0.75);
   font-size: 0.65rem;
@@ -1792,7 +1799,7 @@ body,
   width: 2.75rem;
   height: 2.75rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1829,7 +1836,7 @@ body,
   font-weight: 700;
   min-width: 0.8rem;
   padding: 0 0.15rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   background: #ff9f43;
   color: #10131a;
   line-height: 0.8rem;
@@ -1958,7 +1965,7 @@ body,
   background: transparent;
   color: inherit;
   font: inherit;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.3rem 0.7rem;
   cursor: pointer;
 }

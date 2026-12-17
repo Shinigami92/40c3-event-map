@@ -447,7 +447,7 @@ header {
 .tag {
   font-size: 0.7rem;
   padding: 0.05rem 0.4rem;
-  border-radius: 999px;
+  border-radius: calc(999px * var(--rounding));
   background: rgb(167 139 250 / 0.25);
   color: #c4b5fd;
 }
@@ -475,7 +475,7 @@ input[type='number'] {
   background: rgb(255 255 255 / 0.04);
   color: inherit;
   font: inherit;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.2rem 0.5rem;
   cursor: pointer;
 }
@@ -546,7 +546,7 @@ select option {
   display: grid;
   gap: 0.35rem;
   padding: 0.4rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   background: rgb(255 255 255 / 0.04);
 }
 .conn.connected {
@@ -566,7 +566,7 @@ select option {
   display: grid;
   gap: 0.4rem;
   padding: 0.4rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   background: rgb(255 255 255 / 0.04);
 }
 dl {

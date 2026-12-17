@@ -150,7 +150,7 @@ header {
 .dev {
   font-size: 0.7rem;
   padding: 0.05rem 0.35rem;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--rounding));
   background: rgb(167 139 250 / 0.2);
   color: #c4b5fd;
 }
@@ -204,7 +204,7 @@ dd {
   min-width: 0;
   font: inherit;
   padding: 0.3rem 0.45rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   border: 1px solid rgb(255 255 255 / 0.2);
   background: rgb(0 0 0 / 0.25);
   color: inherit;

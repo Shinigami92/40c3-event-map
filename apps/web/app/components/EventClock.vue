@@ -61,7 +61,7 @@ button {
   color: inherit;
   font: inherit;
   font-size: 0.85rem;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   padding: 0.2rem 0.55rem;
   cursor: pointer;
 }

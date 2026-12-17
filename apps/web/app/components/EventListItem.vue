@@ -51,7 +51,7 @@ const status = computed(() =>
   width: 100%;
   text-align: left;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--rounding));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -88,7 +88,7 @@ const status = computed(() =>
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--rounding));
   padding: 0 0.3rem;
   margin-right: 0.25rem;
   vertical-align: 1px;

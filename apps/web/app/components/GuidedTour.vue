@@ -160,7 +160,7 @@ onUnmounted(() => {
 }
 .spot {
   position: absolute;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--rounding));
   box-shadow:
     0 0 0 2px #9cc6ef,
     0 0 0 100vmax rgb(0 0 0 / 0.6);
@@ -179,7 +179,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem 0.85rem;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--rounding));
   background: #1c1f27;
   border: 1px solid rgb(255 255 255 / 0.15);
   font-size: 0.9rem;

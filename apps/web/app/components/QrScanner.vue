@@ -121,7 +121,7 @@ onBeforeUnmount(stop);
 video {
   width: 100%;
   max-height: 50vh;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--rounding));
   background: #000;
   object-fit: cover;
 }
