@@ -776,9 +776,18 @@ function removeOwnPosition() {
   placedOffFloor.value = false;
 }
 
-/** Phone-sized screens, where a side panel and the card at the bottom would overlap. */
+/** Phone-sized screens: the header shows short labels, the card spans the width. */
 function isNarrow() {
   return window.matchMedia('(max-width: 700px)').matches;
+}
+
+/**
+ * Screens where a side panel (left, 26rem) and the card (bottom right, 26rem, beside the
+ * floor buttons) do not fit next to each other: phones, but also tablets and phones in
+ * landscape. There the one opened last closes the other.
+ */
+function panelAndCardOverlap() {
+  return window.matchMedia('(max-width: 59rem)').matches;
 }
 
 function closeCard() {
@@ -815,9 +824,32 @@ function togglePanel(panel: SidePanel) {
   const next = !open[panel].value;
   for (const flag of Object.values(open)) flag.value = false;
   open[panel].value = next;
-  // On narrow screens the card would cover the panel's lower part.
-  if (next && isNarrow()) closeCard();
 }
+
+const cardOpen = computed(
+  () =>
+    !!(
+      selectedEvent.value ||
+      selectedLocation.value ||
+      selectedFriend.value ||
+      (selfSelected.value && own.position.value)
+    ),
+);
+const sidePanelOpen = computed(
+  () =>
+    schedulePanelOpen.value || friendsPanelOpen.value || simPanelOpen.value || fieldPanelOpen.value,
+);
+// Where they would overlap, whichever opens last closes the other (sidePanelOpen first: a
+// panel and a card opened in the same tick keep the card, like an event chosen in the list).
+watch(sidePanelOpen, (open) => {
+  if (open && panelAndCardOverlap()) closeCard();
+});
+watch(cardOpen, (open) => {
+  if (!open || !panelAndCardOverlap()) return;
+  for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
+    panel.value = false;
+  }
+});
 
 /** Loads the simulator on first use (development builds only). */
 async function openSimulator() {
