@@ -29,17 +29,10 @@ const emit = defineEmits<{
   live: [];
 }>();
 
-const updated = computed(() => {
-  const at = new Date(props.schedule.generatedAt);
-  return at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-});
+/** In the event's format and time zone, like every other time in the app. */
+const updated = computed(() => props.format.dayTime(props.schedule.generatedAt));
 const storedAt = computed(() =>
-  props.offlineSince
-    ? new Date(props.offlineSince).toLocaleString(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      })
-    : null,
+  props.offlineSince ? props.format.dayTime(props.offlineSince) : null,
 );
 
 const query = ref('');

@@ -53,15 +53,15 @@ const retentions: { value: Retention; label: string }[] = [
       </button>
     </div>
     <p v-if="sharing.unsynced.value && !sharing.busy.value" class="warn">
-      Saved on this phone. The server could not be reached; it is updated when it can be.
+      Saved on this device. The server could not be reached; it is updated when it can be.
     </p>
     <div v-if="changedNames.length || sharing.changedByServer.value" class="warn changed">
       <p>
-        The server reported different sharing settings than the ones on this phone<template
+        The server reported different sharing settings than the ones on this device<template
           v-if="changedNames.length"
         >
           (for {{ changedNames.join(', ') }})</template
-        >. The settings on this phone were sent again: the server cannot make you share more.
+        >. The settings on this device were sent again: the server cannot make you share more.
       </p>
       <button class="ui-link" @click="dismissChanged">OK</button>
     </div>
@@ -73,8 +73,8 @@ const retentions: { value: Retention; label: string }[] = [
     </label>
     <p class="muted">
       No positions are sent to real friends yet: that needs the end-to-end encryption, which waits
-      for its security review. These settings are kept on this phone; the server gets a copy so that
-      stopping and the settings per friend take effect there too.
+      for its security review. These settings are kept on this device; the server gets a copy so
+      that stopping and the settings per friend take effect there too.
     </p>
   </section>
 </template>

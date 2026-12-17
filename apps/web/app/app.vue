@@ -173,6 +173,7 @@ onMounted(() => welcome.showOnFirstVisit());
 /** "Show me around": the tour over the real controls (`GuidedTour.vue`). */
 const tourOpen = ref(false);
 /** The header buttons have short labels on phones (`.short`) and long ones on wider screens. */
+const { tap, Tap } = useTapWord();
 const tourSteps = (narrow: boolean): TourStep[] => [
   {
     target: 'levels',
@@ -187,12 +188,12 @@ const tourSteps = (narrow: boolean): TourStep[] => [
   {
     target: 'talks',
     title: narrow ? 'Talks' : 'Schedule',
-    text: "What's on, day by day. Tap a talk for its room and the way there.",
+    text: `What's on, day by day. ${Tap.value} a talk for its room and the way there.`,
   },
   {
     target: 'me',
     title: narrow ? 'Me' : 'Set my position',
-    text: 'Put yourself on the map: tap your spot. Afterwards this shows your floor and takes you back to yourself.',
+    text: `Put yourself on the map: ${tap.value} your spot. Afterwards this shows your floor and takes you back to yourself.`,
   },
   {
     target: 'friends',
@@ -714,7 +715,7 @@ function startLocationUpdates() {
         result.reason === 'denied'
           ? 'Location access is off for this site; updates stopped.'
           : result.reason === 'imprecise' || result.reason === 'away'
-            ? `${locationFailure(result).replace(' Tap where you are.', '')} Your position stays where it is.`
+            ? `${locationFailure(result).replace(` ${Tap.value} where you are.`, '')} Your position stays where it is.`
             : 'No location from your phone at the moment. Your position stays where it is.';
       return;
     }
@@ -744,14 +745,14 @@ function locationFailure(
 ): string {
   switch (result.reason) {
     case 'denied':
-      return 'Location access is off for this site. Allow it in the browser settings, or tap where you are.';
+      return `Location access is off for this site. Allow it in the browser settings, or ${tap.value} where you are.`;
     case 'timeout':
     case 'unavailable':
-      return 'Your phone could not find its location. Tap where you are.';
+      return `Your phone could not find its location. ${Tap.value} where you are.`;
     case 'imprecise':
-      return `Your phone's location is too imprecise (±\u00a0${Math.round(result.accuracyMeters)}\u00a0m, ${LOCATION_FIX.maxAccuracy}\u00a0m at most), as is common indoors. Tap where you are.`;
+      return `Your phone's location is too imprecise (±\u00a0${Math.round(result.accuracyMeters)}\u00a0m, ${LOCATION_FIX.maxAccuracy}\u00a0m at most), as is common indoors. ${Tap.value} where you are.`;
     case 'away':
-      return `Your phone's location is ${formatDistance(result.distanceMeters)} away from the venue. Tap where you are.`;
+      return `Your phone's location is ${formatDistance(result.distanceMeters)} away from the venue. ${Tap.value} where you are.`;
   }
 }
 
@@ -1639,9 +1640,11 @@ onMounted(async () => {
 
     <div v-if="placing" class="panel banner" :class="{ beside: sidePanelOpen }" role="status">
       <span>
-        <template v-if="movingSimName">Tap where {{ movingSimName }} should be on</template>
-        <template v-else-if="pendingRouteTarget">To start the route, tap where you are on</template>
-        <template v-else>Tap where you are on</template>
+        <template v-if="movingSimName">{{ Tap }} where {{ movingSimName }} should be on</template>
+        <template v-else-if="pendingRouteTarget"
+          >To start the route, {{ tap }} where you are on</template
+        >
+        <template v-else>{{ Tap }} where you are on</template>
         {{ ' ' }}<strong>{{ levelId ? levelName(levelId) : 'the map' }}</strong
         >. Change the floor with the level buttons.
         <span v-if="locationMessage" class="location-message" role="alert">{{
@@ -1734,12 +1737,15 @@ onMounted(async () => {
         <span>
           {{ followHint }}
           <template v-if="stepsAvailable && walkWithSteps">
-            Walking moves your marker; if it drifts, exit and use "Tap new spot".
+            Walking moves your marker; if it drifts, exit and use "{{ Tap }} new spot".
           </template>
         </span>
         <button class="dismiss" aria-label="Hide this tip" @click="closeFollowTip">×</button>
       </p>
-      <span class="follow-status">{{ followStatus }}</span>
+      <!-- With the tip open the status would repeat it. -->
+      <span class="follow-status">{{
+        followTipOpen && deviceHeading.status.value !== 'starting' ? 'Walk mode' : followStatus
+      }}</span>
       <button
         v-if="!followTipOpen"
         class="help"

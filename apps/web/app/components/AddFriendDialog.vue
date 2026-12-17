@@ -268,7 +268,7 @@ const failures: Record<FlowFailure, string> = {
         </p>
 
         <form v-if="state.step === 'joined'" class="enter" @submit.prevent="confirm">
-          <label for="friend-name">Their name (stays on this phone)</label>
+          <label for="friend-name">Their name (stays on this device)</label>
           <div class="row">
             <input
               id="friend-name"

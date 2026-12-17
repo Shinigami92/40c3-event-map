@@ -95,7 +95,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <li>Never: names, contact data, IP addresses, positions or location history.</li>
         </ul>
         <p>
-          Your sharing settings are decided on this phone. The server only gets a copy to enforce
+          Your sharing settings are decided on this device. The server only gets a copy to enforce
           them: if its copy differs, the app sends yours again and warns you, so the server can
           never make you share more than you chose.
         </p>
@@ -114,7 +114,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             differs every time, so two of your invitations cannot be linked.
           </li>
           <li>
-            <em>Planned:</em> positions, encrypted on this phone for each friend, with keys that
+            <em>Planned:</em> positions, encrypted on this device for each friend, with keys that
             change every 12 hours. All the same size, sent at a steady rate while you share. The
             server passes them on but cannot read them.
           </li>

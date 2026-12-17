@@ -28,6 +28,7 @@ const emit = defineEmits<{
   tour: [];
 }>();
 const privacy = usePrivacyScreen();
+const { tap, Tap } = useTapWord();
 const install = useInstall();
 const sourceUrl = useRuntimeConfig().public.sourceUrl;
 const identity = useIdentity();
@@ -158,7 +159,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <div v-if="identityNext" class="next">
                 <p>
                   <strong>Installed.</strong> To add friends, create your identity here in the app.
-                  It stays on this phone.
+                  It stays on this device.
                 </p>
                 <button class="ui-button" @click="emit('createIdentity')">Create identity</button>
               </div>
@@ -171,6 +172,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <IconMap class="hero" aria-hidden="true" />
               <strong id="welcome-title" class="title">Floors and view</strong>
               <p>The buttons on the right switch between the floors.</p>
+              <p class="muted">
+                Red pins mark talks that are on now, green dots points of interest: {{ tap }} one.
+              </p>
               <p class="muted">
                 {{
                   touch
@@ -185,9 +189,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <strong id="welcome-title" class="title">Where you are</strong>
               <p v-if="canLocate">
                 Your phone can put you on the map and keep you there while the app is open. Indoors
-                it is often too imprecise: then tap your spot instead.
+                it is often too imprecise: then {{ tap }} your spot instead.
               </p>
-              <p v-else>Tap your spot on the map; later, <strong>Me</strong> moves it.</p>
+              <p v-else>{{ Tap }} your spot on the map; later, <strong>Me</strong> moves it.</p>
               <div class="choices">
                 <button v-if="canLocate" class="ui-button primary" @click="emit('locate')">
                   Use my location
@@ -197,7 +201,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
                   :class="{ primary: !canLocate }"
                   @click="emit('setPosition')"
                 >
-                  Tap my spot
+                  {{ Tap }} my spot
                 </button>
               </div>
               <p class="muted">Then <strong>Walk mode</strong> moves you along as you walk.</p>
@@ -250,7 +254,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <button class="ui-button primary" @click="emit('close')">Done</button>
         </div>
 
-        <p v-if="card === 0" class="license muted">
+        <!-- On every card, so the dialog keeps its height from card to card. -->
+        <p class="license muted">
           Free software under the AGPL-3.0-or-later.
           <a :href="sourceUrl" target="_blank" rel="noopener">Source code</a>
         </p>
@@ -356,6 +361,12 @@ p {
   min-height: 12rem;
   text-align: center;
   touch-action: pan-y;
+}
+/* Narrow screens wrap more: as high as the highest card, so the buttons below stay put. */
+@media (max-width: 700px) and (min-height: 600px) {
+  .card {
+    min-height: 15rem;
+  }
 }
 .card .title {
   font-size: var(--text-xl);

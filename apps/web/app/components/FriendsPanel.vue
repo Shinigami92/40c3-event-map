@@ -58,7 +58,7 @@ const sorted = computed(() =>
       </ul>
     </div>
     <p v-else-if="hasIdentity" class="muted empty">
-      No friends yet. Meet one and tap “Add a friend”.<template v-if="simulated">
+      No friends yet. Meet one and choose “Add a friend”.<template v-if="simulated">
         In development, the simulator adds simulated friends.</template
       >
     </p>

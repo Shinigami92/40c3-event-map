@@ -36,6 +36,7 @@ defineEmits<{
   locationUpdates: [on: boolean];
 }>();
 
+const { Tap } = useTapWord();
 const STEPS = [2, 5, 10, 20, 50];
 const age = computed(() => {
   const minutes = Math.floor(
@@ -98,7 +99,7 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
     </p>
     <div class="actions">
       <button class="primary" @click="$emit('move')">
-        <IconTap aria-hidden="true" /><span>Tap new spot</span>
+        <IconTap aria-hidden="true" /><span>{{ Tap }} new spot</span>
       </button>
       <button
         title="The view follows you: it turns with the compass and your steps move your position. The phone asks for access to motion sensors."

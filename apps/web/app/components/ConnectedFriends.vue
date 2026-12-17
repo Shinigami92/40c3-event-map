@@ -116,7 +116,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             >
               <p>
                 Compare this safety number with {{ entry.name }}, in person. It must be the same on
-                both phones.
+                both devices.
               </p>
               <ol class="safety" aria-label="Safety number">
                 <li v-for="(group, i) in details.safetyNumber" :key="i">{{ group }}</li>
@@ -176,7 +176,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               Show me where {{ entry.name }} is
             </label>
             <p v-if="entry.pin?.permissionsSynced === false" class="warn small">
-              Saved on this phone. The server could not be reached; it is updated when it can be.
+              Saved on this device. The server could not be reached; it is updated when it can be.
             </p>
           </fieldset>
           <p class="muted small">

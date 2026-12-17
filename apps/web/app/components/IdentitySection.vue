@@ -90,7 +90,7 @@ async function create() {
             not the server.
           </li>
           <li>
-            If this device's browser data is deleted, or the phone is lost, the identity is gone.
+            If this device's browser data is deleted, or the device is lost, the identity is gone.
             You would create a new one and connect with your friends again.
           </li>
           <li v-if="install.iosBrowser.value">
