@@ -71,11 +71,24 @@ export interface Chunk {
 }
 
 /**
- * The numbers of one motion event in `imu`, in order: time (ms since start), acceleration
- * with gravity along the device's x, y, z (m/s²), rotation rate around z, x, y (°/s,
- * the gyroscope: `rotationRate.alpha`, `beta`, `gamma`; null without a gyroscope).
+ * The numbers of one motion event in `imu`, in order: time (ms since start); acceleration
+ * with gravity along the device's x, y, z (m/s²); rotation rate around z, x, y (°/s, the
+ * gyroscope: `rotationRate.alpha`, `beta`, `gamma`); acceleration without gravity along x,
+ * y, z (m/s², `acceleration`: the device's own sensor fusion takes gravity out, cleaner
+ * for the ups and downs of lifts). Null where the device does not report a value.
  */
-export const IMU_FIELDS = ['t', 'ax', 'ay', 'az', 'gAlpha', 'gBeta', 'gGamma'] as const;
+export const IMU_FIELDS = [
+  't',
+  'ax',
+  'ay',
+  'az',
+  'gAlpha',
+  'gBeta',
+  'gGamma',
+  'lx',
+  'ly',
+  'lz',
+] as const;
 
 export interface FieldLog {
   format: typeof FORMAT;

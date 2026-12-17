@@ -88,7 +88,7 @@ Production builds (`pnpm --filter @event-map/web build`) contain no simulator co
 
 ## Field recorder
 
-`pnpm dev:web` (also with `EVENT_MAP_SIMULATOR=0`) has a field recorder for tests in the venue ("Recorder" in the header, "Rec" on phones). It records location fixes, the orientation and compass, the accelerometer and gyroscope (every motion event, about 60 a second) and steps, every position set by hand as the true one, and notes, and keeps the screen on. The phone saves the recording every few seconds; **Send to Mac** stores it in `.cache/field-logs/` of the development machine, **Share** hands it to AirDrop or Files. The logs contain real coordinates: they stay out of git, and production builds contain neither the recorder nor its route (`scripts/check-release.ts` checks). The format is `apps/web/field/log.ts`.
+`pnpm dev:web` (also with `EVENT_MAP_SIMULATOR=0`) has a field recorder for tests in the venue ("Recorder" in the header, "Rec" on phones). It records location fixes, the orientation and compass, the accelerometer (with and without gravity) and gyroscope (every motion event, about 60 a second) and steps, every position set by hand as the true one, and notes, and keeps the screen on. The phone saves the recording every few seconds; **Send to Mac** stores it in `.cache/field-logs/` of the development machine, **Share** hands it to AirDrop or Files. The logs contain real coordinates: they stay out of git, and production builds contain neither the recorder nor its route (`scripts/check-release.ts` checks). The format is `apps/web/field/log.ts`.
 
 ## Server
 

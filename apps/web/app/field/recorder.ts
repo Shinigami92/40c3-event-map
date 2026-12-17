@@ -169,6 +169,7 @@ function createRecorder() {
     const magnitude = Math.hypot(a.x, a.y, a.z);
     motion.push(round(event.timeStamp - t0, 1), round(magnitude, 3));
     const r = event.rotationRate;
+    const l = event.acceleration;
     imu.push(
       round(event.timeStamp - t0, 1),
       round(a.x, 3),
@@ -177,6 +178,9 @@ function createRecorder() {
       round(r?.alpha ?? Number.NaN, 2),
       round(r?.beta ?? Number.NaN, 2),
       round(r?.gamma ?? Number.NaN, 2),
+      round(l?.x ?? Number.NaN, 3),
+      round(l?.y ?? Number.NaN, 3),
+      round(l?.z ?? Number.NaN, 3),
     );
     live.value.motionSamples += 1;
     for (const step of steps.update(event.timeStamp, magnitude)) {
