@@ -11,9 +11,9 @@ import IconSparkles from '~icons/lucide/sparkles';
  * ends with "Show me around" (the tour, `GuidedTour.vue`) or "Done". Nothing is asked for
  * before a tap: the location permission comes with "Use my location".
  *
- * Someone who scans a code on a wall lands here in a browser tab. The first visit outside
- * the installed app therefore starts with installing it (SPEC.md §17): on a phone in this
- * browser or in one that can, on a computer by opening it on the phone.
+ * Someone who scans a code on a wall lands here in a browser tab and wants the map, so the
+ * cards come first. How to install (SPEC.md §17) is a page of its own, reached from the first
+ * card, from the hint under the header and before creating an identity on an iPhone.
  */
 defineProps<{
   eventName: string;
@@ -41,7 +41,7 @@ const computer = computed(() => install.guide.value.kind === 'computer');
 const touch = import.meta.client && window.matchMedia('(pointer: coarse)').matches;
 
 const page = ref<'install' | 'welcome'>(
-  welcome.firstVisit.value && installable.value ? 'install' : 'welcome',
+  welcome.startPage.value === 'install' && installable.value ? 'install' : 'welcome',
 );
 const CARDS = ['welcome', 'map', 'me', 'friends'] as const;
 const card = ref(0);

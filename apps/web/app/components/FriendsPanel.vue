@@ -6,6 +6,8 @@ const props = defineProps<{
   connection: FeedConnectionState | null;
   levelName: (levelId: string) => string;
   time: (at: number) => string;
+  /** Opened to create the identity (from the welcome): go straight to its warning. */
+  createIdentity?: boolean;
 }>();
 defineEmits<{ select: [id: string]; close: []; addFriend: [] }>();
 
@@ -32,7 +34,7 @@ const sorted = computed(() =>
       <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
-    <IdentitySection @add-friend="$emit('addFriend')" />
+    <IdentitySection :confirm-at-once="createIdentity" @add-friend="$emit('addFriend')" />
     <p v-if="connection && connection !== 'connected'" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.

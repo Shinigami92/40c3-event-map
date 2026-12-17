@@ -9,10 +9,20 @@ const identity = useIdentity();
 const install = useInstall();
 /** On iOS in Safari: the user chose to create the identity here anyway. */
 const createInBrowser = ref(false);
+const props = defineProps<{
+  /** The user already asked to create an identity (on the welcome): skip the introduction. */
+  confirmAtOnce?: boolean;
+}>();
 const emit = defineEmits<{ addFriend: [] }>();
 const privacy = usePrivacyScreen();
-const confirming = ref(false);
+/** The no-recovery warning, the last step before the identity is created. */
+const confirming = ref(props.confirmAtOnce && !install.iosBrowser.value);
 const acknowledged = ref(false);
+
+function cancel() {
+  confirming.value = false;
+  createInBrowser.value = false;
+}
 
 async function create() {
   if (!acknowledged.value) return;
@@ -56,7 +66,8 @@ async function create() {
           >. Install the app, open it from your Home Screen and create your identity there.
         </p>
         <InstallGuide />
-        <button class="link" @click="createInBrowser = true">
+        <!-- They read why not and chose to: straight to the warning, without the introduction. -->
+        <button class="link" @click="createInBrowser = confirming = true">
           Create it in {{ install.browser }} anyway
         </button>
       </template>
@@ -82,9 +93,11 @@ async function create() {
             If this device's browser data is deleted, or the phone is lost, the identity is gone.
             You would create a new one and connect with your friends again.
           </li>
-          <li>
-            On iPhone, add this app to your home screen first: Safari may delete data of websites
-            you have not used for a while.
+          <li v-if="install.iosBrowser.value">
+            It is kept in {{ install.browser
+            }}<template v-if="install.platform.browser === 'safari'"
+              >, which may delete it after a few weeks without use</template
+            >. The Home Screen app would have its own, separate identity.
           </li>
         </ul>
         <button class="link" @click="privacy.show">What the server learns about you</button>
@@ -95,7 +108,7 @@ async function create() {
         </label>
         <div class="actions">
           <button class="primary" :disabled="!acknowledged" @click="create">Create identity</button>
-          <button @click="confirming = false">Cancel</button>
+          <button @click="cancel">Cancel</button>
         </div>
       </div>
     </template>

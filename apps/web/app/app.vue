@@ -8,6 +8,7 @@ import IconRecord from '~icons/lucide/circle-dot';
 // Not a compass: the needle below already shows north.
 import IconFollow from '~icons/lucide/navigation';
 import IconInfo from '~icons/lucide/info';
+import IconInstall from '~icons/lucide/smartphone';
 import IconLayers from '~icons/lucide/layers';
 import IconLabels from '~icons/lucide/case-sensitive';
 import IconPin from '~icons/lucide/map-pin';
@@ -227,9 +228,18 @@ async function welcomeLocate() {
   if ((await placeFromDeviceLocation()) && !deviceLocation.tracking.value) startLocationUpdates();
 }
 /** From the welcome: the identity is created in the Friends panel, after its warning. */
+const createIdentityAsked = ref(false);
 function welcomeCreateIdentity() {
   welcome.hide();
+  createIdentityAsked.value = true;
   if (!friendsPanelOpen.value) togglePanel('friends');
+}
+/** Phones and tablets in a browser tab: a hint to install the app, until closed. */
+const install = useInstall();
+const installHint = useInstallHint();
+function installFromHint() {
+  if (install.canPrompt.value) void install.prompt();
+  else welcome.showInstall();
 }
 /** An invitation link the app was opened with (SPEC.md §10, "Scanner and URL rules"). */
 const openedLink = shallowRef<ScannedLink | null>(null);
@@ -992,6 +1002,9 @@ const cardOpen = computed(
     ),
 );
 watch(cardOpen, () => (levelsOpenOverCard.value = false));
+watch(friendsPanelOpen, (open) => {
+  if (!open) createIdentityAsked.value = false;
+});
 const sidePanelOpen = computed(() => Object.values(sidePanels).some((open) => open.value));
 // Where they would overlap, whichever opens last closes the other (sidePanelOpen first: a
 // panel and a card opened in the same tick keep the card, like an event chosen in the list).
@@ -1418,6 +1431,20 @@ onMounted(async () => {
         </Teleport>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
       </header>
+      <p
+        v-if="installHint.shown.value && !sidePanelOpen && !routeTarget && !placing"
+        class="panel install-hint"
+        role="note"
+      >
+        <IconInstall class="icon" aria-hidden="true" />
+        <span class="text">Install for full screen and offline use.</span>
+        <button class="ui-button" @click="installFromHint">
+          {{ install.canPrompt.value ? 'Install' : 'How' }}
+        </button>
+        <button class="dismiss" aria-label="Hide the install hint" @click="installHint.hide">
+          ×
+        </button>
+      </p>
       <RouteBar
         v-if="routeTarget && routeResult"
         class="panel route-panel"
@@ -1458,6 +1485,7 @@ onMounted(async () => {
         :connection="friends.connection.value"
         :level-name="levelName"
         :time="friendTime"
+        :create-identity="createIdentityAsked"
         @select="showFriend"
         @close="friendsPanelOpen = false"
         @add-friend="addFriendOpen = true"
@@ -2228,6 +2256,37 @@ body,
 }
 .chip.sim {
   border-color: color-mix(in srgb, var(--color-sim) 60%, transparent);
+}
+.install-hint {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding-block: 0.3rem;
+  font-size: var(--text-md);
+}
+.install-hint .icon {
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  opacity: 0.8;
+}
+.install-hint .text {
+  flex: 1;
+  min-width: 0;
+}
+.install-hint .ui-button {
+  flex: none;
+  padding-block: 0.2rem;
+}
+.install-hint .dismiss {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-xl);
+  cursor: pointer;
 }
 .route-panel {
   width: min(26rem, 100%);
