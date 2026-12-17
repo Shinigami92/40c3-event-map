@@ -180,7 +180,17 @@ function welcomeSetPosition() {
   welcome.hide();
   startPlacing();
 }
-/** From the welcome in the freshly installed app: the identity belongs there. */
+/**
+ * "Use my location" on the welcome: places the position from the phone's location and keeps
+ * it updated while the app is open. When the location is unusable the placing bar stays,
+ * saying why, so the user taps instead.
+ */
+async function welcomeLocate() {
+  welcome.hide();
+  startPlacing();
+  if ((await placeFromDeviceLocation()) && !deviceLocation.tracking.value) startLocationUpdates();
+}
+/** From the welcome: the identity is created in the Friends panel, after its warning. */
 function welcomeCreateIdentity() {
   welcome.hide();
   if (!friendsPanelOpen.value) togglePanel('friends');
@@ -564,17 +574,17 @@ function placeOwn(
   }
 }
 
-/** Sets the own position from the device's location, on the floor shown. */
-async function placeFromDeviceLocation() {
+/** Sets the own position from the device's location, on the floor shown; true when it did. */
+async function placeFromDeviceLocation(): Promise<boolean> {
   const level = levelId.value;
   const venue = model.value;
-  if (!level || !venue) return;
+  if (!level || !venue) return false;
   locationMessage.value = null;
   const result = await deviceLocation.locate();
-  if (!placing.value) return; // Cancelled while locating.
+  if (!placing.value) return false; // Cancelled while locating.
   if (!result.ok) {
     locationMessage.value = locationFailure(result);
-    return;
+    return false;
   }
   placing.value = false;
   const onFloor = venue.floors.some(
@@ -583,6 +593,7 @@ async function placeFromDeviceLocation() {
   placeOwn(level, result.point, onFloor, { accuracyMeters: result.accuracyMeters });
   await nextTick();
   viewer.value?.focusOn(level, result.point);
+  return true;
 }
 
 /** Keeps moving the own position with the device's location, while the app is open. */
@@ -1493,8 +1504,10 @@ onMounted(async () => {
     <WelcomeDialog
       v-if="welcome.open.value"
       :event-name="EVENT_ID.toUpperCase()"
+      :can-locate="deviceLocation.available.value"
       @close="welcome.hide"
       @set-position="welcomeSetPosition"
+      @locate="welcomeLocate"
       @create-identity="welcomeCreateIdentity"
       @tour="welcomeTour"
     />

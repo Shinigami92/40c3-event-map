@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import IconCalendar from '~icons/lucide/calendar-days';
 import IconMap from '~icons/lucide/map';
 import IconPin from '~icons/lucide/map-pin';
 import IconShield from '~icons/lucide/shield';
@@ -7,16 +6,27 @@ import IconSparkles from '~icons/lucide/sparkles';
 
 /*
  * What the app is and how to use it (first visit, and the ⓘ button): a few short cards, one
- * idea each, that end with "Set my position", "Show me around" (the tour, `GuidedTour.vue`)
- * or "Look around first". Asks for nothing: sensor permissions are only requested when a
- * feature needs them.
+ * idea each, only what is not obvious from the screen. The position and friends cards act
+ * directly (use the phone's location, tap the own spot, create an identity); the last card
+ * ends with "Show me around" (the tour, `GuidedTour.vue`) or "Done". Nothing is asked for
+ * before a tap: the location permission comes with "Use my location".
  *
  * Someone who scans a code on a wall lands here in a browser tab. The first visit outside
  * the installed app therefore starts with installing it (SPEC.md §17): on a phone in this
  * browser or in one that can, on a computer by opening it on the phone.
  */
-defineProps<{ eventName: string }>();
-const emit = defineEmits<{ close: []; setPosition: []; createIdentity: []; tour: [] }>();
+defineProps<{
+  eventName: string;
+  /** The phone's location can be used on this map (it has a geographic origin). */
+  canLocate: boolean;
+}>();
+const emit = defineEmits<{
+  close: [];
+  setPosition: [];
+  locate: [];
+  createIdentity: [];
+  tour: [];
+}>();
 const privacy = usePrivacyScreen();
 const install = useInstall();
 const sourceUrl = useRuntimeConfig().public.sourceUrl;
@@ -33,7 +43,7 @@ const touch = import.meta.client && window.matchMedia('(pointer: coarse)').match
 const page = ref<'install' | 'welcome'>(
   welcome.firstVisit.value && installable.value ? 'install' : 'welcome',
 );
-const CARDS = ['welcome', 'map', 'talks', 'me', 'friends'] as const;
+const CARDS = ['welcome', 'map', 'me', 'friends'] as const;
 const card = ref(0);
 const last = computed(() => card.value === CARDS.length - 1);
 /** Which way the cards slide: forward moves the next one in from the right. */
@@ -159,32 +169,39 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
             <template v-else-if="CARDS[card] === 'map'">
               <IconMap class="hero" aria-hidden="true" />
-              <strong id="welcome-title" class="title">Move around the map</strong>
-              <p v-if="touch">
-                Drag to move, pinch to zoom, twist to turn, and slide two fingers up or down to
-                tilt.
-              </p>
-              <p v-else>
-                Drag to move, scroll to zoom, and drag with the right button to turn and tilt.
-              </p>
-              <p class="muted">The buttons on the right change the floor.</p>
-            </template>
-
-            <template v-else-if="CARDS[card] === 'talks'">
-              <IconCalendar class="hero" aria-hidden="true" />
-              <strong id="welcome-title" class="title">What's on</strong>
-              <p>
-                <strong>Talks</strong> (<strong>Schedule</strong> on wide screens) lists what is on,
-                day by day. Tap a talk to see its room and the way there.
+              <strong id="welcome-title" class="title">Floors and view</strong>
+              <p>The buttons on the right switch between the floors.</p>
+              <p class="muted">
+                {{
+                  touch
+                    ? 'Slide two fingers up or down to tilt the view.'
+                    : 'Drag with the right mouse button to turn and tilt the view.'
+                }}
               </p>
             </template>
 
             <template v-else-if="CARDS[card] === 'me'">
               <IconPin class="hero" aria-hidden="true" />
               <strong id="welcome-title" class="title">Where you are</strong>
-              <p>
-                Indoors, phones rarely know where they are. So with <strong>Me</strong> you tap your
-                spot on the map, and <strong>Follow my steps</strong> moves you along as you walk.
+              <p v-if="canLocate">
+                Your phone can put you on the map and keep you there while the app is open. Indoors
+                it is often too imprecise: then tap your spot instead.
+              </p>
+              <p v-else>Tap your spot on the map; later, <strong>Me</strong> moves it.</p>
+              <div class="choices">
+                <button v-if="canLocate" class="ui-button primary" @click="emit('locate')">
+                  Use my location
+                </button>
+                <button
+                  class="ui-button"
+                  :class="{ primary: !canLocate }"
+                  @click="emit('setPosition')"
+                >
+                  Tap my spot
+                </button>
+              </div>
+              <p class="muted">
+                Then <strong>Follow my steps</strong> moves you along as you walk.
               </p>
             </template>
 
@@ -192,6 +209,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <IconShield class="hero" aria-hidden="true" />
               <strong id="welcome-title" class="title">Friends, privately</strong>
               <p>Add friends in person with a code. Seeing each other on the map comes later.</p>
+              <template v-if="identity.state.value === 'none'">
+                <p v-if="install.iosBrowser.value" class="muted">
+                  On iPhone, create your identity in the installed app, so it is kept.
+                  <button class="link" @click="showPage('install')">How to install</button>
+                </p>
+                <div v-else class="choices">
+                  <button class="ui-button primary" @click="emit('createIdentity')">
+                    Create my identity
+                  </button>
+                </div>
+              </template>
               <p class="muted">
                 Your position stays on this device. No analytics, no trackers.
                 <button class="link" @click="privacy.show">What the server and friends see</button>
@@ -218,9 +246,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <button class="ui-button primary" @click="goTo(card + 1)">Next</button>
         </div>
         <div v-else class="actions">
-          <button class="ui-button primary" @click="emit('setPosition')">Set my position</button>
           <button class="ui-button" @click="emit('tour')">Show me around</button>
-          <button class="ui-button" @click="emit('close')">Look around first</button>
+          <span class="grow" />
+          <button v-if="card > 0" class="ui-button" @click="goTo(card - 1)">Back</button>
+          <button class="ui-button primary" @click="emit('close')">Done</button>
         </div>
 
         <p v-if="card === 0" class="license muted">
@@ -246,7 +275,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   box-sizing: border-box;
   width: min(100%, 440px);
   max-height: calc(100% - 1.5rem);
-  overflow: auto;
+  overflow: hidden auto; /* the cards slide in sideways */
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
@@ -369,6 +398,12 @@ p {
 }
 .grow {
   flex: 1;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
 }
 .card-forward-enter-active,
 .card-forward-leave-active,
