@@ -51,28 +51,21 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
   <section class="own">
     <h2>Your position</h2>
     <p class="source">
-      <template v-if="position.source === 'steps'">
-        <span class="tag">moved by your steps</span>
-        since you set it {{ age }}
-      </template>
-      <template v-else-if="position.source === 'location'">
-        <span class="tag">from your phone's location</span>
-        {{ age }}
-      </template>
-      <template v-else>
-        <span class="tag">set manually</span>
-        {{ age }}
-      </template>
+      <span class="tag">{{
+        position.source === 'steps'
+          ? 'moved by your steps'
+          : position.source === 'location'
+            ? "from your phone's location"
+            : 'set manually'
+      }}</span>
+      <span v-if="locationUpdates" class="tag live">live</span>
+      {{ position.source === 'steps' ? `set ${age}` : age }} · only on this device
     </p>
-    <dl>
-      <dt>Level</dt>
-      <dd>{{ levelName }}</dd>
-      <template v-if="nearName">
-        <dt>Near</dt>
-        <dd>{{ nearName }}</dd>
-      </template>
-      <dt>Accuracy</dt>
-      <dd class="accuracy">
+    <div class="facts">
+      <p class="where">
+        <strong>{{ levelName }}</strong><template v-if="nearName"> · near {{ nearName }}</template>
+      </p>
+      <span class="accuracy" role="group" aria-label="Accuracy">
         <button
           :disabled="smaller === undefined"
           aria-label="More precise"
@@ -80,7 +73,7 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         >
           −
         </button>
-        ± {{ Math.round(position.accuracyMeters) }} m
+        <span class="value">±&nbsp;{{ Math.round(position.accuracyMeters) }}&nbsp;m</span>
         <button
           :disabled="larger === undefined"
           aria-label="Less precise"
@@ -88,21 +81,18 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         >
           +
         </button>
-      </dd>
-    </dl>
-    <p v-if="locationUpdates" class="live">
-      Updating from your phone's location while the app is open.
-    </p>
+      </span>
+    </div>
     <p v-if="locationNote" class="note-line">{{ locationNote }}</p>
     <p v-if="outdated" class="warning">
-      Set a while ago. Are you still here? Others would see an old position.
+      Set a while ago: others would see an old position.
+      <button class="inline" @click="$emit('confirm')">I'm still here</button>
     </p>
     <p v-if="offFloor" class="warning">
-      This spot is outside the mapped floor area. Floors in this development map are approximate, so
-      this may still be right.
+      Outside the mapped floor area. Floors in this map are approximate, so it may still be right.
     </p>
     <div class="actions">
-      <button class="primary" @click="$emit('move')">Move</button>
+      <button class="primary" @click="$emit('move')">Tap new spot</button>
       <button
         title="Uses the compass and counts your steps; the phone asks for access to motion sensors"
         @click="$emit('follow')"
@@ -116,48 +106,60 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
         title="Moves your position with your phone's location while the app is open. Indoors it is often too imprecise; uses more battery."
         @click="$emit('locationUpdates', !locationUpdates)"
       >
-        {{ locationUpdates ? 'Stop location updates' : 'Keep updating from my location' }}
+        {{ locationUpdates ? 'Stop live location' : 'Live location' }}
       </button>
-      <button v-if="outdated" @click="$emit('confirm')">I'm still here</button>
-      <button @click="$emit('clear')">Remove</button>
+      <button @click="$emit('clear')">Forget position</button>
     </div>
-    <p class="note">Stays on this device. Sharing with friends comes later.</p>
   </section>
 </template>
 
 <style scoped>
 h2 {
-  margin: 0 1.5rem 0.2rem 0;
-  font-size: 1.1rem;
+  margin: 0 1.5rem 0.15rem 0;
+  font-size: 1.05rem;
+}
+p {
+  margin: 0;
 }
 .source {
-  margin: 0 0 0.5rem;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   opacity: 0.85;
 }
 .tag {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 600;
   text-transform: uppercase;
   border-radius: calc(4px * var(--rounding));
   padding: 0.05rem 0.35rem;
-  margin-right: 0.3rem;
+  margin-right: 0.25rem;
   background: #2b8cff;
   color: #fff;
 }
-dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.25rem 0.75rem;
-  margin: 0 0 0.5rem;
-  font-size: 0.9rem;
+.tag.live {
+  background: transparent;
+  border: 1px solid #2b8cff;
+  color: #8ec5ff;
+}
+.facts {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+  font-size: 0.9rem;
 }
-dt {
-  opacity: 0.6;
+.where {
+  min-width: 0;
 }
-dd {
-  margin: 0;
+.accuracy {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+.accuracy .value {
+  min-width: 3.2rem;
+  text-align: center;
 }
 .accuracy button {
   width: 1.8rem;
@@ -169,19 +171,44 @@ dd {
   font: inherit;
   cursor: pointer;
 }
+/* Touch screens make buttons 2.75rem high; keep these square. */
+@media (pointer: coarse) {
+  .accuracy button {
+    width: 2.75rem;
+  }
+}
 .accuracy button:disabled {
   opacity: 0.3;
   cursor: default;
 }
-.warning {
-  margin: 0 0 0.5rem;
+.warning,
+.note-line {
+  margin-bottom: 0.5rem;
   font-size: 0.85rem;
+}
+.warning {
   color: #f4c84a;
 }
+.note-line {
+  opacity: 0.8;
+}
+.inline {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* Two equal columns; an odd last button takes the whole row. */
 .actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 0.4rem;
+}
+.actions button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 .actions button {
   border: 1px solid rgb(255 255 255 / 0.2);
@@ -190,32 +217,16 @@ dd {
   font: inherit;
   font-size: 0.9rem;
   border-radius: calc(6px * var(--rounding));
-  padding: 0.35rem 0.8rem;
+  padding: 0.35rem 0.5rem;
   cursor: pointer;
 }
 .actions button.on {
   border-color: #2b8cff;
   color: #8ec5ff;
 }
-.live,
-.note-line {
-  margin: 0 0 0.5rem;
-  font-size: 0.85rem;
-}
-.live {
-  color: #8ec5ff;
-}
-.note-line {
-  opacity: 0.8;
-}
 .actions .primary {
   background: #2b8cff;
   border-color: transparent;
   color: #fff;
-}
-.note {
-  margin: 0.5rem 0 0;
-  font-size: 0.75rem;
-  opacity: 0.6;
 }
 </style>

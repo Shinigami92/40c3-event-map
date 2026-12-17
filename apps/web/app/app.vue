@@ -1500,7 +1500,7 @@ onMounted(async () => {
         <span>
           {{ followHint }}
           <template v-if="stepsAvailable && walkWithSteps">
-            Walking moves your marker; correct it with Move if it drifts.
+            Walking moves your marker; if it drifts, exit and use "Tap new spot".
           </template>
         </span>
         <button class="dismiss" aria-label="Hide this tip" @click="closeFollowTip">×</button>
