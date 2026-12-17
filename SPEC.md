@@ -329,6 +329,8 @@ Implementation status, layout: the view fits what it shows into the part of the 
 
 Implementation status, search: "Search" (or the `/` key) looks through friends, places and talks at once. Places match by name, group or slug; names that start with the words come first ("hall 1" lists Hall 1 and its parts before Hall 10), then names in which every word starts a word, then other matches, and of several places with the same name on a floor one is listed. Choosing a result (Enter chooses the first) shows it on the map with its card. The schedule keeps its own search, which lists every matching talk.
 
+Implementation status, colours and font sizes: `apps/web/app/assets/tokens.css` names them as CSS variables (`--color-…`, `--tint-…`, `--text-…`), and components use no literal values. One red means danger (text and borders), one means "now"; main actions, "Route here" included, share one blue, and cyan is the route. Lighter shades are mixed from the named colour (`color-mix`). The QR code stays black on white, and the 3D scene keeps its own palette, which the variables repeat where the page shows the same thing.
+
 #### Follow view
 
 - A button in the level bar switches to a third-person view: the camera is behind and above the own position and looks the way the user looks. It shows the own position's floor and follows it when the position moves. Pinch or the mouse wheel changes the distance; dragging up or down tilts the camera between 10° above the horizon (to see far ahead) and 75° (looking down). A one-finger drag locks to its main direction after 8 px, so turning and tilting do not mix.

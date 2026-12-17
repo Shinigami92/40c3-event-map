@@ -140,7 +140,7 @@ async function run(id: string, action: 'send' | 'share' | 'remove') {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 header {
   display: flex;
@@ -148,18 +148,18 @@ header {
   gap: 0.5rem;
 }
 .dev {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   padding: 0.05rem 0.35rem;
   border-radius: calc(4px * var(--rounding));
-  background: rgb(167 139 250 / 0.2);
-  color: #c4b5fd;
+  background: color-mix(in srgb, var(--color-sim) 20%, transparent);
+  color: var(--color-sim-text);
 }
 .close {
   margin-left: auto;
   border: 0;
   background: none;
   color: inherit;
-  font-size: 1.2rem;
+  font-size: var(--text-xl);
   cursor: pointer;
 }
 p {
@@ -169,7 +169,7 @@ p {
   opacity: 0.75;
 }
 .warn {
-  color: #f4c84a;
+  color: var(--color-warn);
 }
 .rec {
   display: flex;
@@ -181,7 +181,7 @@ p {
   width: 0.6rem;
   height: 0.6rem;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--color-now);
 }
 dl {
   display: grid;
@@ -205,8 +205,8 @@ dd {
   font: inherit;
   padding: 0.3rem 0.45rem;
   border-radius: calc(6px * var(--rounding));
-  border: 1px solid rgb(255 255 255 / 0.2);
-  background: rgb(0 0 0 / 0.25);
+  border: 1px solid var(--tint-4);
+  background: var(--color-well);
   color: inherit;
 }
 .field > .ui-button {
@@ -225,7 +225,7 @@ li {
 }
 .id {
   font-family: ui-monospace, monospace;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .actions {
   display: flex;
@@ -233,6 +233,6 @@ li {
   gap: 0.35rem;
 }
 .small {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 </style>

@@ -169,8 +169,8 @@ function describe(step: RouteStep, isLast: boolean, brief = false): string {
   width: 1.9rem;
   height: 1.9rem;
   border-radius: 50%;
-  background: #22d3ee;
-  color: #10131a;
+  background: var(--color-route);
+  color: var(--color-ink);
   font-weight: 700;
   flex: none;
 }
@@ -185,14 +185,14 @@ function describe(step: RouteStep, isLast: boolean, brief = false): string {
   white-space: nowrap;
 }
 .numbers {
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   opacity: 0.8;
 }
 .close {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 .options {
@@ -200,7 +200,7 @@ function describe(step: RouteStep, isLast: boolean, brief = false): string {
   flex-wrap: wrap;
   gap: 0.3rem 0.9rem;
   margin-top: 0.35rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 .options label {
   display: flex;
@@ -210,12 +210,12 @@ function describe(step: RouteStep, isLast: boolean, brief = false): string {
 }
 details {
   margin-top: 0.35rem;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 summary {
   cursor: pointer;
-  color: rgb(232 232 236 / 0.8);
-  font-size: 0.85rem;
+  color: color-mix(in srgb, var(--color-text) 80%, transparent);
+  font-size: var(--text-md);
 }
 ol {
   margin: 0.25rem 0 0;
@@ -239,30 +239,30 @@ li button {
   }
 }
 summary .next {
-  color: #fff;
+  color: var(--color-white);
 }
 summary .more {
   white-space: nowrap;
 }
 .error {
   margin: 0.35rem 0 0;
-  font-size: 0.85rem;
-  color: #ff8a80;
+  font-size: var(--text-md);
+  color: var(--color-danger);
 }
 .end {
   margin-top: 0.45rem;
-  border: 1px solid rgb(255 255 255 / 0.25);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   border-radius: calc(6px * var(--rounding));
   padding: 0.3rem 0.7rem;
   cursor: pointer;
 }
 .note {
   margin: 0.35rem 0 0;
-  font-size: 0.75rem;
-  color: #f4c84a;
+  font-size: var(--text-xs);
+  color: var(--color-warn);
 }
 </style>

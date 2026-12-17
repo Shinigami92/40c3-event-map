@@ -199,7 +199,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
 
 <style scoped>
 .connected {
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 ul {
   list-style: none;
@@ -218,7 +218,7 @@ ul {
   padding: 0.35rem 0.4rem;
   border: 0;
   border-radius: calc(6px * var(--rounding));
-  background: rgb(255 255 255 / 0.04);
+  background: var(--tint-1);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -228,21 +228,21 @@ ul {
   font-weight: 600;
 }
 .status {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.85;
 }
 .status.verified {
-  color: #7ee0a1;
+  color: var(--color-ok);
 }
 .status.unverified,
 .status.awaiting-their-check,
 .status.pending,
 .status.unknown {
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .status.key-changed,
 .status.ended {
-  color: #ff8a8a;
+  color: var(--color-danger);
 }
 .details {
   display: flex;
@@ -262,24 +262,24 @@ p {
   grid-template-columns: repeat(4, auto);
   gap: 0.2rem 0.7rem;
   font-family: ui-monospace, monospace;
-  font-size: 1rem;
+  font-size: var(--text-lg);
 }
 .fingerprint {
   font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   word-spacing: 0.2em;
 }
 .muted {
   opacity: 0.7;
 }
 .small {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 .danger {
-  color: #ff8a8a;
+  color: var(--color-danger);
 }
 .warn {
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .permissions {
   display: flex;
@@ -288,12 +288,12 @@ p {
   min-width: 0;
   margin: 0;
   padding: 0.4rem 0.5rem 0.5rem;
-  border: 1px solid rgb(255 255 255 / 0.12);
+  border: 1px solid var(--tint-2);
   border-radius: calc(6px * var(--rounding));
   align-self: stretch;
 }
 .permissions legend {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   opacity: 0.75;
   padding: 0 0.25rem;
 }
@@ -311,8 +311,8 @@ p {
   flex: 1;
   font: inherit;
   color: inherit;
-  background: rgb(255 255 255 / 0.06);
-  border: 1px solid rgb(255 255 255 / 0.2);
+  background: var(--tint-1);
+  border: 1px solid var(--tint-4);
   border-radius: calc(6px * var(--rounding));
   padding: 0.1rem 0.25rem;
 }

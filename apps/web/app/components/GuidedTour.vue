@@ -156,14 +156,14 @@ onUnmounted(() => {
 .dim {
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 0.6);
+  background: var(--color-backdrop);
 }
 .spot {
   position: absolute;
   border-radius: calc(10px * var(--rounding));
   box-shadow:
-    0 0 0 2px #9cc6ef,
-    0 0 0 100vmax rgb(0 0 0 / 0.6);
+    0 0 0 2px var(--color-link),
+    0 0 0 100vmax var(--color-backdrop);
   pointer-events: none;
   transition:
     top 0.25s ease,
@@ -180,9 +180,9 @@ onUnmounted(() => {
   gap: 0.5rem;
   padding: 0.75rem 0.85rem;
   border-radius: calc(10px * var(--rounding));
-  background: #1c1f27;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  font-size: 0.9rem;
+  background: var(--color-surface);
+  border: 1px solid var(--tint-3);
+  font-size: var(--text-base);
   line-height: 1.4;
   outline: none;
   transition:
@@ -196,7 +196,7 @@ header {
   gap: 0.5rem;
 }
 .count {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.6;
 }
 p {

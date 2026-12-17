@@ -170,20 +170,20 @@ input {
   font: inherit;
   padding: 0.4rem 0.6rem;
   border-radius: calc(6px * var(--rounding));
-  border: 1px solid rgb(255 255 255 / 0.15);
-  background: rgb(0 0 0 / 0.25);
+  border: 1px solid var(--tint-3);
+  background: var(--color-well);
   color: inherit;
 }
 .close {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 .hint {
   margin: 0.5rem 0 0.15rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   opacity: 0.75;
 }
 .results {
@@ -193,7 +193,7 @@ input {
 }
 h3 {
   margin: 0.5rem 0 0.15rem;
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -223,7 +223,7 @@ ul {
 }
 @media (hover: hover) {
   .row:hover {
-    background: rgb(255 255 255 / 0.06);
+    background: var(--tint-1);
   }
 }
 .text {
@@ -234,7 +234,7 @@ ul {
   font-weight: 500;
 }
 .detail {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.65;
 }
 .swatch {
@@ -248,15 +248,15 @@ ul {
 }
 .hidden .swatch {
   background: transparent !important;
-  border: 1px solid rgb(255 255 255 / 0.3);
+  border: 1px solid var(--tint-5);
 }
 .more {
   border: 0;
   padding: 0.3rem 0.4rem;
   background: none;
-  color: #9cc6ef;
+  color: var(--color-link);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   cursor: pointer;
 }
 </style>

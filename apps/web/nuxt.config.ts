@@ -31,6 +31,8 @@ export default defineNuxtConfig({
       },
     },
   },
+  // Colours and font sizes, as CSS variables for every component.
+  css: ['~/assets/tokens.css'],
   typescript: { strict: true },
   // No inline import map: every inline script needs a hash in the Content Security Policy
   // (modules/security-headers.ts), and this one is not needed.

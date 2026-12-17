@@ -319,7 +319,7 @@ const failures: Record<FlowFailure, string> = {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.55);
+  background: var(--color-backdrop);
   padding: env(safe-area-inset-top) 0.75rem env(safe-area-inset-bottom);
 }
 .dialog {
@@ -333,9 +333,9 @@ const failures: Record<FlowFailure, string> = {
   gap: 0.6rem;
   padding: 0.9rem 1rem 1rem;
   border-radius: calc(12px * var(--rounding));
-  background: #1c1f27;
-  border: 1px solid rgb(255 255 255 / 0.1);
-  font-size: 0.9rem;
+  background: var(--color-surface);
+  border: 1px solid var(--tint-2);
+  font-size: var(--text-base);
 }
 header {
   display: flex;
@@ -346,7 +346,7 @@ header {
   border: 0;
   background: none;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 p {
@@ -373,16 +373,16 @@ input {
   flex: 1;
   min-width: 0;
   font: inherit;
-  font-size: 1rem;
+  font-size: var(--text-lg);
   color: inherit;
-  background: rgb(255 255 255 / 0.06);
-  border: 1px solid rgb(255 255 255 / 0.2);
+  background: var(--tint-1);
+  border: 1px solid var(--tint-4);
   border-radius: calc(6px * var(--rounding));
   padding: 0.4rem 0.55rem;
 }
 .code {
   font-family: ui-monospace, monospace;
-  font-size: 1.6rem;
+  font-size: var(--text-3xl);
   letter-spacing: 0.08em;
   text-align: center;
 }
@@ -394,16 +394,16 @@ input {
   opacity: 0.75;
 }
 .small {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .ok {
-  color: #7ee0a1;
+  color: var(--color-ok);
 }
 .warn {
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .danger {
-  color: #ff8a8a;
+  color: var(--color-danger);
   font-weight: 600;
 }
 .ui-link {

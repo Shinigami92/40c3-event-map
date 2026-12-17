@@ -217,8 +217,8 @@ async function forgetHere() {
   flex-direction: column;
   gap: 0.4rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
-  font-size: 0.85rem;
+  border-bottom: 1px solid var(--tint-2);
+  font-size: var(--text-md);
 }
 p {
   margin: 0;
@@ -234,13 +234,13 @@ ul {
   opacity: 0.7;
 }
 .small {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
 }
 .warn {
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .ok {
-  color: #7ee0a1;
+  color: var(--color-ok);
 }
 .status {
   display: flex;
@@ -254,7 +254,7 @@ ul {
   gap: 0.45rem;
   padding: 0.5rem;
   border-radius: calc(8px * var(--rounding));
-  background: rgb(255 255 255 / 0.05);
+  background: var(--tint-1);
 }
 label {
   display: flex;
@@ -268,7 +268,7 @@ label {
   gap: 0.5rem;
 }
 button {
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -277,9 +277,9 @@ button {
   cursor: pointer;
 }
 button.primary {
-  background: #6fa8dc;
-  border-color: #6fa8dc;
-  color: #10131a;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-ink);
   font-weight: 600;
   align-self: flex-start;
 }
@@ -295,20 +295,20 @@ button.link {
   opacity: 0.85;
 }
 .danger {
-  color: #ff8a8a;
+  color: var(--color-danger);
 }
 button.danger:not(.link) {
-  border-color: #ff8a8a;
+  border-color: var(--color-danger);
 }
 .danger-zone {
   display: flex;
   margin-top: 0.9rem;
   padding-top: 0.75rem;
-  border-top: 1px solid rgb(255 255 255 / 0.12);
+  border-top: 1px solid var(--tint-2);
 }
 .fingerprint {
   font-family: ui-monospace, monospace;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   letter-spacing: 0.03em;
   word-spacing: 0.2em;
 }

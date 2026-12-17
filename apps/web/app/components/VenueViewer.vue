@@ -793,16 +793,16 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
   left: 0;
   top: 0;
   white-space: nowrap;
-  color: #f4f6fb;
+  color: var(--color-text-bright);
   font-weight: 600;
   line-height: 1.2;
   text-shadow:
-    0 0 3px #10131a,
-    0 0 3px #10131a,
-    0 0 6px #10131a;
+    0 0 3px var(--color-ink),
+    0 0 3px var(--color-ink),
+    0 0 6px var(--color-ink);
 }
 .label.selected {
-  color: #22d3ee;
+  color: var(--color-route);
 }
 .canvas.placing {
   cursor: crosshair;

@@ -217,7 +217,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.55);
+  background: var(--color-backdrop);
   padding: env(safe-area-inset-top) 0.75rem env(safe-area-inset-bottom);
 }
 .dialog {
@@ -230,9 +230,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   gap: 0.6rem;
   padding: 0.9rem 1rem 1rem;
   border-radius: calc(12px * var(--rounding));
-  background: #1c1f27;
-  border: 1px solid rgb(255 255 255 / 0.1);
-  font-size: 0.88rem;
+  background: var(--color-surface);
+  border: 1px solid var(--tint-2);
+  font-size: var(--text-md);
   line-height: 1.4;
   outline: none;
 }
@@ -241,7 +241,7 @@ header {
   top: -0.9rem;
   margin: -0.9rem -1rem 0;
   padding: 0.6rem 1rem 0.4rem;
-  background: #1c1f27;
+  background: var(--color-surface);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -250,7 +250,7 @@ header {
   border: 0;
   background: none;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 p {
@@ -267,11 +267,11 @@ li + li {
 .status {
   padding: 0.5rem 0.6rem;
   border-radius: calc(8px * var(--rounding));
-  background: rgb(255 207 112 / 0.1);
-  border: 1px solid rgb(255 207 112 / 0.3);
+  background: color-mix(in srgb, var(--color-warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warn) 30%, transparent);
 }
 details {
-  border-top: 1px solid rgb(255 255 255 / 0.1);
+  border-top: 1px solid var(--tint-2);
   padding-top: 0.5rem;
 }
 details > :not(summary) {

@@ -50,24 +50,24 @@ const clamp = (at: number) => Math.min(props.max, Math.max(props.min, at));
 }
 input[type='range'] {
   flex: 1;
-  accent-color: #6fa8dc;
+  accent-color: var(--color-primary);
 }
 .days {
   flex-wrap: wrap;
 }
 button {
-  border: 1px solid rgb(255 255 255 / 0.15);
+  border: 1px solid var(--tint-3);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   border-radius: calc(6px * var(--rounding));
   padding: 0.2rem 0.55rem;
   cursor: pointer;
 }
 button.active {
-  background: #6fa8dc;
-  color: #10131a;
+  background: var(--color-primary);
+  color: var(--color-ink);
   border-color: transparent;
 }
 </style>

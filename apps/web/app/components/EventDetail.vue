@@ -63,7 +63,7 @@ const link = computed(() => props.event.url && webUrl(props.event.url));
 <style scoped>
 .event h2 {
   margin: 0.3rem 1.5rem 0.2rem 0;
-  font-size: 1.1rem;
+  font-size: var(--text-xl);
 }
 .subtitle {
   margin: 0 0 0.3rem;
@@ -71,23 +71,23 @@ const link = computed(() => props.event.url && webUrl(props.event.url));
 }
 .when {
   margin: 0 0 0.5rem;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 .now {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   border-radius: calc(4px * var(--rounding));
   padding: 0 0.3rem;
-  background: #e8505b;
-  color: #fff;
+  background: var(--color-now);
+  color: var(--color-white);
 }
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0.15rem 0.75rem;
   margin: 0 0 0.5rem;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 dt {
   opacity: 0.6;
@@ -97,12 +97,12 @@ dd {
 }
 .abstract {
   white-space: pre-line;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   line-height: 1.4;
   margin: 0 0 0.5rem;
 }
 a {
-  color: #8fc1f0;
+  color: var(--color-link);
 }
 @media (pointer: coarse) {
   a {
@@ -117,18 +117,18 @@ a {
   margin: 0 0 0.6rem;
 }
 .actions button {
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   cursor: pointer;
 }
 .actions .route {
-  background: #22d3ee;
-  color: #10131a;
+  background: var(--color-primary);
+  color: var(--color-ink);
   border-color: transparent;
   font-weight: 600;
 }
@@ -142,7 +142,7 @@ a {
 .back {
   color: inherit;
   opacity: 0.7;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 .muted {
   opacity: 0.6;

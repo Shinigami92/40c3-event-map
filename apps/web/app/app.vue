@@ -1544,7 +1544,7 @@ onMounted(async () => {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g :style="{ transform: `rotate(${-mapHeading}deg)` }">
             <text x="12" y="5.8" text-anchor="middle">N</text>
-            <path d="M12 7 15.4 14H8.6z" fill="#f87171" />
+            <path d="M12 7 15.4 14H8.6z" fill="var(--color-now)" />
             <path d="M8.6 14h6.8L12 21.5z" fill="currentColor" opacity="0.6" />
           </g>
         </svg>
@@ -1725,7 +1725,7 @@ onMounted(async () => {
   --rounding: 0;
   /* The app is dark only: scrollbars, checkboxes and selects follow instead of staying light. */
   color-scheme: dark;
-  accent-color: #6fa8dc;
+  accent-color: var(--color-primary);
 }
 html,
 body,
@@ -1734,8 +1734,8 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: system-ui, sans-serif;
-  background: #14161c;
-  color: #e8e8ec;
+  background: var(--color-bg);
+  color: var(--color-text);
 }
 .app {
   position: fixed;
@@ -1773,7 +1773,7 @@ body,
 }
 /* Buttons of the friend and identity screens. */
 .ui-button {
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1782,14 +1782,14 @@ body,
   cursor: pointer;
 }
 .ui-button.primary {
-  background: #6fa8dc;
-  border-color: #6fa8dc;
-  color: #10131a;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-ink);
   font-weight: 600;
 }
 .ui-button.danger {
-  border-color: #ff8a8a;
-  color: #ff8a8a;
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 .ui-button:disabled {
   opacity: 0.45;
@@ -1808,9 +1808,9 @@ body,
 .panel {
   position: absolute;
   box-sizing: border-box;
-  background: rgb(28 31 39 / 0.9);
+  background: color-mix(in srgb, var(--color-surface) 90%, transparent);
   backdrop-filter: blur(6px);
-  border: 1px solid rgb(255 255 255 / 0.08);
+  border: 1px solid var(--tint-2);
   border-radius: calc(10px * var(--rounding));
   padding: 0.5rem 0.75rem;
 }
@@ -1873,7 +1873,7 @@ body,
   flex: none;
 }
 .chip.tool .mode.time {
-  color: #c4b5fd;
+  color: var(--color-sim-text);
   opacity: 1;
 }
 .levels button svg {
@@ -1936,7 +1936,7 @@ body,
     border-radius: calc(10px * var(--rounding));
     padding: 0.2rem 0.1rem;
     min-height: 2.9rem;
-    font-size: 0.68rem;
+    font-size: var(--text-2xs);
     line-height: 1.1;
   }
   .chip.tool .icon {
@@ -1963,46 +1963,46 @@ body,
     position: absolute;
     top: 0.1rem;
     right: 0.15rem;
-    font-size: 0.6rem;
+    font-size: var(--text-2xs);
     font-weight: 700;
     opacity: 1;
     padding: 0 0.2rem;
     border-radius: calc(999px * var(--rounding));
-    background: #ff9f43;
-    color: #10131a;
+    background: var(--color-count);
+    color: var(--color-ink);
   }
   .chip.tool .mode.time {
-    background: #a78bfa;
-    color: #10131a;
+    background: var(--color-sim);
+    color: var(--color-ink);
   }
 }
 .badge {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding: 0.1rem 0.45rem;
   border-radius: calc(999px * var(--rounding));
-  background: rgb(244 180 0 / 0.2);
-  color: #f4c84a;
+  background: color-mix(in srgb, var(--color-warn) 20%, transparent);
+  color: var(--color-warn);
 }
 .chip {
-  border: 1px solid rgb(255 255 255 / 0.15);
+  border: 1px solid var(--tint-3);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   border-radius: calc(999px * var(--rounding));
   padding: 0.2rem 0.65rem;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 .chip.active {
-  background: rgb(111 168 220 / 0.25);
+  background: color-mix(in srgb, var(--color-primary) 25%, transparent);
 }
 .chip .mode {
   opacity: 0.6;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 .legend {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   opacity: 0.75;
 }
 .dot {
@@ -2014,17 +2014,17 @@ body,
   margin-left: 0.3rem;
 }
 .dot.now {
-  background: #e8505b;
+  background: var(--color-now);
 }
 .dot.soon {
-  background: #a78bfa;
+  background: var(--color-soon);
 }
 .error {
-  color: #ff8a80;
+  color: var(--color-danger);
 }
 .small {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .message {
   top: 50%;
@@ -2041,9 +2041,9 @@ body,
   z-index: 1;
   padding: 0.05rem 0.35rem;
   border-radius: calc(4px * var(--rounding));
-  background: rgb(20 22 28 / 0.6);
-  color: rgb(255 255 255 / 0.75);
-  font-size: 0.65rem;
+  background: color-mix(in srgb, var(--color-bg) 60%, transparent);
+  color: color-mix(in srgb, var(--color-white) 75%, transparent);
+  font-size: var(--text-2xs);
   text-decoration: none;
 }
 .levels {
@@ -2114,7 +2114,7 @@ body,
 .levels hr {
   width: 100%;
   border: 0;
-  border-top: 1px solid rgb(255 255 255 / 0.15);
+  border-top: 1px solid var(--tint-3);
   margin: 0.4rem 0 0.15rem;
 }
 .levels button {
@@ -2130,12 +2130,12 @@ body,
 }
 @media (hover: hover) {
   .levels button:hover {
-    background: rgb(255 255 255 / 0.08);
+    background: var(--tint-2);
   }
 }
 .levels button.active {
-  background: #6fa8dc;
-  color: #10131a;
+  background: var(--color-primary);
+  color: var(--color-ink);
 }
 .levels button {
   position: relative;
@@ -2148,39 +2148,39 @@ body,
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
-  background: #22d3ee;
+  background: var(--color-route);
 }
 .levels .friend-count {
   position: absolute;
   left: 0.2rem;
   bottom: 0.15rem;
-  font-size: 0.6rem;
+  font-size: var(--text-2xs);
   font-weight: 700;
   min-width: 0.8rem;
   padding: 0 0.15rem;
   border-radius: calc(999px * var(--rounding));
-  background: #ff9f43;
-  color: #10131a;
+  background: var(--color-count);
+  color: var(--color-ink);
   line-height: 0.8rem;
 }
 .chip.update {
-  border-color: rgb(111 168 220 / 0.8);
-  color: #9cc6ef;
+  border-color: color-mix(in srgb, var(--color-primary) 80%, transparent);
+  color: var(--color-link);
 }
 .chip.warn {
   cursor: default;
-  border-color: rgb(244 200 74 / 0.7);
-  color: #f4c84a;
+  border-color: color-mix(in srgb, var(--color-warn) 70%, transparent);
+  color: var(--color-warn);
 }
 .chip.recording .icon {
-  color: #ef4444;
+  color: var(--color-now);
 }
 .chip.sim {
-  border-color: rgb(167 139 250 / 0.6);
+  border-color: color-mix(in srgb, var(--color-sim) 60%, transparent);
 }
 .route-panel {
   width: min(26rem, 100%);
-  border-color: rgb(34 211 238 / 0.6);
+  border-color: color-mix(in srgb, var(--color-route) 60%, transparent);
 }
 .side {
   flex: 1;
@@ -2188,10 +2188,10 @@ body,
   width: min(26rem, 100%);
 }
 .chip.own.set {
-  border-color: rgb(43 140 255 / 0.7);
+  border-color: color-mix(in srgb, var(--color-self) 70%, transparent);
 }
 .chip.own.outdated {
-  border-color: rgb(244 200 74 / 0.7);
+  border-color: color-mix(in srgb, var(--color-warn) 70%, transparent);
 }
 .banner {
   left: 50%;
@@ -2202,7 +2202,7 @@ body,
   gap: 0.75rem;
   align-items: center;
   justify-content: space-between;
-  border-color: rgb(43 140 255 / 0.7);
+  border-color: color-mix(in srgb, var(--color-self) 70%, transparent);
   z-index: 3;
 }
 /* Wide screens with a side panel open: the bar moves right of it instead of under it. */
@@ -2220,10 +2220,10 @@ body,
 .location-message {
   display: block;
   margin-top: 0.4rem;
-  color: #fbbf24;
+  color: var(--color-warn);
 }
 .banner.follow {
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   flex-wrap: wrap;
   row-gap: 0.4rem;
 }
@@ -2234,14 +2234,14 @@ body,
   align-items: start;
   gap: 0.5rem;
   padding-bottom: 0.45rem;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  border-bottom: 1px solid var(--tint-2);
   line-height: 1.35;
 }
 .banner .follow-tip .dismiss {
   flex: none;
   border: 0;
   padding: 0 0.2rem;
-  font-size: 1.2rem;
+  font-size: var(--text-xl);
   line-height: 1;
 }
 .follow-status {
@@ -2263,7 +2263,7 @@ body,
   transform: translateY(-50%);
   margin: 0;
   padding: 0.35rem 0.6rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   white-space: nowrap;
   z-index: 4;
   pointer-events: none;
@@ -2289,7 +2289,7 @@ body,
   fill: currentColor;
 }
 .banner button {
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2326,7 +2326,7 @@ body,
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 /*
@@ -2380,18 +2380,18 @@ body,
     box-sizing: border-box;
     min-height: 2.75rem;
     padding: 0.4rem 0.85rem;
-    border: 1px solid rgb(255 255 255 / 0.22);
+    border: 1px solid var(--tint-4);
     border-radius: calc(6px * var(--rounding));
-    background: rgb(255 255 255 / 0.05);
+    background: var(--tint-1);
     color: inherit;
-    font-size: 0.9rem;
+    font-size: var(--text-base);
     text-decoration: none;
     text-align: center;
     opacity: 1;
   }
   :root:root button:is(.link, .ui-link).danger {
-    border-color: rgb(255 138 138 / 0.6);
-    color: #ff8a8a;
+    border-color: color-mix(in srgb, var(--color-danger) 60%, transparent);
+    color: var(--color-danger);
   }
   button:is(.chip, .back) {
     position: relative;

@@ -210,20 +210,20 @@ input {
   font: inherit;
   padding: 0.4rem 0.6rem;
   border-radius: calc(6px * var(--rounding));
-  border: 1px solid rgb(255 255 255 / 0.15);
-  background: rgb(0 0 0 / 0.25);
+  border: 1px solid var(--tint-3);
+  background: var(--color-well);
   color: inherit;
 }
 .close {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 .source {
   margin: 0.4rem 0 0;
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   opacity: 0.6;
   white-space: nowrap;
   overflow: hidden;
@@ -231,7 +231,7 @@ input {
 }
 .source.offline {
   opacity: 1;
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .hint .legend {
   float: right;
@@ -246,7 +246,7 @@ input {
   min-width: 0;
   display: grid;
   justify-items: center;
-  border: 1px solid rgb(255 255 255 / 0.15);
+  border: 1px solid var(--tint-3);
   border-radius: calc(8px * var(--rounding));
   background: transparent;
   color: inherit;
@@ -255,16 +255,16 @@ input {
   cursor: pointer;
 }
 .days button.active {
-  background: #6fa8dc;
+  background: var(--color-primary);
   border-color: transparent;
-  color: #10131a;
+  color: var(--color-ink);
 }
 .day-number {
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .day-date {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   opacity: 0.75;
 }
 .time-toggle {
@@ -275,16 +275,16 @@ input {
   margin-top: 0.4rem;
   border: 0;
   border-radius: calc(6px * var(--rounding));
-  background: rgb(255 255 255 / 0.05);
+  background: var(--tint-1);
   color: inherit;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   text-align: left;
   padding: 0.3rem 0.5rem;
   cursor: pointer;
 }
 .time-toggle.simulated strong {
-  color: #c4b5fd;
+  color: var(--color-sim-text);
 }
 .time-toggle + .clock {
   margin-top: 0.4rem;
@@ -294,7 +294,7 @@ input {
 }
 .hint {
   margin: 0.4rem 0;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.6;
 }
 ul {

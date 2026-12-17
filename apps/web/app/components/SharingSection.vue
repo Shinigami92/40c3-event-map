@@ -86,13 +86,13 @@ const retentions: { value: Retention; label: string }[] = [
   gap: 0.4rem;
   padding: 0.5rem;
   border-radius: calc(8px * var(--rounding));
-  background: rgb(126 224 161 / 0.08);
-  border: 1px solid rgb(126 224 161 / 0.25);
-  font-size: 0.85rem;
+  background: color-mix(in srgb, var(--color-ok) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-ok) 25%, transparent);
+  font-size: var(--text-md);
 }
 .sharing.stopped {
-  background: rgb(255 138 138 / 0.08);
-  border-color: rgb(255 138 138 / 0.3);
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
 }
 .status {
   display: flex;
@@ -111,13 +111,13 @@ p {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 select {
   font: inherit;
   color: inherit;
-  background: rgb(255 255 255 / 0.06);
-  border: 1px solid rgb(255 255 255 / 0.2);
+  background: var(--tint-1);
+  border: 1px solid var(--tint-4);
   border-radius: calc(6px * var(--rounding));
   padding: 0.15rem 0.3rem;
 }
@@ -129,10 +129,10 @@ select {
 }
 .muted {
   opacity: 0.65;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 .warn {
-  color: #ffcf70;
+  color: var(--color-warn);
 }
 .changed {
   display: flex;

@@ -80,20 +80,20 @@ defineEmits<{ selectEvent: [event: ScheduleEvent]; route: [] }>();
   border: 0;
   border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
-  background: #22d3ee;
-  color: #10131a;
+  background: var(--color-primary);
+  color: var(--color-ink);
   font: inherit;
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   cursor: pointer;
 }
 h2 {
   margin: 0 1.5rem 0.1rem 0;
-  font-size: 1.1rem;
+  font-size: var(--text-xl);
 }
 h3 {
   margin: 0.6rem 0 0.2rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   opacity: 0.6;
@@ -101,7 +101,7 @@ h3 {
 .subtitle,
 .meta {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   opacity: 0.7;
 }
 ul {
@@ -114,7 +114,7 @@ details {
 }
 summary {
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   opacity: 0.8;
 }
 </style>

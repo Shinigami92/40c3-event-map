@@ -266,7 +266,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   z-index: 40;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.55);
+  background: var(--color-backdrop);
   padding: env(safe-area-inset-top) 0.75rem env(safe-area-inset-bottom);
 }
 .dialog {
@@ -279,9 +279,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   gap: 0.7rem;
   padding: 0.9rem 1rem 1rem;
   border-radius: calc(12px * var(--rounding));
-  background: #1c1f27;
-  border: 1px solid rgb(255 255 255 / 0.1);
-  font-size: 0.9rem;
+  background: var(--color-surface);
+  border: 1px solid var(--tint-2);
+  font-size: var(--text-base);
   line-height: 1.4;
   outline: none;
 }
@@ -293,13 +293,13 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 1.05rem;
+  font-size: var(--text-lg);
 }
 .dismiss {
   border: 0;
   background: none;
   color: inherit;
-  font-size: 1.3rem;
+  font-size: var(--text-2xl);
   cursor: pointer;
 }
 p {
@@ -309,7 +309,7 @@ p {
   opacity: 0.75;
 }
 .license {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .license a {
   color: inherit;
@@ -322,8 +322,8 @@ p {
   gap: 0.5rem 0.75rem;
   padding: 0.55rem 0.7rem;
   border-radius: calc(8px * var(--rounding));
-  background: rgb(111 168 220 / 0.12);
-  border: 1px solid rgb(111 168 220 / 0.35);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
 }
 .next p {
   flex: 1 1 14rem;
@@ -345,7 +345,7 @@ p {
   margin-top: 0.2rem;
 }
 .step {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.6;
 }
 .card {
@@ -358,7 +358,7 @@ p {
   touch-action: pan-y;
 }
 .card .title {
-  font-size: 1.15rem;
+  font-size: var(--text-xl);
 }
 .card .next {
   text-align: start;
@@ -366,7 +366,7 @@ p {
 .hero {
   width: 2.6rem;
   height: 2.6rem;
-  color: #9cc6ef;
+  color: var(--color-link);
   margin-top: 0.3rem;
 }
 .dots {
@@ -389,13 +389,13 @@ p {
   height: 0.5rem;
   margin: auto;
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.3);
+  background: var(--tint-5);
   transition:
     background 0.2s,
     transform 0.2s;
 }
 .dots button.active::after {
-  background: #9cc6ef;
+  background: var(--color-link);
   transform: scale(1.3);
 }
 .grow {

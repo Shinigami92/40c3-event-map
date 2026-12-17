@@ -32,7 +32,7 @@ defineEmits<{ route: []; show: [] }>();
 <style scoped>
 h2 {
   margin: 0 1.5rem 0.2rem 0;
-  font-size: 1.1rem;
+  font-size: var(--text-xl);
   display: flex;
   gap: 0.5rem;
   align-items: center;
@@ -44,16 +44,16 @@ h2 {
   flex: none;
 }
 .sim {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   padding: 0.05rem 0.4rem;
   border-radius: calc(999px * var(--rounding));
-  background: rgb(167 139 250 / 0.25);
-  color: #c4b5fd;
+  background: color-mix(in srgb, var(--color-sim) 25%, transparent);
+  color: var(--color-sim-text);
 }
 p {
   margin: 0.15rem 0;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 .status {
   opacity: 0.85;
@@ -62,8 +62,8 @@ p {
   opacity: 0.7;
 }
 .note {
-  font-size: 0.8rem;
-  color: #f4c84a;
+  font-size: var(--text-sm);
+  color: var(--color-warn);
 }
 .actions {
   display: flex;
@@ -72,18 +72,18 @@ p {
   margin-top: 0.5rem;
 }
 .actions button {
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
   cursor: pointer;
 }
 .actions .route {
-  background: #22d3ee;
-  color: #10131a;
+  background: var(--color-primary);
+  color: var(--color-ink);
   border-color: transparent;
   font-weight: 600;
 }

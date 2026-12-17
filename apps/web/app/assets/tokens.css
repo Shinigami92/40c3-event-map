@@ -1,0 +1,56 @@
+/*
+ * Design tokens: the colours and font sizes of the app. Components use these and no literal
+ * values, so that a colour means one thing everywhere: one red for danger, one for "now".
+ *
+ * The app is dark only. Not here: the QR code (black on white, whatever the theme), the
+ * colours of the 3D scene (`palette` in `packages/venue-scene`; `--color-self`, `--color-route`,
+ * `--color-now`, `--color-soon` and `--color-poi` repeat them for what goes with the scene) and
+ * the colours friends are drawn in.
+ *
+ * A lighter shade of a colour is mixed from it:
+ * `color-mix(in srgb, var(--color-warn) 30%, transparent)`.
+ */
+:root {
+  /* Surfaces and text. */
+  --color-bg: #14161c; /* behind the map; `theme-color` and the manifest repeat it */
+  --color-surface: #1c1f27; /* panels and dialogs */
+  --color-text: #e8e8ec;
+  --color-text-bright: #f4f6fb; /* names on the map */
+  --color-white: #fff; /* on saturated fills */
+  --color-ink: #10131a; /* text on bright fills, plates on the map */
+
+  /* White over the dark surfaces, by strength: fills, hovers and borders. */
+  --tint-1: rgb(255 255 255 / 0.06);
+  --tint-2: rgb(255 255 255 / 0.1);
+  --tint-3: rgb(255 255 255 / 0.15);
+  --tint-4: rgb(255 255 255 / 0.2);
+  --tint-5: rgb(255 255 255 / 0.3);
+  --color-well: rgb(0 0 0 / 0.25); /* text inputs */
+  --color-backdrop: rgb(0 0 0 / 0.55); /* behind dialogs */
+
+  /* What a colour means. */
+  --color-primary: #6fa8dc; /* the main action, what is switched on */
+  --color-link: #9cc6ef; /* links, hints, icons */
+  --color-self: #2b8cff; /* the own position */
+  --color-route: #22d3ee; /* the route, and the selected place's name */
+  --color-ok: #7ee0a1;
+  --color-warn: #ffcf70;
+  --color-danger: #ff8a8a; /* text and borders */
+  --color-now: #e8505b; /* talks that are on; also recording and north */
+  --color-soon: #a78bfa; /* talks within 30 minutes */
+  --color-poi: #2fb36b; /* points of interest */
+  --color-count: #ff9f43; /* how many friends */
+  --color-sim: #a78bfa; /* the simulator and other development tools */
+  --color-sim-text: #c4b5fd;
+
+  /* Font sizes. */
+  --text-2xs: 0.65rem; /* counts on buttons */
+  --text-xs: 0.72rem; /* tags, labels under icons */
+  --text-sm: 0.8rem; /* notes */
+  --text-md: 0.85rem; /* secondary text */
+  --text-base: 0.9rem; /* text in panels and dialogs */
+  --text-lg: 1rem;
+  --text-xl: 1.15rem; /* headings, close buttons */
+  --text-2xl: 1.3rem;
+  --text-3xl: 1.6rem;
+}

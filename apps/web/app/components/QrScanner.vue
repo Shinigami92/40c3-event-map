@@ -130,7 +130,7 @@ video {
   margin: 0;
 }
 .warn {
-  color: #ffcf70;
+  color: var(--color-warn);
   margin: 0;
 }
 button {

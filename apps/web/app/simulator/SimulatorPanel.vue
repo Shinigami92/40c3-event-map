@@ -435,9 +435,9 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
   display: grid;
   align-content: start;
   gap: 0.45rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   overflow-y: auto;
-  border-color: rgb(167 139 250 / 0.6) !important;
+  border-color: color-mix(in srgb, var(--color-sim) 60%, transparent) !important;
 }
 header {
   display: flex;
@@ -445,18 +445,18 @@ header {
   align-items: center;
 }
 .tag {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   padding: 0.05rem 0.4rem;
   border-radius: calc(999px * var(--rounding));
-  background: rgb(167 139 250 / 0.25);
-  color: #c4b5fd;
+  background: color-mix(in srgb, var(--color-sim) 25%, transparent);
+  color: var(--color-sim-text);
 }
 .close {
   margin-left: auto;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.2rem;
+  font-size: var(--text-xl);
   cursor: pointer;
 }
 .row {
@@ -471,8 +471,8 @@ header {
 button,
 select,
 input[type='number'] {
-  border: 1px solid rgb(255 255 255 / 0.18);
-  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--tint-3);
+  background: var(--tint-1);
   color: inherit;
   font: inherit;
   border-radius: calc(6px * var(--rounding));
@@ -480,26 +480,26 @@ input[type='number'] {
   cursor: pointer;
 }
 select option {
-  background: #1c1f27;
+  background: var(--color-surface);
 }
 .seed input {
   width: 4rem;
 }
 .primary {
-  background: #a78bfa;
-  color: #10131a;
+  background: var(--color-sim);
+  color: var(--color-ink);
   border-color: transparent;
   font-weight: 600;
 }
 .danger {
-  color: #ff8a80;
+  color: var(--color-danger);
 }
 .speeds {
   display: inline-flex;
   gap: 0.15rem;
 }
 .speeds .active {
-  background: rgb(167 139 250 / 0.35);
+  background: color-mix(in srgb, var(--color-sim) 35%, transparent);
 }
 .time {
   font-variant-numeric: tabular-nums;
@@ -510,7 +510,7 @@ select option {
   margin: 0;
 }
 .small {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .attendees {
   list-style: none;
@@ -530,7 +530,7 @@ select option {
   padding: 0.15rem 0.2rem;
 }
 .selected .who {
-  background: rgb(255 255 255 / 0.08);
+  background: var(--tint-2);
 }
 .name {
   font-weight: 600;
@@ -547,19 +547,19 @@ select option {
   gap: 0.35rem;
   padding: 0.4rem;
   border-radius: calc(6px * var(--rounding));
-  background: rgb(255 255 255 / 0.04);
+  background: var(--tint-1);
 }
 .conn.connected {
-  color: #7ee2a8;
+  color: var(--color-ok);
 }
 .conn.connecting {
-  color: #f4c84a;
+  color: var(--color-warn);
 }
 .conn.offline {
-  color: #ff8a80;
+  color: var(--color-danger);
 }
 .stats {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 .detail {
@@ -567,7 +567,7 @@ select option {
   gap: 0.4rem;
   padding: 0.4rem;
   border-radius: calc(6px * var(--rounding));
-  background: rgb(255 255 255 / 0.04);
+  background: var(--tint-1);
 }
 dl {
   display: grid;

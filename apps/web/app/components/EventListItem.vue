@@ -60,7 +60,7 @@ const status = computed(() =>
 }
 @media (hover: hover) {
   .item:hover {
-    background: rgb(255 255 255 / 0.06);
+    background: var(--tint-1);
   }
 }
 .item.past {
@@ -68,12 +68,12 @@ const status = computed(() =>
 }
 .time {
   font-variant-numeric: tabular-nums;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
   opacity: 0.8;
 }
 .day {
   display: block;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   opacity: 0.8;
 }
 .title {
@@ -81,11 +81,11 @@ const status = computed(() =>
 }
 .detail {
   grid-column: 2;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.65;
 }
 .tag {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   border-radius: calc(4px * var(--rounding));
@@ -122,11 +122,11 @@ const status = computed(() =>
   }
 }
 .tag.now {
-  background: #e8505b;
-  color: #fff;
+  background: var(--color-now);
+  color: var(--color-white);
 }
 .tag.soon {
-  background: #a78bfa;
-  color: #10131a;
+  background: var(--color-soon);
+  color: var(--color-ink);
 }
 </style>

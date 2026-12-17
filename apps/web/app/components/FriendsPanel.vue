@@ -83,12 +83,12 @@ header {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1.2rem;
+  font-size: var(--text-xl);
   cursor: pointer;
 }
 .muted {
   opacity: 0.7;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 .empty {
   margin: 0;
@@ -100,15 +100,15 @@ header {
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   text-decoration: underline;
   opacity: 0.75;
   cursor: pointer;
 }
 .warn {
   margin: 0;
-  font-size: 0.8rem;
-  color: #f4c84a;
+  font-size: var(--text-sm);
+  color: var(--color-warn);
 }
 ul {
   list-style: none;
@@ -132,7 +132,7 @@ li button {
 }
 @media (hover: hover) {
   li button:hover {
-    background: rgb(255 255 255 / 0.06);
+    background: var(--tint-1);
   }
 }
 .swatch {
@@ -146,7 +146,7 @@ li button {
 }
 .hidden .swatch {
   background: transparent !important;
-  border: 1px solid rgb(255 255 255 / 0.3);
+  border: 1px solid var(--tint-5);
 }
 .text {
   display: grid;
@@ -155,7 +155,7 @@ li button {
   font-weight: 600;
 }
 .status {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.75;
 }
 .hidden .status,
@@ -163,12 +163,12 @@ li button {
   opacity: 0.55;
 }
 .sim {
-  font-size: 0.65rem;
+  font-size: var(--text-2xs);
   font-weight: 500;
   padding: 0.05rem 0.35rem;
   border-radius: calc(999px * var(--rounding));
-  background: rgb(167 139 250 / 0.25);
-  color: #c4b5fd;
+  background: color-mix(in srgb, var(--color-sim) 25%, transparent);
+  color: var(--color-sim-text);
   vertical-align: 1px;
 }
 </style>

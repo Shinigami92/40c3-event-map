@@ -130,29 +130,29 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
 <style scoped>
 h2 {
   margin: 0 1.5rem 0.15rem 0;
-  font-size: 1.05rem;
+  font-size: var(--text-lg);
 }
 p {
   margin: 0;
 }
 .source {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.85;
 }
 .tag {
-  font-size: 0.68rem;
+  font-size: var(--text-2xs);
   font-weight: 600;
   text-transform: uppercase;
   border-radius: calc(4px * var(--rounding));
   padding: 0.05rem 0.35rem;
   margin-right: 0.25rem;
-  background: #2b8cff;
-  color: #fff;
+  background: var(--color-self);
+  color: var(--color-white);
 }
 .tag.live {
   background: transparent;
-  border: 1px solid #2b8cff;
-  color: #8ec5ff;
+  border: 1px solid var(--color-self);
+  color: var(--color-link);
 }
 .facts {
   display: flex;
@@ -160,7 +160,7 @@ p {
   justify-content: space-between;
   gap: 0.75rem;
   margin: 0.5rem 0;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 .where {
   min-width: 0;
@@ -179,7 +179,7 @@ p {
   width: 1.8rem;
   height: 1.8rem;
   border-radius: calc(6px * var(--rounding));
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -198,10 +198,10 @@ p {
 .warning,
 .note-line {
   margin-bottom: 0.5rem;
-  font-size: 0.85rem;
+  font-size: var(--text-md);
 }
 .warning {
-  color: #f4c84a;
+  color: var(--color-warn);
 }
 .note-line {
   opacity: 0.8;
@@ -228,11 +228,11 @@ p {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   line-height: 1.2;
   text-align: left;
   border-radius: calc(6px * var(--rounding));
@@ -248,9 +248,9 @@ p {
   flex: 1;
 }
 .actions button.on {
-  border-color: #2b8cff;
-  color: #8ec5ff;
-  background: rgb(43 140 255 / 0.12);
+  border-color: var(--color-self);
+  color: var(--color-link);
+  background: color-mix(in srgb, var(--color-self) 12%, transparent);
 }
 /* A small on/off switch at the end of the button. */
 .switch {
@@ -259,7 +259,7 @@ p {
   width: 1.9rem;
   height: 1.1rem;
   border-radius: calc(1rem * var(--rounding));
-  background: rgb(255 255 255 / 0.18);
+  background: var(--tint-3);
   transition: background-color 0.15s;
 }
 .switch::after {
@@ -270,17 +270,17 @@ p {
   width: 0.8rem;
   height: 0.8rem;
   border-radius: calc(1rem * var(--rounding));
-  background: #c9ced8;
+  background: var(--color-text);
   transition:
     transform 0.15s,
     background-color 0.15s;
 }
 .on .switch {
-  background: #2b8cff;
+  background: var(--color-self);
 }
 .on .switch::after {
   transform: translateX(0.8rem);
-  background: #fff;
+  background: var(--color-white);
 }
 @media (prefers-reduced-motion: reduce) {
   .switch,
@@ -290,12 +290,13 @@ p {
 }
 /* As "Delete identity…" in the Friends panel. */
 .actions button.danger {
-  border-color: rgb(255 138 138 / 0.6);
-  color: #ff8a8a;
+  border-color: color-mix(in srgb, var(--color-danger) 60%, transparent);
+  color: var(--color-danger);
 }
 .actions .primary {
-  background: #2b8cff;
+  background: var(--color-primary);
   border-color: transparent;
-  color: #fff;
+  color: var(--color-ink);
+  font-weight: 600;
 }
 </style>
