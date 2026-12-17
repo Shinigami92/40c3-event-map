@@ -135,6 +135,26 @@ describe('buildVenueScene', () => {
     expect(scene.pick(rayDownAt(15, 15))).toBeNull();
   });
 
+  it('picks the room for a nameless or tiny area, and for bare floor in its outline', () => {
+    const venue = model();
+    venue.spaces = [
+      { id: 'hall', levelId: 'L0', outside: false, name: 'Hall 3', polygon: square(0, 0, 60) },
+    ];
+    venue.areas = [
+      { ...venue.areas[0]!, spaceId: 'hall' },
+      { id: 'zone', levelId: 'L0', spaceId: 'hall', groups: ['Zone'], polygon: square(30, 30, 10) },
+    ];
+    const scene = buildVenueScene(venue);
+    scene.showLevel('L0');
+    const hall = { kind: 'location', locationId: 'hall' };
+    // The 10 m square is about 14 m across: 2 px per metre shows it large enough, 1 does not.
+    expect(scene.pick(rayDownAt(15, 15), () => 2)).toMatchObject({ kind: 'area' });
+    expect(scene.pick(rayDownAt(15, 15), () => 1)).toEqual(hall);
+    expect(scene.pick(rayDownAt(35, 35))).toEqual(hall);
+    expect(scene.pick(rayDownAt(50, 5))).toEqual(hall);
+    expect(scene.pick(rayDownAt(80, 80))).toBeNull();
+  });
+
   it('highlights the selected location', () => {
     const scene = buildVenueScene(model());
     const area = scene.root.getObjectByName('a1') as Mesh<never, MeshLambertMaterial>;

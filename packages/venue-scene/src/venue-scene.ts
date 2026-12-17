@@ -1,10 +1,11 @@
-import type {
-  Point2D,
-  VenueArea,
-  VenueLabel,
-  VenueLevel,
-  VenueModel,
-  VenuePoi,
+import {
+  pointInPolygon,
+  type Point2D,
+  type VenueArea,
+  type VenueLabel,
+  type VenueLevel,
+  type VenueModel,
+  type VenuePoi,
 } from '@event-map/venue-model';
 import {
   Box3,
@@ -89,6 +90,8 @@ export type Pick =
   | { kind: 'area'; area: VenueArea }
   | { kind: 'poi'; poi: VenuePoi }
   | { kind: 'marker'; marker: EventMarker }
+  /** A room as a whole: its floor, its name on the map, or an area in it that was not meant. */
+  | { kind: 'location'; locationId: string }
   | { kind: 'self' }
   | { kind: 'friend'; friendId: string };
 
@@ -100,7 +103,12 @@ export const pickLocationId = (pick: Pick): string | null =>
       ? pick.poi.id
       : pick.kind === 'marker'
         ? pick.marker.locationId
-        : null;
+        : pick.kind === 'location'
+          ? pick.locationId
+          : null;
+
+/** An area smaller than this on screen (pixels across) is not what a tap aims at. */
+export const MIN_AREA_PICK_PIXELS = 16;
 
 /** The user's own position, as drawn on the map. */
 export interface OwnPositionMarker {
@@ -126,6 +134,8 @@ export interface RouteDisplay {
 /** A friend's position as drawn on the map. */
 export interface FriendMarker {
   id: string;
+  /** Shown over the marker, if given. */
+  name?: string;
   levelId: string;
   point: Point2D;
   accuracyMeters: number;
@@ -165,8 +175,13 @@ export interface VenueScene {
   displayLevelOf(levelId: string): DisplayLevel | undefined;
   /** World position of a venue point on a level. */
   worldPosition(levelId: string, point: Point2D): Vector3;
-  /** Hit-tests event pins, areas and POIs on the active display level. */
-  pick(raycaster: Raycaster): Pick | null;
+  /**
+   * Hit-tests event pins, areas and POIs on the active display level. An area without a name
+   * stands for the room it lies in, as does one smaller on screen than
+   * `MIN_AREA_PICK_PIXELS` (when `pixelsPerMeterAt` tells the scale at a distance from the
+   * ray's origin), and so does bare floor inside a room's outline.
+   */
+  pick(raycaster: Raycaster, pixelsPerMeterAt?: (distance: number) => number): Pick | null;
   /** Highlights a location by ID, or clears the highlight. */
   select(locationId: string | null): void;
   /** Replaces the event pins and area tints. */
@@ -411,6 +426,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     list.push(label);
   }
   const displayOf = new Map<string, DisplayLevel>();
+  const namedSpaces = new Set(model.spaces.filter((s) => s.name).map((s) => s.id));
   for (const display of displayLevels) {
     for (const level of display.members) displayOf.set(level.id, display);
   }
@@ -636,9 +652,11 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       return p.plan.localToWorld(new Vector3(point[0], point[1], 0));
     },
 
-    pick(raycaster) {
+    pick(raycaster, pixelsPerMeterAt) {
       const active = displayLevels.find((d) => d.id === activeId);
       if (!active) return null;
+      const room = (spaceId: string | undefined): Pick | null =>
+        spaceId && namedSpaces.has(spaceId) ? { kind: 'location', locationId: spaceId } : null;
       const candidates: Object3D[] = [];
       if (self.visible && selfLevelId && displayOf.get(selfLevelId) === active) {
         candidates.push(selfDot);
@@ -664,9 +682,28 @@ export function buildVenueScene(model: VenueModel): VenueScene {
             : { kind: 'poi', poi: p.pois[hit.instanceId]! };
         }
         const pick = hit.object.userData['pick'] as Pick | undefined;
-        if (pick) return pick;
+        if (!pick) continue;
+        if (pick.kind !== 'area') return pick;
+        if (!pick.area.name) return room(pick.area.spaceId) ?? pick;
+        if (pixelsPerMeterAt) {
+          const geometry = (hit.object as Mesh).geometry;
+          if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+          const pixels = 2 * geometry.boundingSphere!.radius * pixelsPerMeterAt(hit.distance);
+          if (pixels < MIN_AREA_PICK_PIXELS) return room(pick.area.spaceId) ?? pick;
+        }
+        return pick;
       }
-      return null;
+      // Bare floor: the room it belongs to, where rooms have outlines.
+      const floor = this.pickFloor(raycaster);
+      if (!floor?.onFloor) return null;
+      const space = model.spaces.find(
+        (s) =>
+          s.name &&
+          s.polygon &&
+          displayOf.get(s.levelId) === active &&
+          pointInPolygon(floor.point, s.polygon),
+      );
+      return space ? { kind: 'location', locationId: space.id } : null;
     },
 
     select(locationId) {

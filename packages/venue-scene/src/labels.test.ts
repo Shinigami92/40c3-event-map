@@ -1,6 +1,6 @@
 import type { VenueLabel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
-import { layoutLabels, type LabelCandidate } from './labels.ts';
+import { labelAt, labelBox, layoutLabels, type LabelCandidate } from './labels.ts';
 
 const label = (text: string, extra: Partial<VenueLabel> = {}): VenueLabel => ({
   locationId: text,
@@ -47,8 +47,34 @@ describe('layoutLabels', () => {
     ]);
   });
 
+  it('keeps out of rectangles that are taken', () => {
+    const candidates = [at(label('Hall 3'), 100, 100), at(label('Hall H'), 300, 100)];
+    const taken = labelBox('Ada', 12, 110, 96, 3);
+    expect(layoutLabels(candidates, { ...view, reserved: [taken] }).map((p) => p.text)).toEqual([
+      'Hall H',
+    ]);
+  });
+
   it('skips labels off screen and scales font sizes', () => {
     const placed = layoutLabels([at(label('Out'), -200, 100), at(label('In'), 10, 10)], view);
     expect(placed).toEqual([{ locationId: 'In', text: 'In', x: 10, y: 10, fontSize: 12 }]);
+  });
+});
+
+describe('labelAt', () => {
+  // "Hall 3" at 16 px * 0.75: about 40 px wide and 14 px high.
+  const placed = layoutLabels([at(label('Hall 3'), 100, 100), at(label('Hall H'), 300, 100)], view);
+
+  it('finds the label under a point, with a little room around the text', () => {
+    expect(labelAt(placed, 100, 100)?.text).toBe('Hall 3');
+    expect(labelAt(placed, 118, 104)?.text).toBe('Hall 3');
+    expect(labelAt(placed, 123, 110)?.text).toBe('Hall 3');
+    expect(labelAt(placed, 300, 95)?.text).toBe('Hall H');
+  });
+
+  it('finds nothing beside the labels', () => {
+    expect(labelAt(placed, 130, 100)).toBeNull();
+    expect(labelAt(placed, 100, 115)).toBeNull();
+    expect(labelAt(placed, 200, 100)).toBeNull();
   });
 });

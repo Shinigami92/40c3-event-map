@@ -27,9 +27,19 @@ export interface PlacedLabel {
   fontSize: number;
 }
 
+/** A rectangle on the screen, in CSS pixels. */
+export interface LabelBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
 export interface LabelLayoutOptions {
   width: number;
   height: number;
+  /** Rectangles that are taken already (other texts on the map): labels keep out of them. */
+  reserved?: readonly LabelBox[];
   /** Scales c3nav's font sizes (its map uses rather large ones). */
   fontScale?: number;
   /** Space kept free around each label, in pixels. */
@@ -40,12 +50,7 @@ export interface LabelLayoutOptions {
 const GLYPH_WIDTH = 0.56;
 const LINE_HEIGHT = 1.2;
 
-interface Box {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
+type Box = LabelBox;
 
 const overlaps = (a: Box, b: Box) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -53,11 +58,54 @@ const overlaps = (a: Box, b: Box) =>
 const byPriority = (a: LabelCandidate, b: LabelCandidate) =>
   a.label.minZoom - b.label.minZoom || b.label.fontSize - a.label.fontSize;
 
+/** The size of a label's text on screen, estimated as for the layout. */
+const textSize = (text: string, fontSize: number) => ({
+  width: text.length * fontSize * GLYPH_WIDTH,
+  height: fontSize * LINE_HEIGHT,
+});
+
+/** The rectangle a text takes on the screen, centred on a point, with `padding` around it. */
+export function labelBox(
+  text: string,
+  fontSize: number,
+  x: number,
+  y: number,
+  padding = 0,
+): LabelBox {
+  const { width, height } = textSize(text, fontSize);
+  return {
+    left: x - width / 2 - padding,
+    right: x + width / 2 + padding,
+    top: y - height / 2 - padding,
+    bottom: y + height / 2 + padding,
+  };
+}
+
+/** Whether two rectangles on the screen overlap. */
+export const boxesOverlap = (a: LabelBox, b: LabelBox) => overlaps(a, b);
+
+/** The text at a screen point, with `slop` pixels around it. */
+export function labelAt<T extends { text: string; x: number; y: number; fontSize: number }>(
+  labels: readonly T[],
+  x: number,
+  y: number,
+  slop = 4,
+): T | null {
+  return (
+    labels.find((label) => {
+      const { width, height } = textSize(label.text, label.fontSize);
+      return (
+        Math.abs(x - label.x) <= width / 2 + slop && Math.abs(y - label.y) <= height / 2 + slop
+      );
+    }) ?? null
+  );
+}
+
 export function layoutLabels(
   candidates: readonly LabelCandidate[],
   options: LabelLayoutOptions,
 ): PlacedLabel[] {
-  const { width, height, fontScale = 0.75, padding = 3 } = options;
+  const { width, height, fontScale = 0.75, padding = 3, reserved = [] } = options;
   const inRange: LabelCandidate[] = [];
   const beyond: LabelCandidate[] = [];
   for (const candidate of candidates) {
@@ -70,11 +118,12 @@ export function layoutLabels(
   beyond.sort(byPriority);
 
   const placed: PlacedLabel[] = [];
-  const boxes: Box[] = [];
+  const boxes: Box[] = [...reserved];
   for (const { label, x, y } of [...inRange, ...beyond]) {
     const fontSize = Math.round(label.fontSize * fontScale);
-    const halfWidth = (label.text.length * fontSize * GLYPH_WIDTH) / 2 + padding;
-    const halfHeight = (fontSize * LINE_HEIGHT) / 2 + padding;
+    const size = textSize(label.text, fontSize);
+    const halfWidth = size.width / 2 + padding;
+    const halfHeight = size.height / 2 + padding;
     const box = {
       left: x - halfWidth,
       right: x + halfWidth,
