@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIntervalFn } from '@vueuse/core';
 import type { FriendEntry, FriendStatus } from '@event-map/identity';
 import type { FriendPermissions } from '@event-map/protocol';
 
@@ -63,6 +64,26 @@ const precision = (event: Event) =>
   (event.target as HTMLSelectElement).value as FriendPermissions['locationPrecision'];
 
 onMounted(() => void friendships.refresh());
+
+/*
+ * The server does not announce it when a friend confirms the invitation or the safety number.
+ * Two people comparing numbers stand next to each other and watch both screens, so ask again
+ * while an answer is awaited and this list is on screen.
+ */
+const AWAITED_CHECK_MS = 3000;
+const awaiting = computed(() =>
+  friendships.entries.value.some(
+    (entry) => entry.status === 'awaiting-their-check' || entry.status === 'pending',
+  ),
+);
+const { pause, resume } = useIntervalFn(
+  () => {
+    if (document.visibilityState === 'visible') void friendships.refresh();
+  },
+  AWAITED_CHECK_MS,
+  { immediate: false },
+);
+watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true });
 </script>
 
 <template>
