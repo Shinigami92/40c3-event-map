@@ -6,6 +6,11 @@ import {
   positionAgeMinutes,
   type Position,
 } from '@event-map/positioning';
+import IconWalk from '~icons/lucide/footprints';
+import IconLocate from '~icons/lucide/locate';
+import IconLocateOn from '~icons/lucide/locate-fixed';
+import IconTap from '~icons/lucide/map-pin';
+import IconForget from '~icons/lucide/map-pin-x';
 
 const props = defineProps<{
   position: Position;
@@ -92,23 +97,32 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
       Outside the mapped floor area. Floors in this map are approximate, so it may still be right.
     </p>
     <div class="actions">
-      <button class="primary" @click="$emit('move')">Tap new spot</button>
-      <button
-        title="Uses the compass and counts your steps; the phone asks for access to motion sensors"
-        @click="$emit('follow')"
-      >
-        Follow my steps
+      <button class="primary" @click="$emit('move')">
+        <IconTap aria-hidden="true" /><span>Tap new spot</span>
       </button>
       <button
+        title="The view follows you: it turns with the compass and your steps move your position. The phone asks for access to motion sensors."
+        @click="$emit('follow')"
+      >
+        <IconWalk aria-hidden="true" /><span>Walk mode</span>
+      </button>
+      <button class="danger" @click="$emit('clear')">
+        <IconForget aria-hidden="true" /><span>Forget position</span>
+      </button>
+      <!-- A switch: the label stays, the switch and the icon show whether it is on. -->
+      <button
         v-if="locationAvailable"
+        class="toggle"
         :class="{ on: locationUpdates }"
-        :aria-pressed="locationUpdates"
+        role="switch"
+        :aria-checked="locationUpdates"
         title="Moves your position with your phone's location while the app is open. Indoors it is often too imprecise; uses more battery."
         @click="$emit('locationUpdates', !locationUpdates)"
       >
-        {{ locationUpdates ? 'Stop live location' : 'Live location' }}
+        <component :is="locationUpdates ? IconLocateOn : IconLocate" aria-hidden="true" />
+        <span>Use phone location</span>
+        <i class="switch" aria-hidden="true" />
       </button>
-      <button @click="$emit('clear')">Forget position</button>
     </div>
   </section>
 </template>
@@ -211,18 +225,73 @@ p {
   grid-column: 1 / -1;
 }
 .actions button {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   border: 1px solid rgb(255 255 255 / 0.2);
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: 0.9rem;
+  line-height: 1.2;
+  text-align: left;
   border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.5rem;
   cursor: pointer;
 }
+.actions button > svg {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+}
+.actions button > span {
+  flex: 1;
+}
 .actions button.on {
   border-color: #2b8cff;
   color: #8ec5ff;
+  background: rgb(43 140 255 / 0.12);
+}
+/* A small on/off switch at the end of the button. */
+.switch {
+  flex: none;
+  position: relative;
+  width: 1.9rem;
+  height: 1.1rem;
+  border-radius: calc(1rem * var(--rounding));
+  background: rgb(255 255 255 / 0.18);
+  transition: background-color 0.15s;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 0.15rem;
+  left: 0.15rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: calc(1rem * var(--rounding));
+  background: #c9ced8;
+  transition:
+    transform 0.15s,
+    background-color 0.15s;
+}
+.on .switch {
+  background: #2b8cff;
+}
+.on .switch::after {
+  transform: translateX(0.8rem);
+  background: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::after {
+    transition: none;
+  }
+}
+/* As "Delete identity…" in the Friends panel. */
+.actions button.danger {
+  border-color: rgb(255 138 138 / 0.6);
+  color: #ff8a8a;
 }
 .actions .primary {
   background: #2b8cff;

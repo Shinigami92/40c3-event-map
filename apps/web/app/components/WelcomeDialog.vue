@@ -200,9 +200,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
                   Tap my spot
                 </button>
               </div>
-              <p class="muted">
-                Then <strong>Follow my steps</strong> moves you along as you walk.
-              </p>
+              <p class="muted">Then <strong>Walk mode</strong> moves you along as you walk.</p>
             </template>
 
             <template v-else>
