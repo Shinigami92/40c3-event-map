@@ -18,10 +18,12 @@ mod ws;
 
 use std::sync::Arc;
 
-use axum::http::{HeaderValue, header};
+use axum::extract::Extension;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::{Json, Router, middleware, routing::get};
 use serde::Serialize;
+use sqlx::PgPool;
 
 pub use config::Config;
 pub use hub::Hub;
@@ -37,9 +39,45 @@ async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
+/// How long the readiness check waits for the database.
+const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Readiness (SPEC.md §19): the server can do its work, which with a database means that
+/// the database answers. Like `/health`, it says nothing else: no versions, counts or
+/// addresses. Memory stays authoritative while the database is down (`store`), so this is
+/// for operators and container health checks, not a reason to stop serving.
+async fn ready(Extension(database): Extension<Option<PgPool>>) -> (StatusCode, Json<Health>) {
+    let reachable = match database {
+        None => true,
+        Some(pool) => tokio::time::timeout(
+            READY_TIMEOUT,
+            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&pool),
+        )
+        .await
+        .is_ok_and(|result| result.is_ok()),
+    };
+    if reachable {
+        (StatusCode::OK, Json(Health { status: "ready" }))
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(Health {
+                status: "unavailable",
+            }),
+        )
+    }
+}
+
+/// The API without a database (memory only, and tests).
 pub fn router(hub: Arc<Hub>) -> Router {
+    router_with_database(hub, None)
+}
+
+/// The API; `database` is what `/ready` checks.
+pub fn router_with_database(hub: Arc<Hub>, database: Option<PgPool>) -> Router {
     let router = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .route("/ws", get(ws::upgrade))
         .merge(auth::routes())
         .merge(friends::routes());
@@ -47,6 +85,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
     let router = router.merge(dev::routes());
     router
         .with_state(hub)
+        .layer(Extension(database))
         .layer(middleware::map_response(security_headers))
 }
 
@@ -215,6 +254,46 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json, serde_json::json!({ "status": "ok" }));
+    }
+
+    #[tokio::test]
+    async fn ready_without_a_database() {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json, serde_json::json!({ "status": "ready" }));
+    }
+
+    #[tokio::test]
+    async fn not_ready_when_the_database_does_not_answer() {
+        // Nothing listens on port 9 (discard): connecting fails at once.
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(500))
+            .connect_lazy("postgres://nobody:nothing@127.0.0.1:9/none")
+            .unwrap();
+        let app = router_with_database(Arc::new(Hub::new(Config::default())), Some(pool));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json, serde_json::json!({ "status": "unavailable" }));
     }
 
     #[tokio::test]

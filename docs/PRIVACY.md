@@ -160,4 +160,4 @@ The service may be shut down after 40C3. The operator stops the server and delet
 
 ## Logs
 
-The server does not log positions, encrypted messages, keys, invitation tokens, cookies, challenges, signatures, identity IDs or IP addresses (with debug logging on, it logs a random ID per connection). It logs only what is needed to run it: start and stop, its configuration, database errors, and that an identity was deleted (without which one).
+The server does not log positions, encrypted messages, keys, invitation tokens, cookies, challenges, signatures, identity IDs or IP addresses (with debug logging on, it logs a random ID per connection). It logs only what is needed to run it: start and stop, its configuration, database errors, that an identity was deleted (without which one), and once a minute a line of totals (open connections, identities online, identities, friendships, held positions, open invitations, changes not yet written).

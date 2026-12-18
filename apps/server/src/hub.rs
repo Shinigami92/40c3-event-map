@@ -195,6 +195,9 @@ pub enum InvitationError {
     RateLimited,
     /// Too many open invitations on the server, or an identity without keys.
     Unavailable,
+    /// New friendships have ended for this event (`INVITATIONS_CLOSED`, SPEC.md §19 "Event
+    /// shutdown").
+    Closed,
 }
 
 /// An invitation as one participant sees it.
@@ -1000,6 +1003,9 @@ impl Hub {
         inviter: Uuid,
         token_hash: [u8; 32],
     ) -> Result<CreatedInvitation, InvitationError> {
+        if self.config.invitations_closed {
+            return Err(InvitationError::Closed);
+        }
         let mut inner = self.lock();
         if inner
             .identities
@@ -1050,6 +1056,9 @@ impl Hub {
         redeemer: Uuid,
         secret: InvitationSecret<'_>,
     ) -> Result<InvitationView, InvitationError> {
+        if self.config.invitations_closed {
+            return Err(InvitationError::Closed);
+        }
         let mut inner = self.lock();
         if inner
             .identities
@@ -1608,6 +1617,54 @@ impl Hub {
     pub fn held_count(&self) -> usize {
         self.lock().held.len()
     }
+
+    /// Open WebSocket connections, including ones still saying hello.
+    pub fn open_connections(&self) -> usize {
+        self.connections.load(Ordering::Relaxed)
+    }
+
+    /// Ends every session's connection, for a shutdown: dropping the outboxes makes each
+    /// writer send a close frame, and the clients reconnect with backoff, to the next
+    /// server. Presence and held positions end with the process anyway (SPEC.md §13).
+    /// Returns the number of connections closed.
+    pub fn close_all_connections(&self) -> usize {
+        let mut inner = self.lock();
+        let mut closed = 0;
+        for state in inner.identities.values_mut() {
+            closed += state.sessions.len();
+            state.sessions.clear();
+        }
+        closed
+    }
+
+    /// Totals for the periodic status line (SPEC.md §19, "Operational requirements"):
+    /// counts only, nothing about any one identity.
+    pub fn status(&self) -> Status {
+        let inner = self.lock();
+        Status {
+            connections: self.open_connections(),
+            identities: inner.identities.len(),
+            online: inner.identities.values().filter(|s| s.online).count(),
+            friendships: inner.friendships.len(),
+            held_positions: inner.held.len(),
+            open_invitations: inner.invitations.len(),
+            pending_writes: inner.persistence.as_ref().map_or(0, |p| p.dirty.len()),
+        }
+    }
+}
+
+/// See `Hub::status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    pub connections: usize,
+    pub identities: usize,
+    /// Identities with presence.
+    pub online: usize,
+    pub friendships: usize,
+    pub held_positions: usize,
+    pub open_invitations: usize,
+    /// Changes not yet written to the database.
+    pub pending_writes: usize,
 }
 
 #[cfg(test)]
@@ -1715,6 +1772,50 @@ mod tests {
         bob.drain();
         mallory.drain();
         (hub, alice, bob, mallory)
+    }
+
+    #[tokio::test]
+    async fn closed_invitations_refuse_new_friendships_and_keep_old_ones() {
+        let hub = Hub::new(Config {
+            invitations_closed: true,
+            ..Config::default()
+        });
+        let keys = |seed| IdentityKeys {
+            signing: [seed; 32],
+            encryption: [seed; 32],
+        };
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        hub.register_identity(a, keys(1)).unwrap();
+        hub.register_identity(b, keys(2)).unwrap();
+        assert_eq!(
+            hub.create_invitation(a, [7; 32]).map(|_| ()),
+            Err(InvitationError::Closed)
+        );
+        assert_eq!(
+            hub.redeem_invitation(b, InvitationSecret::Code("ABCD-EFGH"))
+                .map(|_| ()),
+            Err(InvitationError::Closed)
+        );
+        // Friends keep exchanging positions.
+        assert!(hub.befriend(a, b, true));
+        let (alice, mut bob) = (connect(&hub, a), connect(&hub, b));
+        bob.drain();
+        assert!(send(&hub, &alice, vec![envelope(&alice, b, 1)]).is_empty());
+        assert_eq!(bob.locations().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn closing_all_connections_ends_every_session() {
+        let (hub, mut alice, mut bob, mut mallory) = setup();
+        assert_eq!(hub.close_all_connections(), 3);
+        for device in [&mut alice, &mut bob, &mut mallory] {
+            device.drain();
+            // The outbox is gone: the writer sends the close frame.
+            assert!(device.rx.recv().await.is_none());
+        }
+        // Nothing is relayed to closed sessions, and the status counts no sessions.
+        assert!(send(&hub, &alice, vec![envelope(&alice, bob.id, 1)]).is_empty());
+        assert_eq!(hub.status().identities, 3);
     }
 
     #[tokio::test]

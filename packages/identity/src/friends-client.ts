@@ -19,6 +19,8 @@ export type ApiError =
   | 'own-invitation'
   | 'already-friends'
   | 'rate-limited'
+  /** New friendships have ended for this event (SPEC.md §19, "Event shutdown"). */
+  | 'closed'
   | 'signed-out'
   | 'unreachable'
   | 'rejected';
@@ -29,6 +31,7 @@ const errors: Record<number, ApiError> = {
   401: 'signed-out',
   404: 'not-found',
   409: 'already-friends',
+  410: 'closed',
   422: 'own-invitation',
   429: 'rate-limited',
 };

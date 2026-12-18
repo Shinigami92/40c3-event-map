@@ -147,6 +147,7 @@ const failures: Record<FlowFailure, string> = {
   'own-invitation': 'That is your own invitation. Your friend scans it with their phone.',
   'already-friends': 'You are already friends.',
   'rate-limited': 'Too many attempts. Wait a minute and try again.',
+  closed: 'Adding friends has ended for this event. Friends you already have stay.',
   unreachable: 'The server cannot be reached. Try again in a moment.',
   'signed-out': 'Your identity is not signed in. Try again in a moment.',
   invalid: 'Something did not fit. Try again.',

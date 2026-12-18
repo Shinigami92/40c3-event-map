@@ -73,6 +73,7 @@ fn error(error: InvitationError) -> Response {
         InvitationError::AlreadyFriends | InvitationError::TokenInUse => StatusCode::CONFLICT,
         InvitationError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         InvitationError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        InvitationError::Closed => StatusCode::GONE,
     }
     .into_response()
 }

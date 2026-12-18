@@ -105,6 +105,9 @@ pub struct Config {
     pub max_connections: usize,
     /// Queued messages per connection before a slow client is disconnected.
     pub outbox_capacity: usize,
+    /// No new invitations are created or redeemed (`INVITATIONS_CLOSED`, SPEC.md §19 "Event
+    /// shutdown", step 2). Friendships that exist keep working.
+    pub invitations_closed: bool,
 }
 
 impl Default for Config {
@@ -172,6 +175,7 @@ impl Default for Config {
             max_connections_per_identity: 6,
             max_connections: 20_000,
             outbox_capacity: 256,
+            invitations_closed: false,
         }
     }
 }
@@ -204,8 +208,9 @@ impl Config {
         }
     }
 
-    /// Reads `ALLOWED_ORIGINS` (comma-separated), `DELETE_INACTIVE_AFTER_DAYS` (`0`: never)
-    /// and `CLIENT_ADDRESS_HEADER`; everything else uses the defaults.
+    /// Reads `ALLOWED_ORIGINS` (comma-separated), `DELETE_INACTIVE_AFTER_DAYS` (`0`: never),
+    /// `CLIENT_ADDRESS_HEADER` and `INVITATIONS_CLOSED` (`true` or `false`); everything else
+    /// uses the defaults.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(origins) = std::env::var("ALLOWED_ORIGINS") {
@@ -220,6 +225,13 @@ impl Config {
                 format!("DELETE_INACTIVE_AFTER_DAYS must be a number of days: {days}")
             })?;
             config.delete_inactive_after_days = (days > 0).then_some(days);
+        }
+        if let Ok(closed) = std::env::var("INVITATIONS_CLOSED") {
+            config.invitations_closed = match closed.trim() {
+                "true" | "1" => true,
+                "false" | "0" | "" => false,
+                other => return Err(format!("INVITATIONS_CLOSED must be true or false: {other}")),
+            };
         }
         if let Ok(header) = std::env::var("CLIENT_ADDRESS_HEADER") {
             let header = header.trim();

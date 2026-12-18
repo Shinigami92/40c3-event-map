@@ -141,6 +141,7 @@ export type FlowFailure =
   | 'own-invitation'
   | 'already-friends'
   | 'rate-limited'
+  | 'closed'
   | 'unreachable'
   | 'signed-out'
   | 'invalid';
