@@ -50,6 +50,8 @@ export interface SimulatorController {
   serverMode: Ref<ServerMode>;
   /** The real-server connection of the loaded simulation, in `real` mode. */
   realServer: ShallowRef<RealServerSnapshot | null>;
+  /** Why the last scenario could not be loaded (for example, no elevators in the venue). */
+  problem: Ref<string | null>;
   load(scenarioId: string, seed: number): void;
   reset(): void;
   unload(): void;
@@ -81,6 +83,7 @@ export function createSimulatorController(options: {
   const simulation = shallowRef<Simulation | null>(null);
   const serverMode = ref<ServerMode>('model');
   const realServer = shallowRef<RealServerSnapshot | null>(null);
+  const problem = ref<string | null>(null);
   let bridge: RealServerBridge | null = null;
   let unsubscribe: (() => void)[] = [];
   let nextIndex = 0;
@@ -111,13 +114,20 @@ export function createSimulatorController(options: {
     scenarioId.value = id;
     seed.value = nextSeed;
     const real = serverMode.value === 'real';
-    const sim = createScenario({
-      world,
-      scenarioId: id,
-      seed: nextSeed,
-      startTime: options.startTime(),
-      transport: real ? 'external' : 'model',
-    });
+    let sim: Simulation;
+    try {
+      sim = createScenario({
+        world,
+        scenarioId: id,
+        seed: nextSeed,
+        startTime: options.startTime(),
+        transport: real ? 'external' : 'model',
+      });
+    } catch (error) {
+      problem.value = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    problem.value = null;
     options.store.resetStats();
     options.store.setFriends(sim.profiles());
     unsubscribe = [sim.onRosterChange(() => options.store.setFriends(sim.profiles()))];
@@ -182,6 +192,7 @@ export function createSimulatorController(options: {
     simulation,
     serverMode,
     realServer,
+    problem,
     load,
     reset: () => load(scenarioId.value, seed.value),
     unload,

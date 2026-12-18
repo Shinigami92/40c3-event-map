@@ -298,6 +298,8 @@ describe('step-free routes', () => {
         kind: 'elevator',
         elevatorId: 'e1',
         name: 'Lift A',
+        waitSeconds: 45,
+        rideSeconds: 7.5, // 5 m at 1.5 s per metre
       },
     ]);
     // The wait is part of the estimate.

@@ -9,7 +9,7 @@ import {
   type WebSocketLike,
 } from '@event-map/protocol';
 import { decodeDevPayload, encodeDevPayload } from './dev-payload.ts';
-import type { OutgoingEvent, Simulation } from './simulation.ts';
+import type { Friendship, OutgoingEvent, Simulation } from './simulation.ts';
 
 /*
  * Drives a simulation through the real server (SPEC.md §8.3): every simulated attendee
@@ -67,6 +67,8 @@ interface AttendeeClient {
   client: RelayClient;
   /** Sent `stopSharing`; the next position needs `startSharing` first. */
   stopped: boolean;
+  /** The friendship with this device as the server was last told. */
+  friendship: Friendship;
 }
 
 export class RealServerBridge {
@@ -154,13 +156,22 @@ export class RealServerBridge {
     return token;
   }
 
+  /** Tells the server about the friendship with this device (none: nothing to tell). */
+  async #befriend(identityId: string, friendship: Friendship): Promise<void> {
+    if (friendship === 'none') return;
+    await this.#post('/dev/friendships', {
+      a: this.viewerId,
+      b: identityId,
+      verified: friendship === 'verified',
+    });
+  }
+
   /** Signs in, re-creating identities and the friendship a server restart lost. */
   async #signIn(identityId: string): Promise<string> {
     if (identityId !== this.viewerId) await this.#ensure(this.viewerId);
     const token = await this.#ensure(identityId);
-    if (identityId !== this.viewerId) {
-      await this.#post('/dev/friendships', { a: this.viewerId, b: identityId });
-    }
+    const attendee = this.#attendees.get(this.#byIdentity.get(identityId) ?? '');
+    if (attendee) await this.#befriend(identityId, attendee.friendship);
     const base = this.#options.baseUrl.replace(/^http/, 'ws');
     return `${base}/ws?token=${encodeURIComponent(token)}`;
   }
@@ -176,7 +187,17 @@ export class RealServerBridge {
       this.#byIdentity.delete(attendee.identityId);
     }
     for (const [id, snapshot] of present) {
-      if (this.#attendees.has(id)) continue;
+      const known = this.#attendees.get(id);
+      if (known) {
+        // Accepted an invitation, or compared the safety number (scenario 12).
+        if (known.friendship !== snapshot.friendship) {
+          known.friendship = snapshot.friendship;
+          this.#befriend(known.identityId, snapshot.friendship).catch(
+            (error: unknown) => (this.#lastProblem = `${snapshot.name}: ${String(error)}`),
+          );
+        }
+        continue;
+      }
       const identityId = (this.#options.randomUUID ?? (() => crypto.randomUUID()))();
       const client = new RelayClient({
         url: () => this.#signIn(identityId),
@@ -185,7 +206,12 @@ export class RealServerBridge {
         onState: (state) => this.#sim.setExternalConnected(id, state === 'connected'),
         onProblem: (reason) => (this.#lastProblem = `${snapshot.name}: ${reason}`),
       });
-      this.#attendees.set(id, { identityId, client, stopped: false });
+      this.#attendees.set(id, {
+        identityId,
+        client,
+        stopped: false,
+        friendship: snapshot.friendship,
+      });
       this.#byIdentity.set(identityId, id);
       if (snapshot.online) client.start();
     }

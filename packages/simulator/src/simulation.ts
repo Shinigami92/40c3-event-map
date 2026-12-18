@@ -77,7 +77,22 @@ export interface AttendeeSpec {
   /** How long friends keep the last known position; null = off. Default 1 hour. */
   retentionMs?: number | null;
   permissions?: Partial<SimPermissions>;
+  /**
+   * How the attendee changes floors: `stepFree` avoids stairs and steps, `elevators` allows
+   * lifts (both as in the app's route options). Default: stairs only.
+   */
+  route?: { stepFree?: boolean; elevators?: boolean };
+  /** The friendship with this device (SPEC.md §10). Default: verified. */
+  friendship?: Friendship;
 }
+
+/**
+ * - `none`: not friends yet (an invitation is still to come); not in the friend list.
+ * - `unverified`: friends by link or typed code; nothing is exchanged until both sides
+ *   compared the safety number.
+ * - `verified`: both sides compared it (or scanned each other's QR code).
+ */
+export type Friendship = 'none' | 'unverified' | 'verified';
 
 /**
  * The two directions between an attendee and this device (SPEC.md §11). The attendee sets
@@ -107,6 +122,10 @@ export type TimelineAction =
   | { kind: 'start-sharing' }
   | { kind: 'stop-sharing' }
   | { kind: 'permissions'; permissions: Partial<SimPermissions> }
+  /** The attendee and this device become friends: by QR code (verified) or by link. */
+  | { kind: 'befriend'; verified: boolean }
+  /** Both sides compared the safety number. */
+  | { kind: 'verify' }
   | { kind: 'sensor-loss'; seconds: number }
   | { kind: 'positioning'; settings: Partial<PositioningSettings> }
   /** A sudden correction: the accumulated drift disappears at once. */
@@ -150,6 +169,7 @@ export interface AttendeeSnapshot {
   sharing: boolean;
   retentionMs: number | null;
   permissions: SimPermissions;
+  friendship: Friendship;
   sensorLost: boolean;
   positioning: PositioningSettings;
 }
@@ -215,6 +235,7 @@ interface Attendee {
   sharing: boolean;
   retentionMs: number | null;
   permissions: SimPermissions;
+  friendship: Friendship;
 }
 
 /** What the server knows about a sender. Memory only: lost when the server restarts. */
@@ -322,15 +343,18 @@ export class Simulation {
     return this.#elapsedMs / 1000;
   }
 
-  /** Synthetic identities for the friend list. */
+  /** Synthetic identities for the friend list: those who are friends already. */
   profiles(): FriendProfile[] {
-    return [...this.#attendees.values()].map(({ spec, permissions }) => ({
-      id: spec.id,
-      name: spec.name,
-      color: spec.color,
-      simulated: true,
-      hiddenByMe: !permissions.viewing,
-    }));
+    return [...this.#attendees.values()]
+      .filter((a) => a.friendship !== 'none')
+      .map(({ spec, permissions, friendship }) => ({
+        id: spec.id,
+        name: spec.name,
+        color: spec.color,
+        simulated: true,
+        hiddenByMe: !permissions.viewing,
+        ...(friendship === 'unverified' && { unverified: true }),
+      }));
   }
 
   /** Friend events as they arrive at this device. */
@@ -420,6 +444,7 @@ export class Simulation {
       sharing: a.sharing,
       retentionMs: a.retentionMs,
       permissions: { ...a.permissions },
+      friendship: a.friendship,
       sensorLost: a.sensorLostUntil > this.#elapsedMs,
       positioning: { ...a.positioning },
     }));
@@ -473,6 +498,7 @@ export class Simulation {
       sharing: spec.sharing ?? true,
       retentionMs: spec.retentionMs === undefined ? DEFAULT_RETENTION_MS : spec.retentionMs,
       permissions: { ...DEFAULT_PERMISSIONS, ...spec.permissions },
+      friendship: spec.friendship ?? 'verified',
     };
     this.#attendees.set(spec.id, attendee);
     this.#emitRoster();
@@ -556,6 +582,27 @@ export class Simulation {
     const sender = this.#server.get(id);
     if (sender && (a.permissions.onlyWhileActive || (before && !after))) sender.held = null;
     if (before && !after) {
+      this.#forward({ kind: 'stopped', friendId: id }, true);
+    } else if (!before && after && sender?.present) {
+      this.#forward({ kind: 'presence', friendId: id, connected: true });
+    }
+  }
+
+  /**
+   * The friendship changes (SPEC.md §10). Only a verified friendship lets anything through,
+   * so verifying shows the attendee at once, and a friendship that is not (yet) verified
+   * shows nothing.
+   */
+  setFriendship(id: string, friendship: Friendship): void {
+    const a = this.#attendees.get(id);
+    if (!a || a.friendship === friendship) return;
+    const before = this.#visible(a);
+    a.friendship = friendship;
+    this.#emitRoster();
+    const after = this.#visible(a);
+    const sender = this.#server.get(id);
+    if (before && !after) {
+      if (sender) sender.held = null;
       this.#forward({ kind: 'stopped', friendId: id }, true);
     } else if (!before && after && sender?.present) {
       this.#forward({ kind: 'presence', friendId: id, connected: true });
@@ -657,6 +704,12 @@ export class Simulation {
         return this.setSharing(id, false);
       case 'permissions':
         return this.setPermissions(id, action.permissions);
+      case 'befriend':
+        if (this.#attendees.get(id)?.friendship !== 'none') return;
+        return this.setFriendship(id, action.verified ? 'verified' : 'unverified');
+      case 'verify':
+        if (this.#attendees.get(id)?.friendship !== 'unverified') return;
+        return this.setFriendship(id, 'verified');
       case 'sensor-loss':
         return this.loseSensor(id, action.seconds);
       case 'positioning':
@@ -827,9 +880,9 @@ export class Simulation {
     }
   }
 
-  /** Both directions allow it (SPEC.md §11; the server checks this). */
+  /** A verified friendship, and both directions allow it (SPEC.md §10–11; the server checks this). */
   #visible(a: Attendee): boolean {
-    return a.permissions.sharesWithMe && a.permissions.viewing;
+    return a.friendship === 'verified' && a.permissions.sharesWithMe && a.permissions.viewing;
   }
 
   /**
@@ -863,7 +916,10 @@ export class Simulation {
         return;
       }
       sender.lastTimestamp = timestamp;
-      sender.held = event.retainUntil === null ? null : event;
+      // As the real server: nothing is held for a recipient who may not see the sender.
+      const attendee = this.#attendees.get(message.attendeeId);
+      const visible = attendee !== undefined && this.#visible(attendee);
+      sender.held = event.retainUntil === null || !visible ? null : event;
       if (!sender.sharing) {
         // Sharing again (the real client sends `startSharing` first): presence is back.
         sender.sharing = true;
@@ -923,7 +979,7 @@ export class Simulation {
     if (t < a.pausedUntil) return;
     const target = this.#nextTarget(a);
     if (!target) return;
-    const result = findRoute(this.world.nav, a.truth, target);
+    const result = findRoute(this.world.nav, a.truth, target, a.spec.route);
     if (result.ok && result.route.lengthMeters > 0.5) {
       a.walker = new RouteWalker(result.route, a.speed);
       a.walkedSeconds = 0;

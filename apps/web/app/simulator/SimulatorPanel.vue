@@ -52,6 +52,8 @@ const connectionText = computed(() => {
 });
 
 function state(a: AttendeeSnapshot): string {
+  if (a.friendship === 'none') return 'not a friend yet';
+  if (a.friendship === 'unverified') return 'not verified';
   if (!a.sharing) return 'not sharing';
   if (!a.permissions.sharesWithMe) return 'not sharing with me';
   if (!a.permissions.viewing) return 'hidden by me';
@@ -100,6 +102,7 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
       >
     </div>
     <p v-if="scenario" class="muted">{{ scenario.description }}</p>
+    <p v-if="sim.problem.value" class="problem" role="alert">{{ sim.problem.value }}</p>
 
     <div v-if="loaded" class="row">
       <button
@@ -244,6 +247,22 @@ function act(fn: (simulation: NonNullable<SimulatorController['simulation']['val
             <template v-else>none yet</template>
           </dd>
         </dl>
+        <div v-if="selected.friendship !== 'verified'" class="row">
+          <button
+            v-if="selected.friendship === 'none'"
+            title="The attendee accepts your invitation link: friends, but not verified"
+            @click="act((s) => s.setFriendship(selected!.id, 'unverified'))"
+          >
+            Accepts link
+          </button>
+          <button
+            v-else
+            title="You compare the safety number in person"
+            @click="act((s) => s.setFriendship(selected!.id, 'verified'))"
+          >
+            Compare safety number
+          </button>
+        </div>
         <div class="row">
           <label
             ><input
@@ -508,6 +527,10 @@ select option {
 .muted {
   opacity: 0.7;
   margin: 0;
+}
+.problem {
+  margin: 0;
+  color: var(--color-warn);
 }
 .small {
   font-size: var(--text-sm);

@@ -33,7 +33,17 @@ export type RouteTransition = {
   /** Where the staircase or elevator is. */
   point: Point2D;
   direction: 'up' | 'down';
-} & ({ kind: 'stairs' } | { kind: 'elevator'; elevatorId: string; name: string });
+} & (
+  | { kind: 'stairs' }
+  | {
+      kind: 'elevator';
+      elevatorId: string;
+      name: string;
+      /** Expected wait for the car, then the ride, in seconds (estimates). */
+      waitSeconds: number;
+      rideSeconds: number;
+    }
+);
 
 export interface Route {
   /** Avoids all steps (see `RouteOptions.stepFree`). */
@@ -312,6 +322,8 @@ export function findRoute(
           kind: 'elevator',
           elevatorId: portal.elevatorId,
           name: portal.name,
+          waitSeconds: portal.waitSeconds,
+          rideSeconds: portal.seconds - portal.waitSeconds,
         });
         elevatorSeconds += portal.seconds;
       }

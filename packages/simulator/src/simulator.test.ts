@@ -75,6 +75,33 @@ describe('RouteWalker', () => {
     expect(w.at(w.durationSeconds - 1)).toMatchObject({ levelId: 'L1', done: false });
     expect(w.at(w.durationSeconds)).toMatchObject({ levelId: 'L1', point: [100, 40], done: true });
   });
+
+  it('waits for the elevator and rides it, whatever the walking speed', () => {
+    const result = findRoute(
+      world.nav,
+      { levelId: 'L0', point: [100, 40] },
+      { levelId: 'L1', point: [100, 40] },
+      { stepFree: true, elevators: true },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    const [lift] = result.route.transitions;
+    if (lift?.kind !== 'elevator') throw new Error('no elevator');
+    for (const speed of [0.6, 1.2]) {
+      const w = new RouteWalker(result.route, speed);
+      const walkTo = result.route.legs[0]!.lengthMeters / speed;
+      // Waiting at the doors on the lower floor.
+      expect(w.at(walkTo + 1)).toMatchObject({ levelId: 'L0', point: lift.point });
+      expect(w.at(walkTo + lift.waitSeconds - 1)).toMatchObject({
+        levelId: 'L0',
+        point: lift.point,
+      });
+      // Riding: past halfway it is on the upper floor.
+      expect(w.at(walkTo + lift.waitSeconds + lift.rideSeconds * 0.75).levelId).toBe('L1');
+      expect(w.durationSeconds).toBeCloseTo(
+        walkTo + lift.waitSeconds + lift.rideSeconds + result.route.legs[1]!.lengthMeters / speed,
+      );
+    }
+  });
 });
 
 describe('Simulation', () => {
@@ -309,6 +336,47 @@ describe('Simulation', () => {
     for (const { id } of slow.snapshot()) slow.setNetwork(id, { latencyMs: 20_000 });
     slow.advance(60_000);
     expect(slow.network().stats.rejectedStale).toBeGreaterThan(0);
+  });
+
+  it('takes the elevator in the elevator scenario, never the stairs', () => {
+    const sim = createScenario({ world, scenarioId: 'elevator', seed: 3, startTime: START });
+    const levels = new Set<string>();
+    let atLift = 0;
+    let previous = sim.snapshot()[0]!.truth.levelId;
+    for (let t = 0; t < 6000; t++) {
+      sim.advance(100);
+      const { levelId, point } = sim.snapshot()[0]!.truth;
+      levels.add(levelId);
+      const atDoors = Math.hypot(point[0] - 115, point[1] - 55) < 3;
+      if (atDoors && t % 10 === 0) atLift++;
+      // Floors change only at the elevator, never at the staircase at (60, 55).
+      if (levelId !== previous) expect(atDoors).toBe(true);
+      previous = levelId;
+    }
+    expect([...levels].sort()).toEqual(['L0', 'L1']);
+    // At least one wait for the car (45 s) at the doors.
+    expect(atLift).toBeGreaterThan(45);
+  });
+
+  it('shows a friend by link only after the safety number is compared', () => {
+    const sim = createScenario({ world, scenarioId: 'invitation', seed: 4, startTime: START });
+    const events: FriendEvent[] = [];
+    sim.onEvent((event) => events.push(event));
+    const pixel = () => sim.profiles().find((p) => p.id === 'sim-1');
+    const aboutPixel = () => events.filter((e) => e.friendId === 'sim-1');
+
+    sim.advance(10_000);
+    expect(pixel()).toBeUndefined(); // not a friend yet
+    sim.advance(20_000); // 0:30: accepted by link
+    expect(pixel()).toMatchObject({ unverified: true });
+    expect(aboutPixel()).toEqual([]);
+    expect(sim.snapshot().find((a) => a.id === 'sim-1')!.friendship).toBe('unverified');
+    sim.advance(20_000); // 0:50: verified at 0:45
+    expect(pixel()).not.toHaveProperty('unverified');
+    expect(aboutPixel()[0]).toEqual({ kind: 'presence', friendId: 'sim-1', connected: true });
+    expect(aboutPixel().some((e) => e.kind === 'position')).toBe(true);
+    // Otter, verified from the start, was seen all along.
+    expect(events.find((e) => e.friendId === 'sim-0' && e.kind === 'position')).toBeDefined();
   });
 
   it('runs every scenario', () => {

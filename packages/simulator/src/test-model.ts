@@ -28,7 +28,10 @@ const area = (id: string, levelId: string, name: string, polygon: Polygon) => ({
   polygon,
 });
 
-/** Two 120 × 60 m floors with a staircase at (60, 55) and named areas on both. */
+/**
+ * Two 120 × 60 m floors with a staircase at (60, 55), an elevator at (115, 55) and named
+ * areas on both.
+ */
 export const testModel: VenueModel = {
   schemaVersion: 1,
   id: 'test',
@@ -74,7 +77,17 @@ export const testModel: VenueModel = {
     },
   ],
   pois: [],
-  elevators: [],
+  elevators: [
+    {
+      id: 'e1',
+      name: 'Lift',
+      confirmed: false,
+      stops: [
+        { levelId: 'L0', point: [115, 55] },
+        { levelId: 'L1', point: [115, 55] },
+      ],
+    },
+  ],
   labels: [],
   aliases: {},
 };

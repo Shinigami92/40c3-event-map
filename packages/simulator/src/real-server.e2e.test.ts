@@ -104,4 +104,57 @@ describe.skipIf(!SERVER)('simulation through the real server', () => {
       bridge.dispose();
     }
   });
+
+  it('passes nothing until a friend by link is verified', { timeout: 30_000 }, async () => {
+    const world = createWorld(testModel, buildNavGrid(testModel));
+    const sim = new Simulation({
+      world,
+      seed: 2,
+      startTime: Date.UTC(2025, 11, 28, 13, 0),
+      transport: 'external',
+      attendees: [
+        {
+          id: 'pixel',
+          name: 'Pixel',
+          color: 0x2ecc71,
+          start: { levelId: 'L0', point: [10, 10] },
+          speed: 1.2,
+          behavior: { kind: 'stationary' },
+          friendship: 'none',
+        },
+      ],
+      timeline: [
+        { atSeconds: 1, attendeeId: 'pixel', action: { kind: 'befriend', verified: false } },
+        { atSeconds: 4, attendeeId: 'pixel', action: { kind: 'verify' } },
+      ],
+    });
+    const events: FriendEvent[] = [];
+    const bridge = new RealServerBridge({
+      sim,
+      baseUrl: SERVER!,
+      createSocket: (url) => new WebSocket(url, { headers: { origin: ORIGIN } } as never),
+      onEvent: (event) => events.push(event),
+    });
+    let last = performance.now();
+    const run = async (ms: number) => {
+      const until = performance.now() + ms;
+      while (performance.now() < until) {
+        await wait(TICK_MS);
+        const now = performance.now();
+        sim.advance(now - last);
+        last = now;
+      }
+    };
+    try {
+      await run(3_500); // befriended by link at 1 s, not verified
+      expect(bridge.snapshot().attendeesConnected).toBe(1);
+      expect(sim.profiles()).toMatchObject([{ id: 'pixel', unverified: true }]);
+      expect(events).toEqual([]);
+      await run(2_500); // verified at 4 s
+      expect(events).toContainEqual({ kind: 'presence', friendId: 'pixel', connected: true });
+      expect(events.some((e) => e.kind === 'position')).toBe(true);
+    } finally {
+      bridge.dispose();
+    }
+  });
 });

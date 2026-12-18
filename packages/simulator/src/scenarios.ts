@@ -83,6 +83,31 @@ const wander = (pause: [number, number] = [10, 90]): Behavior => ({
 const largestFloor = (world: SimWorld) =>
   [...world.floors].sort((a, b) => b.walkable.length - a.walkable.length)[0]!.levelId;
 
+/** Avoids stairs and steps; changes floors by elevator only (as the app's step-free route). */
+const ELEVATOR_ONLY = { stepFree: true, elevators: true } as const;
+
+/**
+ * Two places on different floors that a step-free route connects by elevator. Tries places
+ * on the floors an elevator stops at, then the stops themselves.
+ */
+function placesLinkedByElevator(world: SimWorld, random: Random): [Target, Target] | null {
+  const elevators = world.model.elevators;
+  if (!elevators.length) return null;
+  const linked = (from: Target, to: Target) => {
+    const result = findRoute(world.nav, from, to, ELEVATOR_ONLY);
+    return result.ok && result.route.transitions.some((t) => t.kind === 'elevator');
+  };
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const elevator = random.pick(elevators);
+    const [a, b] = [random.pick(elevator.stops), random.pick(elevator.stops)];
+    if (a.levelId === b.levelId) continue;
+    const from = attempt < 30 ? world.randomPlace(random, a.levelId) : world.near(random, a, 15);
+    const to = attempt < 30 ? world.randomPlace(random, b.levelId) : world.near(random, b, 15);
+    if (linked(from, to)) return [from, to];
+  }
+  return null;
+}
+
 /** A route between two places on different floors, if the data has one. */
 function placesOnDifferentFloors(world: SimWorld, random: Random): [Target, Target] {
   for (let attempt = 0; attempt < 30; attempt++) {
@@ -258,6 +283,52 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: 'elevator',
+    title: 'Takes the elevator',
+    specNumber: 7,
+    description:
+      'Otter avoids stairs and steps (as a step-free route does) and goes between two floors by elevator, back and forth: walks to it, waits for the car, rides, walks on. Needs a venue model with elevators.',
+    build(world, random) {
+      const places = placesLinkedByElevator(world, random);
+      if (!places)
+        throw new Error('This venue model has no elevator between two reachable places.');
+      const [from, to] = places;
+      return {
+        attendees: [
+          syntheticAttendee(
+            0,
+            from,
+            { kind: 'waypoints', targets: [to, from], loop: true, pauseSeconds: [10, 20] },
+            { route: ELEVATOR_ONLY },
+          ),
+        ],
+        timeline: [],
+      };
+    },
+  },
+  {
+    id: 'invitation',
+    title: 'New friend by link',
+    specNumber: 12,
+    description:
+      'Otter is a friend already. Pixel accepts your invitation link at 0:15 and is listed as not verified: nothing about Pixel arrives, neither presence nor position. At 0:45 you two compare the safety number, and Pixel appears.',
+    build(world, random) {
+      const levelId = largestFloor(world);
+      return {
+        attendees: [
+          syntheticAttendee(0, world.randomPlace(random, levelId), wander([5, 20])),
+          syntheticAttendee(1, world.randomPlace(random, levelId), wander([5, 20]), {
+            friendship: 'none',
+          }),
+        ],
+        timeline: [
+          { atSeconds: 15, attendeeId: 'sim-1', action: { kind: 'befriend', verified: false } },
+          { atSeconds: 45, attendeeId: 'sim-1', action: { kind: 'verify' } },
+        ],
+      };
+    },
+  },
+  {
     id: 'positioning-failure',
     title: 'Positioning fails and recovers',
     specNumber: 8,
@@ -399,9 +470,7 @@ export const scenarios: Scenario[] = [
 
 /** SPEC.md §8.5 entries that need parts that do not exist yet. */
 export const PENDING_SCENARIOS = [
-  { specNumber: 7, reason: 'simulated attendees do not take elevators yet' },
-  { specNumber: 11, reason: 'linked devices need identities' },
-  { specNumber: 12, reason: 'invitations need identities and the server' },
+  { specNumber: 11, reason: 'linked devices are not built yet' },
 ] as const;
 
 function pointAlong(points: readonly [number, number][], distance: number): [number, number] {

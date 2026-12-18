@@ -5,7 +5,7 @@ import type { Route } from '@event-map/routing';
 export const STAIRS_SECONDS = 15;
 
 interface Segment {
-  /** Level while on this segment; stairs switch to `toLevelId` halfway. */
+  /** Level while on this segment; stairs and elevator rides switch to `toLevelId` halfway. */
   levelId: string;
   toLevelId: string;
   from: Point2D;
@@ -20,7 +20,11 @@ export interface WalkerPosition {
   done: boolean;
 }
 
-/** Walks along a route at a constant speed, taking stairs at the transitions. */
+/**
+ * Walks along a route at a constant speed, taking stairs at the transitions. At an
+ * elevator it waits for the car and rides, for the times the route estimates, whatever
+ * the walking speed.
+ */
 export class RouteWalker {
   readonly #segments: Segment[] = [];
   readonly durationSeconds: number;
@@ -43,7 +47,26 @@ export class RouteWalker {
         time += duration;
       }
       const transition = route.transitions[i];
-      if (transition) {
+      if (transition?.kind === 'elevator') {
+        const at = { from: transition.point, to: transition.point };
+        this.#segments.push(
+          {
+            levelId: transition.fromLevelId,
+            toLevelId: transition.fromLevelId,
+            ...at,
+            start: time,
+            duration: transition.waitSeconds,
+          },
+          {
+            levelId: transition.fromLevelId,
+            toLevelId: transition.toLevelId,
+            ...at,
+            start: time + transition.waitSeconds,
+            duration: transition.rideSeconds,
+          },
+        );
+        time += transition.waitSeconds + transition.rideSeconds;
+      } else if (transition) {
         const duration = (STAIRS_SECONDS * 1.2) / speed;
         this.#segments.push({
           levelId: transition.fromLevelId,

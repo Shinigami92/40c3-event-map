@@ -21,6 +21,11 @@ export interface FriendProfile {
   simulated: boolean;
   /** This device chose not to see the friend (SPEC.md §11): nothing arrives, by request. */
   hiddenByMe?: boolean;
+  /**
+   * The safety number has not been compared on both sides yet (SPEC.md §10): nothing
+   * arrives, neither presence nor positions, until it is.
+   */
+  unverified?: boolean;
 }
 
 /** The feed's connection to the server, as this device sees it. */

@@ -56,6 +56,8 @@ export interface ElevatorPortal extends PortalBase {
   name: string;
   /** Waiting and riding time, in seconds. */
   seconds: number;
+  /** Of that, the expected wait for the car. */
+  waitSeconds: number;
 }
 
 export type Portal = StairsPortal | ElevatorPortal;
@@ -400,6 +402,7 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
           elevatorId: elevator.id,
           name: elevator.name,
           seconds,
+          waitSeconds: o.elevatorWaitSeconds,
         });
       }
     }
