@@ -19,6 +19,7 @@ packages/simulator/      Development simulator: deterministic attendees, positio
 packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
 packages/crypto/         Identity keys, fingerprints, safety numbers, signed auth messages (docs/CRYPTOGRAPHY.md)
 packages/identity/       Identity on the device (IndexedDB), registration and sign-in
+packages/synthetic/      Synthetic clients: production smoke test and relay load test
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)
 deploy/                  Production: Docker Compose stacks for the web host and the relay host
 ```
@@ -109,6 +110,8 @@ The protocol types are defined once in `apps/server/src/protocol.rs`. `cargo tes
 ```sh
 pnpm format:check && pnpm typecheck && pnpm test
 pnpm test:server   # simulator through the real server (needs Rust)
+pnpm smoke <app URL>   # a deployment, with synthetic identities (deploy/README.md)
+pnpm load-test     # a local release build of the relay under load (docs/RUNBOOK.md)
 cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --features dev-auth
 ```
@@ -117,7 +120,7 @@ The PostgreSQL tests (`apps/server/tests/postgres.rs`) skip without `DATABASE_UR
 
 ## Event shutdown
 
-After the event (SPEC.md §15, "Event shutdown"), stop the server, then delete every identity and friendship:
+Running the event and shutting it down step by step: [docs/RUNBOOK.md](docs/RUNBOOK.md). After the event (SPEC.md §19, "Event shutdown"), `INVITATIONS_CLOSED=true` stops new friendships; then stop the server and delete every identity and friendship:
 
 ```sh
 DATABASE_URL=… event-map-server delete-all-data --yes

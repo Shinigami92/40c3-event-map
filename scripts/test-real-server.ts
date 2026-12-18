@@ -1,6 +1,7 @@
 /**
  * Runs the tests that need the real server (SPEC.md §8.3): builds it with `dev-auth`,
- * starts it on a free local port, runs the `*.e2e.test.ts` files against it and stops it.
+ * starts it on a free local port, runs the `*.e2e.test.ts` files and the smoke test
+ * (`pnpm smoke`) against it and stops it.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -42,7 +43,13 @@ try {
     stdio: 'inherit',
     env: { ...process.env, EVENT_MAP_SERVER_URL: url },
   });
-  status = tests.status ?? 1;
+  // The production smoke test, against this server (it uses no development routes).
+  const smoke = spawnSync(
+    'node',
+    ['packages/synthetic/src/smoke.ts', 'http://localhost:3040', '--api', url, '--skip-static'],
+    { stdio: 'inherit' },
+  );
+  status = tests.status || smoke.status || 0;
 } finally {
   server.kill();
 }

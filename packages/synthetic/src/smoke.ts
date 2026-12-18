@@ -1,0 +1,216 @@
+/**
+ * Production smoke test (SPEC.md §8.7, §19): synthetic identities sign up, become friends,
+ * exchange opaque envelopes through the relay, and are deleted again.
+ *
+ *   pnpm smoke https://map.example.org
+ *   pnpm smoke http://localhost:3040 --api http://127.0.0.1:8080
+ *
+ * It needs no development features: it uses the same API as the app. Envelopes carry
+ * random bytes, never positions. Exit code 0 when every check passed.
+ */
+import { parseArgs } from 'node:util';
+import type { FriendPermissions, ServerMessage } from '@event-map/protocol';
+import { nodeSocket, SyntheticPerson } from './client.ts';
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    api: { type: 'string' },
+    origin: { type: 'string' },
+    'skip-static': { type: 'boolean', default: false },
+    timeout: { type: 'string', default: '10000' },
+  },
+});
+const appUrl = positionals[0];
+if (!appUrl) {
+  console.error(
+    'usage: pnpm smoke <app URL> [--api <API URL>] [--origin <origin>] [--skip-static]',
+  );
+  process.exit(2);
+}
+const app = new URL(appUrl);
+const origin = values.origin ?? app.origin;
+const apiUrl = (values.api ?? new URL('/api', app).href).replace(/\/$/, '');
+const TIMEOUT = Number(values.timeout);
+
+let failed = 0;
+async function check(name: string, run: () => Promise<string | void>): Promise<boolean> {
+  const started = performance.now();
+  try {
+    const note = await run();
+    const ms = Math.round(performance.now() - started);
+    console.log(`✓ ${name} (${ms} ms)${note ? `: ${note}` : ''}`);
+    return true;
+  } catch (error) {
+    failed++;
+    console.log(`✗ ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}
+
+function expect(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const is =
+  <K extends ServerMessage['type']>(type: K) =>
+  (message: ServerMessage): message is Extract<ServerMessage, { type: K }> =>
+    message.type === type;
+
+console.log(`App ${app.href}, API ${apiUrl}, origin ${origin}\n`);
+
+// ------------------------------------------------------------------ static app and health
+
+if (!values['skip-static']) {
+  await check('app page with security headers', async () => {
+    const response = await fetch(app);
+    expect(response.ok, `HTTP ${response.status}`);
+    const headers = response.headers;
+    const missing = ['content-security-policy', 'x-content-type-options', 'referrer-policy'].filter(
+      (name) => !headers.has(name),
+    );
+    if (app.protocol === 'https:' && !headers.has('strict-transport-security')) {
+      missing.push('strict-transport-security');
+    }
+    expect(missing.length === 0, `missing ${missing.join(', ')}`);
+  });
+  await check('web app manifest', async () => {
+    const response = await fetch(new URL('/manifest.webmanifest', app));
+    expect(response.ok, `HTTP ${response.status}`);
+  });
+}
+
+await check('API health', async () => {
+  const response = await fetch(`${apiUrl}/health`);
+  expect(response.ok, `HTTP ${response.status}`);
+  const body = (await response.json()) as { status?: string };
+  expect(body.status === 'ok', JSON.stringify(body));
+});
+await check('API ready (database reachable)', async () => {
+  const response = await fetch(`${apiUrl}/ready`);
+  expect(response.ok, `HTTP ${response.status}: ${await response.text()}`);
+});
+await check('refuses a request without the CSRF header', async () => {
+  const response = await fetch(`${apiUrl}/auth/challenge`, {
+    method: 'POST',
+    headers: { origin },
+  });
+  expect(response.status === 403, `expected 403, got ${response.status}`);
+});
+await check('refuses a WebSocket from another origin', async () => {
+  const closed = await new Promise<boolean>((resolve) => {
+    const socket = nodeSocket(`${apiUrl.replace(/^http/, 'ws')}/ws`, 'https://evil.example');
+    socket.onopen = () => resolve(false);
+    socket.onclose = () => resolve(true);
+    socket.onerror = () => {};
+    setTimeout(() => resolve(false), TIMEOUT);
+  });
+  expect(closed, 'the connection was accepted');
+});
+
+// ------------------------------------------------------------------ synthetic identities
+
+const people: SyntheticPerson[] = [];
+try {
+  const ok = await check('register three synthetic identities', async () => {
+    for (let i = 0; i < 3; i++) people.push(await SyntheticPerson.register({ apiUrl, origin }));
+  });
+  if (!ok) throw new Error('stop');
+  const [alice, bob, carol] = people as [SyntheticPerson, SyntheticPerson, SyntheticPerson];
+
+  await check('session cookie signs in', async () => {
+    expect((await alice.auth.session()) === alice.id, 'no session');
+  });
+
+  const friends = await check('friendship by QR codes, verified on both sides', async () => {
+    await alice.befriend(bob);
+    const list = await alice.friends.friends();
+    expect(list.ok, `friend list: ${list.ok ? '' : list.error}`);
+    const entry = list.value.find((f) => f.identity.identityId === bob.id);
+    expect(entry?.verifiedByMe && entry.verifiedByThem, 'not verified on both sides');
+  });
+  if (!friends) throw new Error('stop');
+
+  await check('WebSocket sessions', async () => {
+    for (const person of people) person.connect();
+    for (const person of people) {
+      expect(await person.inbox.waitFor(is('welcome'), TIMEOUT), 'no welcome');
+    }
+  });
+
+  await check('presence reaches the friend', async () => {
+    const online = await bob.inbox.waitFor(
+      (m) => m.type === 'presence' && m.identityId === alice.id && m.online,
+      TIMEOUT,
+    );
+    expect(online, 'Bob did not see Alice online');
+  });
+
+  let sent = '';
+  await check('relay delivers to the friend, and to nobody else', async () => {
+    const [toBob, toCarol] = [alice.envelope(bob.id, 60_000), alice.envelope(carol.id, 60_000)];
+    sent = toBob.ciphertext;
+    const since = carol.inbox.messages.length;
+    expect(alice.relay!.send({ type: 'location', envelopes: [toBob, toCarol] }), 'not connected');
+    const got = await bob.inbox.waitFor(
+      (m) => m.type === 'location' && m.envelope.ciphertext === sent,
+      TIMEOUT,
+    );
+    expect(got, 'Bob received nothing');
+    expect(!(got.type === 'location' && got.held), 'arrived as held');
+    const stray = await carol.inbox.waitFor((m) => m.type === 'location', 2_000, since);
+    expect(!stray, 'Carol, who is no friend, received an envelope');
+    const rejected = alice.inbox.messages.find((m) => m.type === 'rejected');
+    expect(!rejected, `rejected: ${JSON.stringify(rejected)}`);
+  });
+
+  await check('a reconnect gets the held last known position', async () => {
+    bob.disconnect();
+    const since = bob.inbox.messages.length;
+    bob.connect();
+    const held = await bob.inbox.waitFor(
+      (m) => m.type === 'location' && m.held && m.envelope.ciphertext === sent,
+      TIMEOUT,
+      since,
+    );
+    expect(held, 'no held position after reconnecting');
+  });
+
+  await check('revoking sharing stops delivery at once', async () => {
+    const closed: FriendPermissions = {
+      shareMyLocation: false,
+      allowViewingTheirLocation: true,
+      shareOnlyWhileActive: false,
+      locationPrecision: 'precise',
+    };
+    const since = bob.inbox.messages.length;
+    const result = await alice.friends.setPermissions(bob.id, closed);
+    expect(result.ok, `permissions: ${result.ok ? '' : result.error}`);
+    const stopped = await bob.inbox.waitFor(
+      (m) => m.type === 'sharingStopped' && m.identityId === alice.id,
+      TIMEOUT,
+      since,
+    );
+    expect(stopped, 'Bob was not told');
+    const after = alice.envelope(bob.id, null);
+    alice.relay!.send({ type: 'location', envelopes: [after] });
+    const leaked = await bob.inbox.waitFor(
+      (m) => m.type === 'location' && m.envelope.ciphertext === after.ciphertext,
+      2_000,
+      since,
+    );
+    expect(!leaked, 'delivered after revoking');
+  });
+} catch (error) {
+  if (!(error instanceof Error && error.message === 'stop')) throw error;
+} finally {
+  await check('delete the synthetic identities', async () => {
+    const results = await Promise.all(people.map((person) => person.delete()));
+    const left = results.filter((ok) => !ok).length;
+    expect(left === 0, `${left} could not be deleted; they expire after the inactivity limit`);
+    return `${results.length} deleted`;
+  });
+}
+
+console.log(failed ? `\n${failed} check(s) failed` : '\nAll checks passed');
+process.exit(failed ? 1 : 0);

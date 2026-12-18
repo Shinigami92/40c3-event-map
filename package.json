@@ -19,6 +19,8 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "test:server": "node scripts/test-real-server.ts",
+    "smoke": "node packages/synthetic/src/smoke.ts",
+    "load-test": "node packages/synthetic/src/load-test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

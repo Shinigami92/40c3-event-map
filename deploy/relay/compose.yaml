@@ -1,7 +1,14 @@
 # The relay host: relay, PostgreSQL and a TLS front (deploy/README.md).
 # Variables from .env next to this file: RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS,
-# POSTGRES_PASSWORD, optionally DELETE_INACTIVE_AFTER_DAYS and IMAGE_TAG.
+# POSTGRES_PASSWORD, optionally DELETE_INACTIVE_AFTER_DAYS, INVITATIONS_CLOSED and IMAGE_TAG.
 name: event-map-relay
+
+# Docker keeps container logs without a limit unless told otherwise.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '5'
 
 services:
   postgres:
@@ -20,6 +27,7 @@ services:
       retries: 20
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    logging: *logging
 
   relay:
     build:
@@ -32,15 +40,29 @@ services:
       ALLOWED_ORIGINS: https://${WEB_DOMAIN:?set WEB_DOMAIN in .env}
       CLIENT_ADDRESS_HEADER: x-forwarded-for
       DELETE_INACTIVE_AFTER_DAYS: ${DELETE_INACTIVE_AFTER_DAYS:-60}
+      # After the event: no new friendships (deploy/README.md, "After the event").
+      INVITATIONS_CLOSED: ${INVITATIONS_CLOSED:-false}
       RUST_LOG: info
+      LOG_FORMAT: json
     depends_on:
       postgres:
         condition: service_healthy
     networks: [database, front]
+    # `/ready`: the relay answers and reaches the database. The image has no shell or curl,
+    # so the binary asks itself.
+    healthcheck:
+      test: [CMD, /usr/local/bin/event-map-server, healthcheck]
+      interval: 10s
+      timeout: 6s
+      start_period: 10s
+      retries: 3
+    # Time to close the WebSockets and write the last changes (up to 5 s and 10 s).
+    stop_grace_period: 30s
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
     restart: unless-stopped
+    logging: *logging
 
   caddy:
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
@@ -62,6 +84,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     restart: unless-stopped
+    logging: *logging
 
 networks:
   # The database has no way out and is reachable only from the relay.

@@ -342,6 +342,18 @@ importers:
         specifier: workspace:*
         version: link:../venue-model
 
+  packages/synthetic:
+    dependencies:
+      '@event-map/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@event-map/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@event-map/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/venue-model:
     dependencies:
       zod:

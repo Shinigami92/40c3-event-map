@@ -2,6 +2,13 @@
 # Variables from .env next to this file: WEB_DOMAIN, RELAY_UPSTREAM, optionally IMAGE_TAG.
 name: event-map-web
 
+# Docker keeps container logs without a limit unless told otherwise.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '5'
+
 services:
   web:
     build:
@@ -25,6 +32,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     restart: unless-stopped
+    logging: *logging
 
 networks:
   # IPv6 on the container network, so that Docker forwards IPv6 visitors with their own

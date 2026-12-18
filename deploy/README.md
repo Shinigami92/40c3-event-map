@@ -48,11 +48,47 @@ cp .env.example .env    # RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS, POSTGRES_PASS
 docker compose pull && docker compose up -d
 ```
 
-The relay runs its database migrations on start. After the event (README, "After the event"), stop it and delete every identity, friendship and tombstone:
+The relay runs its database migrations on start. After the event (`docs/RUNBOOK.md`, "After the event"), close invitations, stop it and delete every identity, friendship and tombstone:
 
 ```sh
 docker compose stop relay
 docker compose run --rm relay delete-all-data --yes
+```
+
+## Environment variables
+
+Relay host (`deploy/relay/.env`):
+
+| Variable                     | Meaning                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `RELAY_DOMAIN`               | This host's name; Caddy gets its certificate for it.                                  |
+| `WEB_DOMAIN`                 | The app's host name; the only origin the relay allows (`ALLOWED_ORIGINS`).            |
+| `WEB_PROXY_IPS`              | The web host's public addresses, space-separated; nobody else may connect.            |
+| `POSTGRES_PASSWORD`          | URL-safe; part of the relay's `DATABASE_URL`.                                         |
+| `DELETE_INACTIVE_AFTER_DAYS` | Identities not signed in for this many days are deleted (default 60, `0` keeps them). |
+| `INVITATIONS_CLOSED`         | `true` after the event: no new invitations; existing friendships keep working.        |
+| `IMAGE_TAG`                  | The published image to run (`sha-<commit>` or a version).                             |
+
+The relay itself also reads `BIND_ADDR` (default `127.0.0.1:8080`; the image sets `0.0.0.0:8080`), `DATABASE_URL` (without it, memory only), `RUN_MIGRATIONS` (`false` when someone else applies them), `ALLOWED_ORIGINS` (comma-separated), `CLIENT_ADDRESS_HEADER` (the header the reverse proxy puts the client address in), `RUST_LOG` (log levels) and `LOG_FORMAT` (`json` for one JSON object per line). `deploy/relay/compose.yaml` sets them.
+
+Web host (`deploy/web/.env`): `WEB_DOMAIN`, `RELAY_UPSTREAM` (the relay host's URL) and `IMAGE_TAG`. A changed version of the app sets `NUXT_PUBLIC_SOURCE_URL` when building, so that it links to its own source (README, "License").
+
+## Health, logs and monitoring
+
+- `GET /api/health` answers `{"status":"ok"}` when the relay runs; `GET /api/ready` answers `{"status":"ready"}` when it also reaches the database, `503` otherwise. Neither says anything else.
+- The relay container's health check runs `event-map-server healthcheck`, which asks `/ready` (the image has no shell or curl); `docker compose ps` shows the result.
+- The relay logs JSON and, once a minute, a status line with totals only (connections, identities online, identities, friendships, held positions, open invitations, pending database writes). Docker keeps at most 5 × 10 MB of logs per container. Caddy logs no requests.
+- On `docker compose stop` the relay closes every WebSocket (clients reconnect with backoff) and writes what is left to the database; `stop_grace_period` gives it 30 s.
+
+What to watch and what to do when something goes wrong: `docs/RUNBOOK.md`.
+
+## Smoke test and load test
+
+From any machine with this repository and Node:
+
+```sh
+pnpm smoke https://map.example.org   # production, with synthetic identities it deletes again
+pnpm load-test                       # a local release build with dev-auth; see docs/RUNBOOK.md
 ```
 
 ## What the images contain, and what not
@@ -72,4 +108,5 @@ docker compose run --rm relay delete-all-data --yes
 - Both stacks enable IPv6 on their container networks; Docker must have IPv6 packet filtering on (`ip6tables`, the default since Docker 27). Then check that the relay sees real client addresses: from two different networks, sign in a few times quickly and confirm that only one of them gets `429`.
 - Check the headers on the live site, for example with `curl -sI https://map.example.org/`.
 - Run `node scripts/check-release.ts` against what is deployed, as `docs/HARDENING.md` ("Release checks") describes.
-- Back up the `postgres` volume if identities and friendships must survive a lost host; they are deleted after the event anyway.
+- Run `pnpm smoke https://<WEB_DOMAIN>` and fix what fails.
+- Make a backup and try restoring it (`docs/RUNBOOK.md`, "Backup and restore"), if identities and friendships must survive a lost host; they are deleted after the event anyway.
