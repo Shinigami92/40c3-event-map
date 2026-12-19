@@ -43,8 +43,11 @@ class FakeServer implements FriendsApi {
     this.calls.push(`get ${id}`);
     return ok(this.view!);
   }
+  /** Set by a test: `confirm` waits for it, as for a server that does not answer. */
+  stalled: Promise<ApiResult<InvitationState>> | null = null;
   async confirm(id: string, keyVerified: boolean) {
     this.calls.push(`confirm ${id} ${keyVerified}`);
+    if (this.stalled) return this.stalled;
     return ok({ ...this.view!, confirmedByMe: true, completed: this.completeOnConfirm });
   }
   async cancel(id: string) {
@@ -209,5 +212,77 @@ describe('InvitationFlow, the inviter scanning the response code', () => {
     });
     expect((await pins.all())[0]?.verified).toBe(true);
     expect(server.calls.slice(-2)).toEqual([`confirm ${MINE} true`, `verify ${friend.identityId}`]);
+  });
+});
+
+describe('InvitationFlow, one action at a time (C6)', () => {
+  /** Lets everything that can run without the server run. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it('makes a second action wait for a confirmation the server has not answered', async () => {
+    server.view = view(OTHER, encodePublicIdentity(friend));
+    expect((await flow.redeemCode('ABCDEFGH')).step).toBe('joined');
+    let answer!: (result: ApiResult<InvitationState>) => void;
+    server.stalled = new Promise((resolve) => (answer = resolve));
+    const confirming = flow.confirm('Bob');
+    await settle();
+    // The pin is written, the server has not answered. The user taps again.
+    expect(await pins.all()).toHaveLength(1);
+    const again = flow.redeemCode('ABCDEFGH');
+    await settle();
+    expect(server.calls.filter((call) => call === 'redeem')).toHaveLength(1);
+    // The confirmation fails: its pin goes, as there was none before. Joining again during
+    // the wait would have taken that pin for an earlier one, and kept it.
+    answer({ ok: false, error: 'unreachable' });
+    expect((await confirming).step).toBe('failed');
+    expect((await again).step).toBe('joined');
+    expect(await pins.all()).toEqual([]);
+  });
+
+  it('lets an action use another one without waiting for itself', async () => {
+    // Scanning the response before the app has asked the server who joined: the scan asks.
+    await flow.invite();
+    server.view = { ...view(MINE, encodePublicIdentity(friend)), inviter: true };
+    expect(await flow.scanResponse(await response(MINE, friend))).toMatchObject({
+      step: 'joined',
+      verified: true,
+    });
+    // A new invitation while one is open withdraws the open one first.
+    expect((await flow.invite()).step).toBe('inviting');
+    expect(server.calls).toContain(`cancel ${MINE}`);
+  });
+
+  it('runs every action through the queue it was given', async () => {
+    const ran: number[] = [];
+    let running = 0;
+    const queued = new InvitationFlow({
+      client: server,
+      pins,
+      me: { identity: me, fingerprint: await fingerprint(me) },
+      origin: ORIGIN,
+      serial: async (task) => {
+        ran.push(++running);
+        try {
+          return await task();
+        } finally {
+          running--;
+        }
+      },
+    });
+    await queued.invite();
+    server.view = { ...view(MINE, encodePublicIdentity(friend)), inviter: true };
+    await queued.poll();
+    await queued.scanResponse(await response(MINE, friend));
+    await queued.confirm('Bob');
+    await queued.cancel();
+    server.view = view(OTHER, encodePublicIdentity(friend));
+    await queued.redeemCode('ABCDEFGH');
+    const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    await queued.redeem(
+      { kind: 'invite', token, commitment: new Uint8Array(32), code: null },
+      false,
+    );
+    // Seven actions, each through the queue once, none from inside another.
+    expect(ran).toEqual([1, 1, 1, 1, 1, 1, 1]);
   });
 });

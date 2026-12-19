@@ -7,6 +7,7 @@ import {
   decodeBundle,
   pinnedIdentity,
   reconcile,
+  serialQueue,
   syncPermissions,
   type FriendEntry,
 } from '@event-map/identity';
@@ -31,12 +32,8 @@ function setup() {
   const changedByServer = ref<string[]>([]);
 
   // One at a time, so that a sync never writes back settings older than a change just made.
-  let queue: Promise<unknown> = Promise.resolve();
-  function serial<T>(task: () => Promise<T>): Promise<T> {
-    const next = queue.then(task, task);
-    queue = next.catch(() => undefined);
-    return next;
-  }
+  // The invitation flow writes pins too, and goes through the same queue.
+  const serial = serialQueue();
 
   /** The server's friend list from the last successful load. */
   let last: FriendInfo[] | null = null;
@@ -77,7 +74,7 @@ function setup() {
   function newFlow(): InvitationFlow | null {
     const me = identity.me.value;
     if (!me) return null;
-    return new InvitationFlow({ client, pins, me, origin: window.location.origin });
+    return new InvitationFlow({ client, pins, me, origin: window.location.origin, serial });
   }
 
   /** The friend's public identity: the pinned one, or the server's for unknown friends. */

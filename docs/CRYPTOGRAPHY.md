@@ -414,8 +414,8 @@ Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or t
 - **C2, fixed:** the inviter took the invitation ID from the server's answer. An answer about another invitation now ends the flow.
 - **C3, fixed:** a malformed identity or invitation ID from the server threw instead of failing.
 - **C4, fixed:** off-curve signing keys and low-order encryption keys were pinned. `strictPoint` checks the curve (Web Crypto does not); the encryption key must give a non-zero X25519 agreement.
-- **C5, open:** without settings stored on the device, a pin adopts the server's copy, and the global switch is not checked for a boolean. Only pins from before the settings were kept on the device.
-- **C6:** a scan after confirming now verifies the pin and tells the server (fixed); the user's own bundle is refused as a friend (fixed); races between a stalled `confirm()` and other pin writes (open).
+- **C5, fixed after the review (not reviewed again):** without settings stored on the device, a pin adopts the server's copy, narrowed to the default; the server's values were not checked for their type. A value that is not the boolean or the word the protocol names now counts as the private one, and an answer about the global switch that is not a boolean changes nothing. Only pins from before the settings were kept on the device adopt anything.
+- **C6:** a scan after confirming now verifies the pin and tells the server (fixed); the user's own bundle is refused as a friend (fixed); races between a stalled `confirm()` and other pin writes (fixed after the review, not reviewed again): the actions of an invitation run one at a time, in the same queue as the app's other writes to the pins, and the settings sync reads a pin again before it writes to it.
 - **S1, fixed:** WebSockets that have not said `hello` count against a cap per identity (6, then `429`), so one identity cannot take every slot.
 - **S2, fixed:** the sequence check came after authorization, so a repeated sequence told the sender whether a friend lets them be seen.
 - **S3, fixed:** a socket opened before sign-out could still say `hello`. Connecting checks the sign-in session now.

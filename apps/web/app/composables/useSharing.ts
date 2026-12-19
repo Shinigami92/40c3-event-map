@@ -55,6 +55,7 @@ function setup() {
 
   async function upload(value: boolean) {
     const result = await friendships.client.setSharing(value);
+    // `=== value`: an answer that is not this boolean confirms nothing.
     const confirmed = result.ok && result.value.active === value;
     if (device.value?.active === value) save({ active: value, synced: confirmed });
     return confirmed;
@@ -65,6 +66,7 @@ function setup() {
     const result = await friendships.client.sharing();
     if (!result.ok) return;
     const action = reconcileSwitch(device.value, result.value.active);
+    if (!action) return;
     save(action.state);
     if (action.kind === 'upload') {
       if (action.changedByServer) changedByServer.value = true;

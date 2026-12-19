@@ -18,12 +18,16 @@ export const DEFAULT_PERMISSIONS: FriendPermissions = {
   locationPrecision: 'precise',
 };
 
-/** The more private of two settings: neither can widen what the other allows. */
+/**
+ * The more private of two settings: neither can widen what the other allows. One of them may
+ * come from the server, so a value that is not what the type says counts as the private one.
+ */
 export function narrower(a: FriendPermissions, b: FriendPermissions): FriendPermissions {
   return {
-    shareMyLocation: a.shareMyLocation && b.shareMyLocation,
-    allowViewingTheirLocation: a.allowViewingTheirLocation && b.allowViewingTheirLocation,
-    shareOnlyWhileActive: a.shareOnlyWhileActive || b.shareOnlyWhileActive,
+    shareMyLocation: a.shareMyLocation === true && b.shareMyLocation === true,
+    allowViewingTheirLocation:
+      a.allowViewingTheirLocation === true && b.allowViewingTheirLocation === true,
+    shareOnlyWhileActive: a.shareOnlyWhileActive !== false || b.shareOnlyWhileActive !== false,
     locationPrecision:
       a.locationPrecision === 'precise' && b.locationPrecision === 'precise'
         ? 'precise'
@@ -48,7 +52,11 @@ export function devicePermissions(
   pin: PinnedFriend,
   server: FriendPermissions | null,
 ): FriendPermissions {
-  return pin.permissions ?? (server ? narrower(server, DEFAULT_PERMISSIONS) : DEFAULT_PERMISSIONS);
+  if (pin.permissions) return pin.permissions;
+  // Whatever the server sent in place of settings: an object narrows, anything else is none.
+  return typeof server === 'object' && server !== null
+    ? narrower(server, DEFAULT_PERMISSIONS)
+    : DEFAULT_PERMISSIONS;
 }
 
 export interface SyncResult {
@@ -75,15 +83,33 @@ export async function syncPermissions(
     // Adopted from the server just now (see `devicePermissions`): no warning for that.
     const synced = pin.permissions !== undefined && pin.permissionsSynced === true;
     if (samePermissions(mine, server.permissions)) {
-      if (!synced) await pins.save({ ...pin, permissions: mine, permissionsSynced: true });
+      if (!synced) await confirmSettings(pins, entry.identityId, mine, true);
       continue;
     }
     if (synced) result.changedByServer.push(entry.identityId);
     const uploaded = await client.setPermissions(entry.identityId, mine);
-    await pins.save({ ...pin, permissions: mine, permissionsSynced: uploaded.ok });
+    await confirmSettings(pins, entry.identityId, mine, uploaded.ok);
     if (!uploaded.ok) result.pending.push(entry.identityId);
   }
   return result;
+}
+
+/**
+ * Notes on the pin whether the server has `settings`. The pin is read again first: `entries`
+ * may be older than the store (review of 2026-12-19, C6). A friend removed since then stays
+ * removed, settings changed since then stay as they are (the next sync uploads them), and
+ * the rest of the pin, such as a verification, is kept as it is now.
+ */
+async function confirmSettings(
+  pins: PinStore,
+  identityId: string,
+  settings: FriendPermissions,
+  synced: boolean,
+): Promise<void> {
+  const pin = (await pins.all()).find((p) => p.identityId === identityId);
+  if (!pin) return;
+  if (pin.permissions && !samePermissions(pin.permissions, settings)) return;
+  await pins.save({ ...pin, permissions: settings, permissionsSynced: synced });
 }
 
 /** The global switch as this device keeps it. */
@@ -101,9 +127,12 @@ export type SwitchAction =
 
 /**
  * Compares the device's switch with the server's. Without a device value (from before it was
- * kept here), the server's is adopted once: it is either the default (on) or stopped.
+ * kept here), the server's is adopted once: it is either the default (on) or stopped. Null
+ * when the server's answer is not a switch at all: nothing is learned from it, and a device
+ * without a value keeps sharing off.
  */
-export function reconcileSwitch(device: DeviceSwitch | null, server: boolean): SwitchAction {
+export function reconcileSwitch(device: DeviceSwitch | null, server: unknown): SwitchAction | null {
+  if (typeof server !== 'boolean') return null;
   if (!device) return { kind: 'keep', state: { active: server, synced: true } };
   if (device.active === server) return { kind: 'keep', state: { ...device, synced: true } };
   return { kind: 'upload', state: device, changedByServer: device.synced };

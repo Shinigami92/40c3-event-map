@@ -197,6 +197,23 @@ export interface Me {
 const failure = (error: ApiError): FlowFailure =>
   error === 'not-found' ? 'expired' : error === 'rejected' ? 'invalid' : error;
 
+/** Runs tasks one at a time, in the order they were given. */
+export type Serial = <T>(task: () => Promise<T>) => Promise<T>;
+
+export function serialQueue(): Serial {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const next = queue.then(task, task);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+}
+
+/**
+ * One invitation from start to end. Its actions run one at a time: a second one waits until
+ * the first is through, also when that one waits for the server. `#previous` and the pin
+ * that `confirm` writes belong to one action at a time (review of 2026-12-19, C6).
+ */
 export class InvitationFlow {
   state: FlowState = { step: 'idle' };
   readonly #client: FriendsApi;
@@ -204,6 +221,7 @@ export class InvitationFlow {
   readonly #me: Me;
   readonly #origin: string;
   readonly #now: () => number;
+  readonly #serial: Serial;
   #name = '';
   /** The peer's pin from before this invitation (same keys), restored if it fails. */
   #previous: PinnedFriend | null = null;
@@ -214,12 +232,19 @@ export class InvitationFlow {
     me: Me;
     origin: string;
     now?: () => number;
+    /**
+     * Runs the flow's actions. The app passes the queue that its other writes to the pins
+     * go through, so that neither works on a pin the other is changing. Default: a queue of
+     * this flow's own.
+     */
+    serial?: Serial;
   }) {
     this.#client = options.client;
     this.#pins = options.pins;
     this.#me = options.me;
     this.#origin = options.origin;
     this.#now = options.now ?? Date.now;
+    this.#serial = options.serial ?? serialQueue();
   }
 
   #set(state: FlowState): FlowState {
@@ -232,8 +257,12 @@ export class InvitationFlow {
   }
 
   /** Creates (or regenerates) an invitation to show. */
-  async invite(): Promise<FlowState> {
-    if ('invitationId' in this.state && this.state.step !== 'inviting') await this.cancel();
+  invite(): Promise<FlowState> {
+    return this.#serial(() => this.#invite());
+  }
+
+  async #invite(): Promise<FlowState> {
+    if ('invitationId' in this.state && this.state.step !== 'inviting') await this.#cancel();
     // The token is drawn here and goes only into the QR code or link; the server gets its
     // hash, and sees the token first when someone redeems it.
     const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -322,7 +351,11 @@ export class InvitationFlow {
    * Redeems a scanned or opened invitation. `scanned`: read by the in-app scanner from the
    * inviter's screen. A link that came through a messenger is not a verification.
    */
-  async redeem(link: ScannedLink & { kind: 'invite' }, scanned: boolean): Promise<FlowState> {
+  redeem(link: ScannedLink & { kind: 'invite' }, scanned: boolean): Promise<FlowState> {
+    return this.#serial(() => this.#redeem(link, scanned));
+  }
+
+  async #redeem(link: ScannedLink & { kind: 'invite' }, scanned: boolean): Promise<FlowState> {
     const result = await this.#client.redeem({ token: link.token });
     if (!result.ok) return this.#fail(failure(result.error));
     // Even an unscanned link must match its own commitment: a mismatch is an attack.
@@ -332,7 +365,11 @@ export class InvitationFlow {
     return state;
   }
 
-  async redeemCode(code: string): Promise<FlowState> {
+  redeemCode(code: string): Promise<FlowState> {
+    return this.#serial(() => this.#redeemCode(code));
+  }
+
+  async #redeemCode(code: string): Promise<FlowState> {
     const result = await this.#client.redeem({ code });
     if (!result.ok) return this.#fail(failure(result.error));
     return this.#joined(result.value, 'invitee', null);
@@ -343,8 +380,12 @@ export class InvitationFlow {
    * come with the response, and an invitee checking it against the server's bundle would
    * verify whatever the server sent (review of 2026-12-19, C1).
    */
-  async scanResponse(link: ScannedLink): Promise<FlowState> {
-    if (this.state.step === 'inviting') await this.poll();
+  scanResponse(link: ScannedLink): Promise<FlowState> {
+    return this.#serial(() => this.#scanResponse(link));
+  }
+
+  async #scanResponse(link: ScannedLink): Promise<FlowState> {
+    if (this.state.step === 'inviting') await this.#poll();
     const state = this.state;
     if (link.kind !== 'response' || !('invitationId' in state)) return state;
     if (state.step === 'inviting') return this.#fail('wrong-response');
@@ -375,7 +416,11 @@ export class InvitationFlow {
   }
 
   /** Accepts the friendship under a local name; pins the peer's key. */
-  async confirm(name: string): Promise<FlowState> {
+  confirm(name: string): Promise<FlowState> {
+    return this.#serial(() => this.#confirm(name));
+  }
+
+  async #confirm(name: string): Promise<FlowState> {
     const state = this.state;
     if (state.step !== 'joined') return state;
     const previous = this.#previous;
@@ -413,7 +458,11 @@ export class InvitationFlow {
   }
 
   /** Checks the server for the other side: joined, confirmed, or gone. */
-  async poll(): Promise<FlowState> {
+  poll(): Promise<FlowState> {
+    return this.#serial(() => this.#poll());
+  }
+
+  async #poll(): Promise<FlowState> {
     const state = this.state;
     if (!('invitationId' in state)) return state;
     const result = await this.#client.invitation(state.invitationId);
@@ -463,7 +512,11 @@ export class InvitationFlow {
   }
 
   /** Declines or withdraws. A completed friendship is removed from the friend list instead. */
-  async cancel(): Promise<FlowState> {
+  cancel(): Promise<FlowState> {
+    return this.#serial(() => this.#cancel());
+  }
+
+  async #cancel(): Promise<FlowState> {
     const state = this.state;
     if ('invitationId' in state) {
       await this.#client.cancel(state.invitationId);
