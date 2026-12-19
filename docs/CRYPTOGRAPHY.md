@@ -421,7 +421,7 @@ Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or t
 - **S3, fixed:** a socket opened before sign-out could still say `hello`. Connecting checks the sign-in session now.
 - **S4, documented:** the server's sequence check is per connection ("Replay protection").
 - **S5, documented:** whether an identity ID exists can be tested (HARDENING.md).
-- **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. Open: PostgreSQL tests pass without a database.
+- **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. PostgreSQL tests counted as passed without a database (fixed after the review): they are ignored by a plain `cargo test`, and CI runs them with `--include-ignored`.
 - **T1, fixed** (test timeout); **T2, fixed** (unit tests of the invitation flow against a fake server); **D1** and **D2**, the document corrected.
 
 Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable (done 2026-12-19); sign inside the sealed part (decided 2026-12-19, see "Location envelope"); build the safety-number QR comparison or show fewer groups. Those not decided are under "Open questions".

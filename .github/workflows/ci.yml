@@ -27,8 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgres://event_map:event_map@127.0.0.1:5432/event_map
-      # The PostgreSQL tests fail instead of skipping when the database is missing.
-      REQUIRE_DATABASE: '1'
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,8 +65,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo clippy --all-targets --locked --features dev-auth -- -D warnings
-      - run: cargo test --locked
-      - run: cargo test --locked --features dev-auth
+      # --include-ignored: the PostgreSQL tests, which a run without a database leaves out.
+      - run: cargo test --locked -- --include-ignored
+      - run: cargo test --locked --features dev-auth -- --include-ignored
       - name: Generated TypeScript protocol types are up to date
         run: |
           git add -N packages/protocol/src/generated

@@ -1,6 +1,13 @@
-//! Persistence against a real PostgreSQL (SPEC.md §14). Runs when `DATABASE_URL` is set
-//! (`pnpm db:up`, then `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`);
-//! each test works in its own schema, which it drops at the end.
+//! Persistence against a real PostgreSQL (SPEC.md §14). Ignored by a plain `cargo test`, so
+//! that a run without a database reports them as not run instead of as passed. With
+//! `pnpm db:up`:
+//!
+//! ```sh
+//! DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map \
+//!   cargo test -p event-map-server -- --include-ignored
+//! ```
+//!
+//! Each test works in its own schema, which it drops at the end.
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use event_map_server::hub::{self, IdentityKeys, LocationKey, Permissions};
@@ -19,15 +26,10 @@ struct TestDb {
 }
 
 impl TestDb {
-    async fn new() -> Option<Self> {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            assert!(
-                std::env::var_os("REQUIRE_DATABASE").is_none(),
-                "REQUIRE_DATABASE is set, but DATABASE_URL is not"
-            );
-            eprintln!("DATABASE_URL is not set: skipping");
-            return None;
-        };
+    async fn new() -> Self {
+        // Never a silent pass: without a database these tests are ignored, not run.
+        let url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL is not set (these tests run only with --include-ignored)");
         let options: PgConnectOptions = url.parse().expect("DATABASE_URL");
         let admin = PgPoolOptions::new()
             .max_connections(1)
@@ -41,11 +43,11 @@ impl TestDb {
             .await
             .unwrap();
         let options = options.options([("search_path", schema.as_str())]);
-        Some(Self {
+        Self {
             admin,
             options,
             schema,
-        })
+        }
     }
 
     async fn store(&self) -> Store {
@@ -117,10 +119,9 @@ fn location_key(id: Uuid, key: &SigningKey, valid_for_ms: i64) -> LocationKey {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn location_keys_survive_a_restart_and_go_when_expired_or_with_their_identity() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let ((alice, alice_key), (bob, bob_key)) = (signer(&hub, 1), signer(&hub, 2));
     hub.befriend(alice, bob, true);
@@ -164,10 +165,9 @@ async fn location_keys_survive_a_restart_and_go_when_expired_or_with_their_ident
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn identities_friendships_and_permissions_survive_a_restart() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let (alice, bob, carol) = (register(&hub, 1), register(&hub, 2), register(&hub, 3));
     assert!(hub.befriend(alice, bob, true));
@@ -210,10 +210,9 @@ async fn identities_friendships_and_permissions_survive_a_restart() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn a_failed_write_is_kept_and_retried() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let alice = register(&hub, 1);
     let bob = register(&hub, 2);
@@ -232,10 +231,9 @@ async fn a_failed_write_is_kept_and_retried() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn identities_without_keys_are_not_stored() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let (dev, other) = (hub.create_identity(), register(&hub, 1));
     hub.befriend(dev, other, true);
@@ -249,10 +247,9 @@ async fn identities_without_keys_are_not_stored() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn deleting_an_identity_deletes_its_row_and_friendships() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let (alice, bob, carol) = (register(&hub, 1), register(&hub, 2), register(&hub, 3));
     hub.befriend(alice, bob, true);
@@ -269,10 +266,9 @@ async fn deleting_an_identity_deletes_its_row_and_friendships() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn a_deleted_id_comes_back_only_with_its_own_key_after_a_restart() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let bob = register(&hub, 2);
     assert!(hub.delete_identity(bob));
@@ -291,10 +287,9 @@ async fn a_deleted_id_comes_back_only_with_its_own_key_after_a_restart() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn the_last_active_day_survives_a_restart_and_inactive_identities_go() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let (alice, bob) = (register(&hub, 1), register(&hub, 2));
     hub.befriend(alice, bob, true);
@@ -319,10 +314,9 @@ async fn the_last_active_day_survives_a_restart_and_inactive_identities_go() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn one_owner_at_a_time_and_delete_all() {
-    let Some(db) = TestDb::new().await else {
-        return;
-    };
+    let db = TestDb::new().await;
     let (hub, store) = db.start().await;
     let owner = store.claim().await.unwrap();
     // A second server (or the delete command) on the same tables is refused.

@@ -116,7 +116,7 @@ cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo
 cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --features dev-auth
 ```
 
-The PostgreSQL tests (`apps/server/tests/postgres.rs`) skip without `DATABASE_URL`; with `pnpm db:up` running, prefix `cargo test` with `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`. Each test uses its own schema and drops it. CI runs them against a PostgreSQL service.
+A plain `cargo test` reports the PostgreSQL tests (`apps/server/tests/postgres.rs`) as ignored. To run them, start the database with `pnpm db:up` and use `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map cargo test -- --include-ignored`. Each test uses its own schema and drops it. CI runs them against a PostgreSQL service.
 
 ## Event shutdown
 
