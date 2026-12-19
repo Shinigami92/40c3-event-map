@@ -2,7 +2,7 @@
 
 The design to review: identities and keys, sign-in, friend connections, and end-to-end encrypted positions and profiles (SPEC.md §9–§12). Server and web hardening that is not cryptography (rate limits, connection limits, security headers, release checks) is in [HARDENING.md](HARDENING.md).
 
-**Status: draft, not independently reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. Until then the project must not be described as secure or audited. Two automated AI reviews (2026-12-15 and 2026-12-18) were worked into this version; they do not count as that review (see "Review log").
+**Status: the built parts are independently reviewed; the end-to-end encryption is designed, not built.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). The code for location keys, envelopes and profiles does not exist yet. The project must not be described as audited or fully secure.
 
 ## How to review
 
@@ -45,7 +45,7 @@ The app refuses to run identity features in a browser without Web Crypto Ed25519
 
 ### Signature verification
 
-Chrome and Safari accept signatures under small-order keys, which "verify" any message. The client therefore checks before Web Crypto (`packages/crypto/src/ed25519.ts`): key and `R` canonical (`y < p`) and not one of the eight small-order points, and `S < L`. Clients then accept exactly what the server accepts. No friend whose signing key fails this is ever pinned; the server refuses such keys at registration. Negative vectors: `ed25519Negative` in the test vectors; measurements per engine in HARDENING.md.
+Chrome and Safari accept signatures under small-order keys, which "verify" any message. The client therefore checks before Web Crypto (`packages/crypto/src/ed25519.ts`): key and `R` canonical (`y < p`), on the curve and not one of the eight small-order points, and `S < L`. The curve check is the client's own: Web Crypto imports keys that are not on the curve. Clients then accept exactly what the server accepts. No friend whose signing key fails this is ever pinned; the server refuses such keys at registration. Negative vectors: `ed25519Negative` in the test vectors; measurements per engine in HARDENING.md.
 
 ### Encoding rules
 
@@ -79,7 +79,7 @@ Pinning the fingerprint pins the ID and both public keys. It is shown in the fri
 ### Storage on the device
 
 - Private keys are in IndexedDB: the Ed25519 pair as Web Crypto `CryptoKey` objects, the X25519 pair as the private key's JWK, imported again on load. Safari on iOS reads X25519 `CryptoKey`s back from IndexedDB as `null` (iOS 18.7), which would lose the identity. Never in `localStorage`, logs or error reports, never sent to the server.
-- Pinned friends, their verification state, the local names the user gave them and the user's sharing settings are in IndexedDB too.
+- Pinned friends, their verification state, the local names the user gave them and the user's sharing settings for each friend are in IndexedDB too. The global sharing switch and the retention are in `localStorage`: the server learns both anyway.
 - **The identity keys are extractable (decided).** Linking a device copies them (SPEC.md §9). The cost: a script that runs in the page once (an injected script or a malicious build) can export the keys and use them later, offline and unnoticed, for as long as the identity exists. Non-extractable keys or per-device keys would avoid this and were rejected for version 1 as too much work before the event.
 - **App lock (optional, not built).** With a passphrase, the private keys are wrapped with a key derived from it (PBKDF2-SHA-256, at least 600,000 iterations; `wrapKey` with AES-KW and the keys as PKCS #8), and the local names and settings are encrypted with it. AES-KW takes only multiples of 8 bytes: an Ed25519 or X25519 key as PKCS #8 is 48 bytes, a JWK is whatever its JSON comes to. It must be a passphrase and not a PIN, because the iterations do not protect six digits on an imaged phone (a GPU tries all of them in minutes); the app refuses short and digits-only input, with a minimum that is not decided yet. An unlocked or imaged phone then gives up only public data while the app is locked.
 
@@ -160,7 +160,7 @@ An unverified friendship exchanges no positions and no profiles. Both clients sh
 safetyNumber = SHA-512("event-map/safety-number/v1" 0x00 || min(fpA, fpB) || max(fpA, fpB))
 ```
 
-The first 60 bytes give 12 chunks of 5 bytes, each shown as a 5-digit number (the chunk as a 40-bit integer mod 100000). A server that substitutes keys on both sides can search for a pair of fake identities whose numbers agree in the first groups, and people tend to compare only those. It is a collision search over both sides and costs only hashes, since the ID in a fake bundle is free to choose: about 2¹⁷ tries per side for the first 2 groups, about 2³³ for the first 4, about 2¹⁰⁰ for all 12. Only the whole number protects; so the app offers the QR flow instead, shows the safety number as a QR code too, and asks to compare all groups.
+The first 60 bytes give 12 chunks of 5 bytes, each shown as a 5-digit number (the chunk as a 40-bit integer mod 100000). A server that substitutes keys on both sides can search for a pair of fake identities whose numbers agree in the first groups, and people tend to compare only those. It is a collision search over both sides and costs only hashes, since the ID in a fake bundle is free to choose: about 2¹⁷ tries per side for the first 2 groups, about 2³³ for the first 4, about 2¹⁰⁰ for all 12. Only the whole number protects; so the app offers the QR flow instead and asks to compare all groups. Showing the safety number as a QR code to scan is not built yet (see "Open questions").
 
 ### Re-adding a friend
 
@@ -219,7 +219,7 @@ The sender reduces a position before it encrypts it, for each recipient; a preci
 - **Live:** `now − timestamp ≤ 15 s` and `timestamp − now ≤ 5 s`.
 - **Held last known position:** an older envelope is accepted only if `retainUntil ≥ now`, `retainUntil ≠ 0`, and it is newer than anything accepted from that sender. Live or held follows from the age, never from a flag the server sets.
 - The recipient keeps per sender, **in IndexedDB**: the newest accepted `timestamp` and `(sessionId, highest sequence)` of recent sessions. A known session needs a higher sequence. An unseen `sessionId` is accepted at whatever sequence it arrives with, since the recipient may have been offline when the session began or may get a held envelope first, and may be up to 5 s older than the newest accepted timestamp (clock corrections); from then on its sequence must rise. Requiring `sequence` 1 would add nothing, because the freshness checks are what stops replays, and would lose a whole session to one missed envelope.
-- The server applies the same freshness and per-session sequence checks before relaying (built).
+- The server applies the same freshness checks before relaying, and a rising sequence per recipient on each connection (built). Its sequence check does not survive a reconnect or span two connections of one session: only the authenticated sender could replay that way, and the recipients' rule above is what protects them. It answers a repeated sequence the same way whether or not the envelope is delivered, so the answer does not tell the sender whether the recipient lets them be seen.
 
 ### Validating received positions
 
@@ -333,6 +333,7 @@ Further limitations:
 - **Location keys and linked devices (review of 2026-12-18):** the client state carries the private location keys, encrypted to the identity's long-term X25519 key and kept by the server. Whoever recorded the states and later gets the identity key reads every period, so the forward secrecy holds only for an identity without linked devices. Options: location keys per device, signed by the identity key and never synced (one envelope per device of a recipient); a seed handed over in the linking bundle, from which each period's key follows by one-way hashing, old seeds deleted; or one device per identity for the event, without linking and without client state.
 - **Signature outside the ciphertext (review of 2026-12-18):** the envelope signature travels in the clear. The server, a database dump or whoever orders the data handed over then holds proof, which anyone can check, that the sender sent this recipient an envelope at this time. Option: sign `header || payload` inside the sealed part and keep `aad = header`. The recipient verifies after decrypting; the server knows the sender from the session and verifies no envelope signature today. Cost: 64 bytes more per envelope, and nothing to check before decrypting.
 - **Hardening the safety number (review of 2026-12-18):** the review proposed the layout of Signal, one half per identity. That does not raise the cost: with n compared bits the search is about 2^(n/2) per side either way, and when only the first groups are compared, a split number leaves one of the two keys unchecked. What Signal's number adds is 5,200 hash rounds per try, about 2¹² times the work: enough to make 4 groups costly, not 2. It would change the built safety number and its vectors.
+- **Safety number as a QR code (review of 2026-12-19):** people compare a scanned number completely and a read one often in part. Either build the QR comparison, or show fewer groups.
 - **Not decided:** a QR code that changes every 30 seconds with a response window (makes forwarding screenshots impractical); 10-character short codes (would allow a 1000× higher redemption ceiling for the same guessing bound, too high to use up).
 
 ## Review checklist
@@ -360,4 +361,22 @@ They do not count as the independent review.
 
 ### Independent review
 
-Not yet done. Record the reviewer, the date, what was reviewed (commit) and the findings here.
+**leisefuxX, 2026-12-19, commit `e5959e3`** (issue #2). Done with an AI assistant; the reviewer checked its results and counts it as his review. Scope: the built parts (identity, sign-in, invitations, pinning, relay), checklist items 2, 3, 4, 5 and 9. Items 1, 6, 7 and 8 are not built; for them the review gives design opinions. The same day the reviewer approved running 40C3 with the end-to-end encryption as designed here, so that friends can see friends (by voice message to the maintainer).
+
+Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or the relay's authorization. Findings and what became of them:
+
+- **C1, fixed:** the invitee could "verify" by a response code, which the server can compute for keys it substituted. Only the inviter checks a response code now.
+- **C2, fixed:** the inviter took the invitation ID from the server's answer. An answer about another invitation now ends the flow.
+- **C3, fixed:** a malformed identity or invitation ID from the server threw instead of failing.
+- **C4, fixed:** off-curve signing keys and low-order encryption keys were pinned. `strictPoint` checks the curve (Web Crypto does not); the encryption key must give a non-zero X25519 agreement.
+- **C5, open:** without settings stored on the device, a pin adopts the server's copy, and the global switch is not checked for a boolean. Only pins from before the settings were kept on the device.
+- **C6:** a scan after confirming now verifies the pin and tells the server (fixed); the user's own bundle is refused as a friend (fixed); races between a stalled `confirm()` and other pin writes (open).
+- **S1, fixed:** WebSockets that have not said `hello` count against a cap per identity (6, then `429`), so one identity cannot take every slot.
+- **S2, fixed:** the sequence check came after authorization, so a repeated sequence told the sender whether a friend lets them be seen.
+- **S3, fixed:** a socket opened before sign-out could still say `hello`. Connecting checks the sign-in session now.
+- **S4, documented:** the server's sequence check is per connection ("Replay protection").
+- **S5, documented:** whether an identity ID exists can be tested (HARDENING.md).
+- **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. Open: PostgreSQL tests pass without a database.
+- **T1, fixed** (test timeout); **T2, fixed** (unit tests of the invitation flow against a fake server); **D1** and **D2**, the document corrected.
+
+Design opinions, not decided yet: leave device linking and the client state out for this event (location keys are then forward secret as intended, and the signing key can be non-extractable); sign inside the sealed part; build the safety-number QR comparison or show fewer groups (see "Open questions").
