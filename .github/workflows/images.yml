@@ -1,20 +1,31 @@
 name: Images
 
 # Builds the production images (deploy/README.md) and publishes them to the GitHub
-# Container Registry: on main as `latest` and `sha-<commit>`, on a `v*` tag as its version.
+# Container Registry: on main as `main` and `sha-<commit>`; for a release, called by
+# .github/workflows/release.yml, as its version and, unless it is a pre-release, as `latest`.
 # Pull requests only build them. Each published image carries a signed build provenance
 # attestation (`gh attestation verify`), so a deployment can check where it came from.
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
     paths:
       - deploy/**
       - .dockerignore
       - .github/workflows/images.yml
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: false
+    outputs:
+      web:
+        description: Digest of the web image
+        value: ${{ jobs.image.outputs.web }}
+      relay:
+        description: Digest of the relay image
+        value: ${{ jobs.image.outputs.relay }}
 
 permissions:
   contents: read
@@ -31,6 +42,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    # One per matrix entry: each sets only its own.
+    outputs:
+      web: ${{ steps.digest.outputs.web }}
+      relay: ${{ steps.digest.outputs.relay }}
     env:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
@@ -64,10 +79,15 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.name.outputs.image }}
+          # `latest` is the newest release: set below, and not for a pre-release.
+          flavor: latest=false
+          # `sha-<commit>` only for a branch: a release builds its commit again and must not
+          # replace the image that main published under that name.
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-,format=long
+            type=raw,value=main,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=long,enable=${{ github.ref_type == 'branch' }}
             type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
             type=ref,event=pr
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -87,3 +107,6 @@ jobs:
           subject-name: ${{ steps.name.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+      - id: digest
+        if: github.event_name != 'pull_request'
+        run: echo "${{ matrix.image }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"

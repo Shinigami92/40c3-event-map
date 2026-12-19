@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release runs the same checks on its tag (.github/workflows/release.yml).
+  workflow_call:
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: false
 
 permissions:
   contents: read

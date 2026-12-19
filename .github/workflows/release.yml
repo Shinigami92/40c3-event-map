@@ -1,0 +1,130 @@
+name: Release
+
+# A release is a `v*` tag on main, and only a release goes live (deploy/README.md,
+# "Releases"). The tag starts this: check it, run the CI checks on its commit, publish both
+# images as that version, then publish the GitHub release with their digests. The release
+# comes last, so one that is published has its images.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# One at a time: two releases would race for `latest`.
+concurrency: release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: is the tag on main?
+          fetch-depth: 0
+      - id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          number='(0|[1-9][0-9]*)'
+          if ! [[ "$TAG" =~ ^v$number\.$number\.$number(-(alpha|beta|rc)\.$number)?$ ]]; then
+            echo "::error::$TAG is not a version: v1.2.3, or v1.2.3-rc.1 for a pre-release."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not on main: only what is on main is released."
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  images:
+    needs: ci
+    uses: ./.github/workflows/images.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  release:
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      WEB_DIGEST: ${{ needs.images.outputs.web }}
+      RELAY_DIGEST: ${{ needs.images.outputs.relay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history and every tag: the commits since the release before.
+          fetch-depth: 0
+      - name: Release notes
+        run: |
+          if [ -z "$WEB_DIGEST" ] || [ -z "$RELAY_DIGEST" ]; then
+            echo "::error::The digest of an image is missing."
+            exit 1
+          fi
+          images="ghcr.io/${GITHUB_REPOSITORY,,}"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          # The release before: for a pre-release the last tag of either kind, otherwise
+          # the last one that was no pre-release.
+          exclude=()
+          if [ "$PRERELEASE" = false ]; then exclude=(--exclude 'v*-*'); fi
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${exclude[@]}" "$TAG^" 2>/dev/null || true)
+          {
+            echo '<!-- release -->'
+            echo '## Images'
+            echo
+            echo "- \`$images-web:$VERSION@$WEB_DIGEST\`"
+            echo "- \`$images-relay:$VERSION@$RELAY_DIGEST\`"
+            echo
+            echo "Deploy both together, with \`IMAGE_TAG=$VERSION\`: [deploy/README.md]($url/blob/$TAG/deploy/README.md#releases)."
+            echo
+            echo '## Changes'
+            echo
+            if [ -n "$previous" ]; then
+              git log --reverse --format='- %s (%h)' "$previous..$TAG"
+              echo
+              echo "[$previous...$TAG]($url/compare/$previous...$TAG)"
+            else
+              echo 'The first release.'
+            fi
+            echo '<!-- /release -->'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/body.md" 2>/dev/null; then
+            # Published by hand on the releases page, which made the tag, or this is a
+            # second run: keep its text and replace only what this workflow wrote.
+            sed -i '/<!-- release -->/,/<!-- \/release -->/d' "$RUNNER_TEMP/body.md"
+            cat "$RUNNER_TEMP/notes.md" >> "$RUNNER_TEMP/body.md"
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$PRERELEASE"
+          fi
+
+  # The deployment of a release goes here, as a job with `needs: [version, images, release]`:
+  # it then runs only when the images of this version are published and attested, and has
+  # the version and both digests in `needs.*.outputs`. A workflow of its own `on: release`
+  # would not start: GitHub starts no workflow for what this one does with its token.
