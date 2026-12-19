@@ -317,6 +317,8 @@ struct Inner {
     tombstones: HashMap<[u8; 32], [u8; 32]>,
     /// None without a database.
     persistence: Option<Persistence>,
+    /// Per identity, WebSockets that have not said `hello` yet (see `Handshake`).
+    handshakes: HashMap<Uuid, usize>,
 }
 
 pub struct Hub {
@@ -333,6 +335,28 @@ pub struct ConnectionSlot(Arc<Hub>);
 impl Drop for ConnectionSlot {
     fn drop(&mut self) {
         self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A WebSocket of `identity` that has not said `hello` yet. Counted against the identity's
+/// `max_connections_per_identity` separately from its live connections: `connect` makes room
+/// for a new connection by closing the oldest, which a socket that never says `hello` would
+/// escape, so without this one identity could hold every `ConnectionSlot` (review of
+/// 2026-12-19, S1).
+pub struct Handshake {
+    hub: Arc<Hub>,
+    identity: Uuid,
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        let mut inner = self.hub.lock();
+        if let Some(count) = inner.handshakes.get_mut(&self.identity) {
+            *count -= 1;
+            if *count == 0 {
+                inner.handshakes.remove(&self.identity);
+            }
+        }
     }
 }
 
@@ -786,6 +810,21 @@ impl Hub {
         (open < self.config.max_connections).then_some(slot)
     }
 
+    /// Counts a socket of `identity` until it says `hello`, or None when the identity already
+    /// has `max_connections_per_identity` such sockets.
+    pub fn handshake(self: &Arc<Self>, identity: Uuid) -> Option<Handshake> {
+        let mut inner = self.lock();
+        let count = inner.handshakes.entry(identity).or_insert(0);
+        if *count >= self.config.max_connections_per_identity.max(1) {
+            return None;
+        }
+        *count += 1;
+        Some(Handshake {
+            hub: Arc::clone(self),
+            identity,
+        })
+    }
+
     pub fn config(&self) -> &Config {
         &self.config
     }
@@ -1091,8 +1130,9 @@ impl Hub {
         if inviter == redeemer {
             return Err(InvitationError::OwnInvitation);
         }
+        // The invitation stays for whom it was meant: a friend who redeems it (by a forwarded
+        // link, or a guessed code) must not be able to destroy it (review of 2026-12-19, S6).
         if inner.friendships.contains_key(&pair(inviter, redeemer)) {
-            inner.invitations.remove(id);
             return Err(InvitationError::AlreadyFriends);
         }
         inner
@@ -1271,6 +1311,16 @@ impl Hub {
         let mut inner = self.lock();
         let now = Instant::now();
         let connection = Uuid::new_v4();
+        // Signed out (or expired) between the upgrade and `hello`: the sweep would close the
+        // connection only later (review of 2026-12-19, S3).
+        if let Some(SessionKey(key)) = auth
+            && !inner
+                .auth
+                .get(&key)
+                .is_some_and(|session| session.valid(now))
+        {
+            return None;
+        }
         let state = inner.identities.get_mut(&identity_id)?;
         // Each connection costs a task, buffers and a copy of every update: close the one
         // heard from longest ago (most likely already gone) rather than refuse the new one.
@@ -1464,8 +1514,9 @@ impl Hub {
                 || (REFUSES_DEV_PAYLOAD && envelope.ciphertext.starts_with(DEV_PAYLOAD_PREFIX))
             {
                 Some(RejectCode::InvalidMessage)
-            } else if now_ms - envelope.timestamp > duration_ms(config.max_message_age)
-                || envelope.timestamp - now_ms > duration_ms(config.max_clock_skew)
+            } else if now_ms.saturating_sub(envelope.timestamp)
+                > duration_ms(config.max_message_age)
+                || envelope.timestamp.saturating_sub(now_ms) > duration_ms(config.max_clock_skew)
             {
                 Some(RejectCode::Stale)
             } else if envelope.retain_until.is_some_and(|until| {
@@ -1485,10 +1536,9 @@ impl Hub {
                 continue;
             }
             let recipient = envelope.recipient_id;
-            // Conditions 1–3. Failures are dropped silently (see `RejectCode`).
-            if !inner.may_see(identity_id, recipient) {
-                continue;
-            }
+            // The sequence first, for every recipient: checked only for delivered envelopes,
+            // an `OutOfOrder` on a repeat would tell the sender that the recipient lets them
+            // be seen, which is never reported (review of 2026-12-19, S2).
             let Some(session) = inner
                 .identities
                 .get_mut(&identity_id)
@@ -1502,6 +1552,10 @@ impl Hub {
                 continue;
             }
             session.sequences.insert(recipient, envelope.sequence);
+            // Conditions 1–3. Failures are dropped silently (see `RejectCode`).
+            if !inner.may_see(identity_id, recipient) {
+                continue;
+            }
 
             // "Only while active" for this recipient: like retention off.
             let hold = envelope.retain_until.filter(|_| {
@@ -1940,6 +1994,98 @@ mod tests {
             vec![RejectCode::OutOfOrder]
         );
         assert_eq!(bob.locations().len(), 1);
+    }
+
+    /// Review of 2026-12-19, S2: a repeated sequence gets the same answer whether or not the
+    /// envelope was delivered, so it does not tell whether the recipient lets them be seen.
+    #[tokio::test]
+    async fn sequence_answers_do_not_reveal_permissions() {
+        let (hub, alice, mut bob, mallory) = setup();
+        let mut hidden = Permissions::DEFAULT;
+        hidden.allow_viewing_their_location = false;
+        assert!(hub.set_permissions(bob.id, alice.id, hidden));
+        for to in [bob.id, mallory.id] {
+            let first = envelope(&alice, to, 1);
+            assert!(send(&hub, &alice, vec![first.clone()]).is_empty());
+            assert_eq!(
+                codes(&send(&hub, &alice, vec![first])),
+                vec![RejectCode::OutOfOrder]
+            );
+        }
+        assert!(bob.locations().is_empty());
+    }
+
+    /// S6: a timestamp far in the past or future is stale, not an overflow.
+    #[tokio::test]
+    async fn extreme_timestamps_are_stale() {
+        let (hub, alice, bob, _) = setup();
+        for (sequence, timestamp) in [(1, i64::MIN), (2, i64::MAX)] {
+            let mut extreme = envelope(&alice, bob.id, sequence);
+            extreme.timestamp = timestamp;
+            extreme.retain_until = None;
+            assert_eq!(
+                codes(&send(&hub, &alice, vec![extreme])),
+                vec![RejectCode::Stale]
+            );
+        }
+    }
+
+    /// S3: signed out between the upgrade and `hello`: no connection.
+    #[tokio::test]
+    async fn connect_refuses_an_ended_sign_in_session() {
+        let hub = Hub::new(Config::default());
+        let id = hub.create_identity();
+        let token = hub.issue_session(id).expect("session");
+        let (_, auth) = hub.authenticate_session(&token).expect("valid");
+        hub.revoke_session(&token);
+        let (tx, _rx) = mpsc::channel(4);
+        assert!(hub.connect(id, Uuid::new_v4(), Some(auth), tx).is_none());
+    }
+
+    /// S1: sockets that have not said `hello` count against the identity, not only the slots.
+    #[tokio::test]
+    async fn handshakes_are_capped_per_identity() {
+        let hub = Arc::new(Hub::new(Config {
+            max_connections_per_identity: 2,
+            ..Config::default()
+        }));
+        let (a, b) = (hub.create_identity(), hub.create_identity());
+        let one = hub.handshake(a).expect("first");
+        let _two = hub.handshake(a).expect("second");
+        assert!(hub.handshake(a).is_none());
+        assert!(
+            hub.handshake(b).is_some(),
+            "another identity is not affected"
+        );
+        drop(one);
+        assert!(hub.handshake(a).is_some());
+    }
+
+    /// S6: a friend who redeems an invitation does not destroy it for whom it was meant.
+    #[tokio::test]
+    async fn a_friend_redeeming_leaves_the_invitation() {
+        let hub = Hub::new(Config::default());
+        let keys = |seed| IdentityKeys {
+            signing: [seed; 32],
+            encryption: [seed; 32],
+        };
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        for (id, seed) in [(a, 1), (b, 2), (c, 3)] {
+            hub.register_identity(id, keys(seed)).unwrap();
+        }
+        assert!(hub.befriend(a, b, true));
+        let token = [9; 32];
+        hub.create_invitation(a, Sha256::digest(token).into())
+            .expect("created");
+        assert_eq!(
+            hub.redeem_invitation(b, InvitationSecret::Token(token))
+                .map(|_| ()),
+            Err(InvitationError::AlreadyFriends)
+        );
+        assert!(
+            hub.redeem_invitation(c, InvitationSecret::Token(token))
+                .is_ok()
+        );
     }
 
     #[tokio::test]

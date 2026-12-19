@@ -12,7 +12,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::hub::{Hub, SessionKey};
+use crate::hub::{Handshake, Hub, SessionKey};
 use crate::protocol::{ClientMessage, RejectCode, ServerMessage};
 
 /// The `__Host-` prefix makes browsers insist on `Secure`, `Path=/` and no `Domain`, so no
@@ -50,13 +50,17 @@ pub async fn upgrade(
     let Some((identity_id, auth)) = token.and_then(|token| hub.authenticate_session(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    // Before the slot, so that sockets which never say `hello` cannot take every slot.
+    let Some(handshake) = hub.handshake(identity_id) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     // Held until the connection ends. The client retries later, like after a network loss.
     let Some(slot) = hub.connection_slot() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     ws.max_message_size(hub.config().max_message_bytes)
         .on_upgrade(move |socket| async move {
-            run(socket, hub, identity_id, auth).await;
+            run(socket, hub, identity_id, auth, handshake).await;
             drop(slot);
         })
 }
@@ -85,9 +89,16 @@ async fn hello(stream: &mut SplitStream<WebSocket>) -> Option<Uuid> {
     }
 }
 
-async fn run(socket: WebSocket, hub: Arc<Hub>, identity_id: Uuid, auth: SessionKey) {
+async fn run(
+    socket: WebSocket,
+    hub: Arc<Hub>,
+    identity_id: Uuid,
+    auth: SessionKey,
+    handshake: Handshake,
+) {
     let (mut sink, mut stream) = socket.split();
     let announced = tokio::time::timeout(hub.config().hello_timeout, hello(&mut stream)).await;
+    drop(handshake);
     let Ok(Some(session_id)) = announced else {
         // Not speaking the protocol: close without registering anything.
         let _ = sink.close().await;
