@@ -1,4 +1,4 @@
-import { generateIdentity } from '@event-map/crypto';
+import { generateIdentity, lockSigningKey, publicIdentity, sign, verify } from '@event-map/crypto';
 import type { AuthClient } from './auth-client.ts';
 import type { IdentityStore, StoredIdentity } from './store.ts';
 
@@ -20,6 +20,13 @@ export type SessionState =
    * in again would not help, so callers must not loop on it. */
   | 'no-session';
 
+/** Whether the stored keys still sign so that their public key verifies. */
+async function signs(identity: StoredIdentity): Promise<boolean> {
+  const message = crypto.getRandomValues(new Uint8Array(32));
+  const { signingKey } = await publicIdentity(identity);
+  return verify(signingKey, message, await sign(identity, message));
+}
+
 export class IdentityManager {
   readonly #store: IdentityStore;
   readonly #auth: AuthClient;
@@ -31,8 +38,30 @@ export class IdentityManager {
     this.#now = now;
   }
 
-  load(): Promise<StoredIdentity | null> {
-    return this.#store.load();
+  async load(): Promise<StoredIdentity | null> {
+    const identity = await this.#store.load();
+    return identity && this.#lockSigningKey(identity);
+  }
+
+  /**
+   * Identities created before the signing key was non-extractable get it locked once. The
+   * locked copy replaces the stored one only if it reads back and signs: a browser that
+   * cannot keep it would otherwise lose the identity, so the old record is written back.
+   */
+  async #lockSigningKey(identity: StoredIdentity): Promise<StoredIdentity> {
+    if (!identity.signing.privateKey.extractable) return identity;
+    const locked = await lockSigningKey(identity);
+    try {
+      await this.#store.save(locked);
+      const loaded = await this.#store.load();
+      if (loaded && !loaded.signing.privateKey.extractable && (await signs(loaded))) {
+        return loaded;
+      }
+    } catch {
+      // Below: keep the identity as it was.
+    }
+    await this.#store.save(identity);
+    return identity;
   }
 
   /**
@@ -61,7 +90,7 @@ export class IdentityManager {
    * after long inactivity; friendships are then gone).
    */
   async connect(): Promise<SessionState> {
-    const identity = await this.#store.load();
+    const identity = await this.load();
     if (!identity) return 'none';
     if ((await this.#auth.session()) === identity.identityId) return 'signed-in';
     let result = identity.registered ? await this.#auth.login(identity) : 'unknown-identity';

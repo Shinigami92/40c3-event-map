@@ -138,7 +138,7 @@ Whoever has your unlocked phone, or a copy of its storage, gets your identity ke
 Today there is no remedy other than asking your friends to remove you. Planned:
 
 - **Revocation:** when you create an identity, the app offers a revocation code to keep somewhere else (a screenshot on another device, or printed). Using it deletes the identity on the server and tells your friends' apps that it was revoked.
-- **App lock:** an optional passphrase that encrypts your keys and your friend list on the phone while the app is locked.
+- **App lock:** an optional passphrase that encrypts your friend list and settings on the phone while the app is locked. It cannot encrypt the key that proves your identity: the app itself cannot read that key out of the browser, which keeps a malicious script from copying it, but someone with an image of your phone still has it.
 
 ## What friends can do
 

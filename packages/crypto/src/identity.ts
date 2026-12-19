@@ -34,12 +34,14 @@ export async function cryptoSupported(): Promise<boolean> {
 }
 
 /**
- * New identity: random ID and fresh key pairs. Extractable, as designed for device linking,
- * which is not part of 40C3; never exported (docs/CRYPTOGRAPHY.md, "Storage on the device").
+ * New identity: random ID and fresh key pairs. The private signing key is not extractable: a
+ * script in the page can use it while it runs but not take it away. The X25519 key stays
+ * extractable, because iOS keeps it only as a JWK (docs/CRYPTOGRAPHY.md, "Storage on the
+ * device").
  */
 export async function generateIdentity(): Promise<IdentityKeys> {
   const [signing, encryption] = await Promise.all([
-    crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']),
+    crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']),
     crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']),
   ]);
   return {
@@ -47,6 +49,19 @@ export async function generateIdentity(): Promise<IdentityKeys> {
     signing: signing as CryptoKeyPair,
     encryption: encryption as CryptoKeyPair,
   };
+}
+
+/**
+ * The identity with its signing key made non-extractable, for identities created while it
+ * was extractable. The same key: only the copy that can be exported is replaced.
+ */
+export async function lockSigningKey<T extends IdentityKeys>(keys: T): Promise<T> {
+  if (!keys.signing.privateKey.extractable) return keys;
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', keys.signing.privateKey);
+  const privateKey = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, [
+    'sign',
+  ]);
+  return { ...keys, signing: { privateKey, publicKey: keys.signing.publicKey } };
 }
 
 export async function publicIdentity(keys: IdentityKeys): Promise<PublicIdentity> {

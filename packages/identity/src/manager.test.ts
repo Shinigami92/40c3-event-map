@@ -1,7 +1,8 @@
+import { generateIdentity, publicIdentity, sign, verify } from '@event-map/crypto';
 import { describe, expect, it } from 'vitest';
 import type { AuthClient, AuthResult } from './auth-client.ts';
 import { IdentityManager } from './manager.ts';
-import { MemoryIdentityStore } from './store.ts';
+import { MemoryIdentityStore, type StoredIdentity } from './store.ts';
 
 /** A stand-in for the server: remembers registered IDs, can go down. */
 function fakeAuth() {
@@ -124,5 +125,54 @@ describe('IdentityManager.delete', () => {
     forgetful.save = async () => {};
     const manager = new IdentityManager(forgetful, fakeAuth().auth);
     await expect(manager.create(true)).rejects.toThrow(/did not keep the identity/);
+  });
+});
+
+describe('the signing key', () => {
+  /** An identity as created before the signing key was non-extractable. */
+  async function extractable(): Promise<StoredIdentity> {
+    const keys = await generateIdentity();
+    const signing = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair;
+    return { ...keys, signing, createdAt: 1, registered: true };
+  }
+
+  it('cannot be exported from a new identity', async () => {
+    const manager = new IdentityManager(new MemoryIdentityStore(), fakeAuth().auth);
+    const { identity } = await manager.create(true);
+    expect(identity.signing.privateKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey('pkcs8', identity.signing.privateKey)).rejects.toThrow();
+  });
+
+  it('is locked once in an older identity, keeping the same key', async () => {
+    const store = new MemoryIdentityStore();
+    const old = await extractable();
+    await store.save(old);
+    const loaded = (await new IdentityManager(store, fakeAuth().auth).load())!;
+    expect(loaded.signing.privateKey.extractable).toBe(false);
+    expect((await store.load())!.signing.privateKey.extractable).toBe(false);
+    expect(await publicIdentity(loaded)).toEqual(await publicIdentity(old));
+    const message = new Uint8Array([1, 2, 3]);
+    const { signingKey } = await publicIdentity(old);
+    expect(await verify(signingKey, message, await sign(loaded, message))).toBe(true);
+  });
+
+  it('stays as it was where the browser cannot keep the locked key', async () => {
+    // Like Safari on iOS with X25519 CryptoKeys: the write succeeds, the key reads back null.
+    const store = new MemoryIdentityStore();
+    const save = store.save.bind(store);
+    store.save = async (identity) =>
+      save(
+        identity.signing.privateKey.extractable
+          ? identity
+          : { ...identity, signing: null as unknown as CryptoKeyPair },
+      );
+    const old = await extractable();
+    await save(old);
+    const manager = new IdentityManager(store, fakeAuth().auth);
+    await expect(manager.load()).resolves.toBe(old);
+    expect(await store.load()).toBe(old);
   });
 });

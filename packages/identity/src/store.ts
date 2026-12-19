@@ -116,8 +116,9 @@ async function store(name: string, mode: IDBTransactionMode) {
  * The identity as IndexedDB holds it. Safari on iOS stores X25519 `CryptoKey`s but reads
  * them back as `null`, which empties the whole record (iOS 18.7, Safari 27.2; Ed25519 and
  * the desktop engines are fine). So the encryption key pair is kept as the private key's
- * JWK, which holds the public key too, and imported again on load. The keys are
- * extractable anyway (docs/CRYPTOGRAPHY.md, "Storage on the device").
+ * JWK, which holds the public key too, and imported again on load; it is extractable
+ * anyway. The signing key pair is stored as `CryptoKey`s, the private one not extractable
+ * (docs/CRYPTOGRAPHY.md, "Storage on the device").
  */
 export type StoredRecord = Omit<StoredIdentity, 'encryption'> & {
   /** Records written before the JWK form: the key pair itself. */
