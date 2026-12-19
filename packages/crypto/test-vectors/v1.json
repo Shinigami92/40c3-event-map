@@ -32,6 +32,143 @@
     "invitationId": "5d1c2b3a-4f6e-4d8c-9b0a-1f2e3d4c5b6a",
     "responseCommitmentBob": "7b76d2152c476188de63ff193b4883627a26d299513264722831721e44d5e1bb"
   },
+  "hpke": {
+    "description": "RFC 9180, appendix A.1.1 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM, Base mode, sequence number 0): the suite of this protocol, checked against the pinned library.",
+    "info": "4f6465206f6e2061204772656369616e2055726e",
+    "ikmE": "7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234",
+    "skRm": "4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8",
+    "pkRm": "3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d",
+    "enc": "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431",
+    "pt": "4265617574792069732074727574682c20747275746820626561757479",
+    "aad": "436f756e742d30",
+    "ct": "f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a"
+  },
+  "locationKey": {
+    "description": "Bob's location key, certified by Bob's signing key. A sender checks it at checkedAt.",
+    "keyId": "8f0e1d2c-3b4a-4958-8776-655443322110",
+    "seed": "050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+    "publicKey": "D_gSWgXKc1fGjgs_fubTMK5XqfOYw1mvnEx0qlQYS3c",
+    "notAfter": 1798505940000,
+    "checkedAt": 1798459200000,
+    "certificate": "6576656e742d6d61702f6c6f636174696f6e2d6b65792f763100a1b2c3d4e5f64a7b8c9d0e1f2a3b4c5d8f0e1d2c3b4a49588776655443322110000001a2bf4ec4200ff8125a05ca7357c68e0b3f7ee6d330ae57a9f398c359af9c4c74aa54184b77",
+    "signature": "6lYGMwUkv9N394-Pfr84N8xsUhmcpgLQ6RYFoTj-LtlExb2vAH-VR4pWGmWLoLiM_-LNEmKWTL1Dwp4dIxcJBw"
+  },
+  "location": {
+    "description": "Alice sends Bob a position, sealed to his location key with the ephemeral key derived from ephemeralSeed (RFC 9180 DeriveKeyPair). info is \"event-map/location/v1\", the additional data is header, the plaintext is payloadBytes || signature.",
+    "protocolVersion": 1,
+    "senderId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+    "recipientId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    "sessionId": "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d",
+    "sequence": 7,
+    "timestamp": 1798459199000,
+    "retainUntil": 1798462800000,
+    "keyId": "8f0e1d2c-3b4a-4958-8776-655443322110",
+    "payload": {
+      "floorIndex": 2,
+      "xMm": 123456,
+      "yMm": -78900,
+      "accuracyCentimetres": 500,
+      "source": 1,
+      "approximate": false,
+      "outdated": false
+    },
+    "header": "6576656e742d6d61702f6c6f636174696f6e2f76310000000000000000013f2b8c1e9d4a4e6b8a7c1b2d3e4f5a6ba1b2c3d4e5f64a7b8c9d0e1f2a3b4c5d6a5b4c3d2e1f4a0b9c8d7e6f5a4b3c2d0000000000000007000001a2bc858e18000001a2bcbc80808f0e1d2c3b4a495887766554433221106f2bc1c82ec8d859af177ad7a533725be9b9f142f372ac5da11b898b71367a8fc2dffa1280537a8598a8922e3384c959471f88a8e6809813d7bfc0999768004a",
+    "payloadBytes": "0100020001e240fffecbcc000001f40100000001a2bc858e1800000000000000076a5b4c3d2e1f4a0b9c8d7e6f5a4b3c2d",
+    "signature": "qHFnPOS3q6fi_fl7QAsOVehi7ePKwFXaqIgg0hl48ttvddjLuaJQjlilnlxTc0f5mNBpqNSdSL0XvA6ezDm2Ag",
+    "ephemeralSeed": "060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df",
+    "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKTVE-pYl2_wi_91184T8YCP6J1D_jqgnPFMG6XETaYOnSB9tmaytjksY14XPnBSCFHeCMvptrbDbUgabYoH3mc8HUzuwRLSKPC76xm9xwkR4"
+  },
+  "locationNegative": {
+    "description": "What a client must refuse. Certificates are for Bob's identity and keyId of locationKey, checked at its checkedAt. Envelopes carry the header of location and are opened with Bob's location key and Alice's pinned signing key; expect names the check that fails.",
+    "lowOrderKeys": [
+      "0000000000000000000000000000000000000000000000000000000000000000",
+      "0100000000000000000000000000000000000000000000000000000000000000",
+      "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+      "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+    ],
+    "certificates": [
+      {
+        "description": "a low-order location key with a valid signature: every agreement with it is all zero",
+        "expect": "unusable",
+        "notAfter": 1798505940000,
+        "publicKey": "4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuAA",
+        "signature": "_AHS9Pev6grA8dFuIxsxs3r_EkIxsEZF5_jPgRlJFthjSflOjLeUtMaAxxhYhdUMfrH-4vhm5nM6L6hUTyDjAg"
+      },
+      {
+        "description": "notAfter one millisecond further ahead than a certificate may reach",
+        "expect": "too-long",
+        "notAfter": 1798506300001,
+        "publicKey": "D_gSWgXKc1fGjgs_fubTMK5XqfOYw1mvnEx0qlQYS3c",
+        "signature": "LyWvGox8eMrdcOQxAYdaNqS66eGUh_iRE7fYViu_aNfy5ZdZcLcNg1WF2O4sEVQsxy_ltFtlX2QidEYpVUk7Dg"
+      },
+      {
+        "description": "notAfter at the moment of the check: expired",
+        "expect": "expired",
+        "notAfter": 1798459200000,
+        "publicKey": "D_gSWgXKc1fGjgs_fubTMK5XqfOYw1mvnEx0qlQYS3c",
+        "signature": "bCmMJlbo5HLqNL22ineiggHWZpVCwYLFu_pT15VdNF20Y2iFInREpphJ9hlvn_aAYhuDWTrlUEHYMVc7cyhADQ"
+      },
+      {
+        "description": "signed by Alice's key instead of Bob's (the server made the certificate with another identity)",
+        "expect": "signature",
+        "notAfter": 1798505940000,
+        "publicKey": "D_gSWgXKc1fGjgs_fubTMK5XqfOYw1mvnEx0qlQYS3c",
+        "signature": "oLSBTrviS_gnwWb6j8o5vpNDxWdD_-jbESGAZNyz5OWuXr_rAtzfl9ANygu7LEJMZbTEgpZZ6dksuPRg5WDJCQ"
+      },
+      {
+        "description": "Bob's valid signature, but over a certificate for another keyId",
+        "expect": "signature",
+        "notAfter": 1798505940000,
+        "publicKey": "D_gSWgXKc1fGjgs_fubTMK5XqfOYw1mvnEx0qlQYS3c",
+        "signature": "Hy4ocDyTi75owDIxJK7UmOSrR0frCHAT1M6FFufTf8dKIe1ZPcJ8-pU6wb_w0Gc1m7vrjT83NhPHzYuiFzX0CA"
+      }
+    ],
+    "envelopes": [
+      {
+        "description": "sealed to Bob's location key by someone without Alice's signing key: the signature inside is Bob's own",
+        "expect": "signature",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKPOyaWZe4EDXlI64d8tAtyvY0_d-6jpJ85JhtoQHc8AhXi1VH9-bGqKJVwRD-dtVeYf0Ou8m4Np4duWDjPyj7edcBktDKh-hwJoLamkBGQ5s"
+      },
+      {
+        "description": "Alice's envelope for another friend, who decrypted it and sealed it again for Bob: the signature covers the other recipient",
+        "expect": "signature",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKex1yXLYGJgnX6mxJ9boBfXGdy5Tt361hzy2iloHEU5vjCrcZXYCsiTDq7tdmYRW0JDcGJXjnKpS5dBaActTWcs3NIZHLfH2MOqOA3eAFEAw"
+      },
+      {
+        "description": "signed by Alice, but the timestamp in the payload is not the one in the header",
+        "expect": "payload",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn16MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKKQVBVbJwv2zkmjttbsbq1VAwC7zNGSRiFNJvcUCvYrXzrgw6c5gHf8m-_gmNkL2TzLXMufsanrp0WfruvKJYfzde-l3DhSvqSCqN6Ou8F_A"
+      },
+      {
+        "description": "signed by Alice, with an unknown bit in flags",
+        "expect": "payload",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlghQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKRijgzlC9ZVYhAjSqQVYoCFlSRQZUtS1oUqDGTFMPxSOuAYaQNQy_s3zR1TwXIBt_VO-Ra4np62nzocXJxORtd2SOAUTNIX_bEjCthUbKL9w"
+      },
+      {
+        "description": "signed by Alice, with payload version 2",
+        "expect": "payload",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6NPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaK_53DZOtzLeVXOFz02hu6SyGTvDY-W3BnzWoK0BFwgcOcJyWOQqaUKx1GlXa7DkviJCYOsNqSkkZHuPZxROiOeZGg6reVC_EoGMCWToXdpII"
+      },
+      {
+        "description": "one byte more plaintext after the signature",
+        "expect": "length",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKTVE-pYl2_wi_91184T8YCP6J1D_jqgnPFMG6XETaYOnSB9tmaytjksY14XPnBSCFHeCMvptrbDbUgabYoH3mc5wnRaOLlWJwm3undZgmfZ6s"
+      },
+      {
+        "description": "the valid plaintext, sealed with another retainUntil as additional data (the server extends the retention)",
+        "expect": "decrypt",
+        "ciphertext": "283rce5AHC0GV2T6o7W8UR2DhRGawY6H81FY4P572U6OPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKTVE-pYl2_wi_91184T8YCP6J1D_jqgnPFMG6XETaYOnSB9tmaytjksY14XPnBSCFHeCMvptrbDbUgabYoH3mc2m_xIEl2TwJBSprZIo1sCk"
+      },
+      {
+        "description": "a low-order point as the encapsulated key: the shared secret would be all zero",
+        "expect": "decrypt",
+        "ciphertext": "4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuACOPNIzJIEBFKsE_HEe9AlggQt8m5cH6Yn06MqqHQgw-GvJ9dyM7gKqLqGkJkQ4jcaKTVE-pYl2_wi_91184T8YCP6J1D_jqgnPFMG6XETaYOnSB9tmaytjksY14XPnBSCFHeCMvptrbDbUgabYoH3mc8HUzuwRLSKPC76xm9xwkR4"
+      }
+    ]
+  },
   "ed25519Negative": {
     "description": "Signatures every verifier must reject, though some Ed25519 implementations accept them (made by ed25519-negative.ts). Encodings of small-order points are listed with the sign bit cleared.",
     "smallOrderEncodings": [

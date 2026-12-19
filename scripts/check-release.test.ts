@@ -36,4 +36,16 @@ describe('checkRelease', () => {
     expect(problems[0]).toMatch(/^_nuxt\/sim\.js: contains the unencrypted development payload/);
     expect(problems.slice(2).every((p) => p.includes('--features dev-auth'))).toBe(true);
   });
+
+  it("finds the HPKE library's X25519 in JavaScript in the web build", async () => {
+    for (const code of [
+      'throw new Error("invalid private or public key received")',
+      'const x={adjustScalarBytes:e=>e}',
+    ]) {
+      const web = await build({ '_nuxt/hpke.js': code });
+      const problems = await checkRelease({ web });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^_nuxt\/hpke\.js: contains the HPKE library's X25519/);
+    }
+  });
 });

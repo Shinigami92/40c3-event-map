@@ -31,6 +31,7 @@ Generated with every build (`apps/web/security-headers`): the build writes them 
 ## Release checks
 
 - CI builds the production web app and the release server and runs `scripts/check-release.ts`, which fails if the web output contains `dev-unencrypted-v1` or `/dev/identities` (the simulator) or if the server was built with `dev-auth`. The Docker images run the same check.
+- The same check fails if the web output contains the HPKE library's X25519 in JavaScript: the app must do X25519 only in the browser's Web Crypto (CRYPTOGRAPHY.md, "The HPKE library").
 - A server without `dev-auth` rejects envelopes whose ciphertext decodes to the development format (`{"format":"dev-…`). The end-to-end receive path never falls back to the development decoder.
 - Dependencies: pinned versions with lockfile integrity; review the diff of crypto-relevant packages (`@hpke/core`, `ed25519-dalek`) on every upgrade. Base images are pinned by digest (deploy/README.md).
 
@@ -47,6 +48,19 @@ Measured with the negative vectors in `packages/crypto/test-vectors/v1.json` (`e
 | identity key encoded as `y = p + 1`, `S = 0`    | rejects                  | rejects | **accepts** | rejects              |
 
 A non-canonical encoding of a point of large order would need its discrete logarithm to sign with, so no vector can exist for it; the client refuses it anyway.
+
+## X25519 across engines
+
+RFC 9180 §7.1.4 requires that an all-zero X25519 result is refused. The HPKE library leaves that to the engine (CRYPTOGRAPHY.md, "The HPKE library"). Measured in December 2026 with the seven low-order points of RFC 7748 (`locationNegative.lowOrderKeys` in the test vectors: 0, 1, the two points of order 8, and `p − 1`, `p`, `p + 1`), through `deriveBits` and through the library's `seal` and `open`:
+
+| Engine                          | Low-order public key                 | RFC 9180 vector A.1.1 | Opens with a non-extractable key pair |
+| ------------------------------- | ------------------------------------ | --------------------- | ------------------------------------- |
+| Node 26.13                      | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
+| Chromium 151 (Playwright)       | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
+| Firefox 152 (Playwright)        | `importKey` already fails, all seven | reproduced            | yes, exports only the public key      |
+| WebKit 27.2 (Playwright, macOS) | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
+
+The same points with the top bit set are not of low order (RFC 7748 masks the bit) and give a non-zero result. The client checks for the all-zero result itself, so an engine that hands it out changes nothing; a test replaces `deriveBits` with one that does.
 
 ## Other threats
 

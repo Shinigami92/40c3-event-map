@@ -34,6 +34,23 @@ export function u64(value: number | bigint): Uint8Array {
   return out;
 }
 
+export function u16(value: number): Uint8Array {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff) throw new RangeError('u16');
+  const out = new Uint8Array(2);
+  new DataView(out.buffer).setUint16(0, value);
+  return out;
+}
+
+/** A signed 32-bit integer, big-endian (two's complement). */
+export function i32(value: number): Uint8Array {
+  if (!Number.isInteger(value) || value < -0x8000_0000 || value > 0x7fff_ffff) {
+    throw new RangeError('i32');
+  }
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setInt32(0, value);
+  return out;
+}
+
 /** A UTF-8 string with its length in front. */
 export function lengthPrefixed(text: string): Uint8Array {
   const bytes = encoder.encode(text);
@@ -47,6 +64,17 @@ export function uuidBytes(uuid: string): Uint8Array {
   if (!UUID.test(uuid)) throw new Error('invalid UUID');
   const hex = uuid.replaceAll('-', '');
   return Uint8Array.from({ length: 16 }, (_, i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+}
+
+/** The canonical text form of 16 bytes as a UUID. */
+export function uuidText(bytes: Uint8Array): string {
+  if (bytes.length !== 16) throw new Error('a UUID is 16 bytes');
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 export function base64url(bytes: Uint8Array): string {

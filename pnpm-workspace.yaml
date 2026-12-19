@@ -3,3 +3,7 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: true
+# `@hpke/core` takes `@hpke/common` by range: pinned here too, so that a new lockfile cannot
+# move the code that was read (docs/CRYPTOGRAPHY.md, "Primitives").
+overrides:
+  '@hpke/common': 1.13.0

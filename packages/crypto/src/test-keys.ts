@@ -1,6 +1,9 @@
 import { buffer, fromBase64url } from './encoding.ts';
 import type { IdentityKeys } from './identity.ts';
 
+export { sealWithEphemeral } from './hpke.ts';
+export { sealLocationWithEphemeral } from './location.ts';
+
 /*
  * Deterministic keys for test vectors only: private keys from fixed 32-byte seeds. Real
  * identities always come from `generateIdentity`.
@@ -30,6 +33,9 @@ async function keyPairFromSeed(name: 'Ed25519' | 'X25519', seed: Uint8Array) {
   );
   return { privateKey, publicKey } as CryptoKeyPair;
 }
+
+/** An X25519 key pair (a location key) from a fixed private key. */
+export const x25519FromSeed = (seed: Uint8Array) => keyPairFromSeed('X25519', seed);
 
 export async function identityFromSeeds(
   identityId: string,
