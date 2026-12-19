@@ -33,6 +33,8 @@ const HOUSEKEEPING_MS = 2_000;
 const KEY_CHECK_MS = 60_000;
 /** At most this often the friend list is loaded again because a location key is missing. */
 const KEYS_WANTED_MS = 30_000;
+/** After a friend's sharing stopped, the friend list is loaded again, this much later. */
+const STOPPED_REFRESH_MS = 1_000;
 const HOUR_MS = 60 * 60 * 1000;
 /** The longest retention the server accepts. */
 const MAX_RETENTION_MS = 7 * 24 * HOUR_MS;
@@ -68,6 +70,15 @@ export function useLocationFeed(options: {
   let attempts = 0;
   let sending = false;
   let keysWantedAt = 0;
+  let stoppedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Loads the friend list again shortly, once for several messages in a row. */
+  function friendsChanged() {
+    stoppedTimer ??= setTimeout(() => {
+      stoppedTimer = null;
+      void friendships.refresh();
+    }, STOPPED_REFRESH_MS);
+  }
   let keyCheckedAt = 0;
 
   const socketUrl = () => `${window.location.origin.replace(/^http/, 'ws')}${API_BASE}/ws`;
@@ -151,6 +162,9 @@ export function useLocationFeed(options: {
         const now = Date.now();
         if (event.kind !== 'position') {
           options.friends.store.apply(event, now);
+          // A friend stopped sharing, or the friendship ended (removed, deleted or revoked):
+          // the friend list says which.
+          if (event.kind === 'stopped') friendsChanged();
           return;
         }
         const position = venue.fromWire(event.payload, event.payload.timestamp);

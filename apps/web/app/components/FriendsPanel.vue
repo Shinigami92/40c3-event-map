@@ -18,6 +18,7 @@ const hasIdentity = computed(
   () => !['loading', 'creating', 'unsupported', 'none'].includes(identity.state.value),
 );
 const simulated = __SIMULATOR__;
+const revoking = ref(false);
 
 const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
 // Real friends have their row with the connected friends; this lists the simulated ones.
@@ -74,6 +75,10 @@ const sorted = computed(() =>
     <ProfileSection />
     <IdentityDetails />
     <button class="privacy" @click="privacy.show">What the server and friends can see</button>
+    <button class="privacy" @click="revoking = true">Lost a phone? Revoke its identity</button>
+    <Teleport to="body">
+      <RevokeDialog v-if="revoking" @close="revoking = false" />
+    </Teleport>
   </section>
 </template>
 

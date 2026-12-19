@@ -113,3 +113,19 @@ describe('names in the friend list', () => {
     expect(shared([named('a', 'x', ''), named('b', 'y', '')])).toEqual([]);
   });
 });
+
+describe('a revoked friend', () => {
+  it('stays revoked whatever the server lists', () => {
+    const revoked = { ...pin('anna', true), revoked: true };
+    const status = (infos: FriendInfo[]) => reconcile(infos, [revoked], 0)[0]!.status;
+    expect(status([])).toBe('revoked');
+    expect(status([server('anna', true)])).toBe('revoked');
+    expect(status([server('anna', true, 'other-key')])).toBe('revoked');
+  });
+
+  it('is not shown once the user removed it, even if the server lists its ID', () => {
+    const hidden = { ...pin('anna', false), revoked: true, hidden: true };
+    expect(reconcile([], [hidden, pin('ben', true)], 0).map((e) => e.identityId)).toEqual(['ben']);
+    expect(reconcile([server('anna', true)], [hidden], 0)).toEqual([]);
+  });
+});

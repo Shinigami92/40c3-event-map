@@ -115,6 +115,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             again.
           </li>
           <li>
+            Per revoked identity, for good: a hash of its ID and its signature over the revocation.
+            It names nobody: it only confirms a revocation to someone who knows the identity
+            already.
+          </li>
+          <li>
             Never: names it could read, contact data, IP addresses, positions it could read, or a
             location history.
           </li>
@@ -215,8 +220,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <p>
           <strong>A stolen or seized phone.</strong> Whoever has it unlocked gets your keys, your
           friend list with the names you gave, and your position, and can see what friends share
-          with you until they remove you. <em>Planned:</em> a revocation code you keep elsewhere,
-          and an optional app lock.
+          with you until they remove you. With the revocation code you saved when you created your
+          identity, you delete it for good from any device (Friends → “Lost a phone? Revoke its
+          identity”): it can never be used again, and your friends' apps stop sharing with it. The
+          app has no lock of its own yet: your phone's screen lock is what protects it.
         </p>
       </details>
 

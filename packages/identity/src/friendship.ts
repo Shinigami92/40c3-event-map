@@ -83,7 +83,9 @@ export type FriendStatus =
   /** Pinned here, but the server knows no such friendship (removed, or the server forgot). */
   | 'ended'
   /** A friendship on the server this device never confirmed. */
-  | 'unknown';
+  | 'unknown'
+  /** The friend revoked this identity, proven by their signature. Permanent. */
+  | 'revoked';
 
 /** The name of a friend this user gave no name. */
 export const DEFAULT_FRIEND_NAME = 'Friend';
@@ -119,11 +121,16 @@ export function reconcile(
   now: number,
 ): FriendEntry[] {
   const byId = new Map(server.map((f) => [f.identity.identityId, f]));
-  const entries: FriendEntry[] = pins.map((pin) => {
+  // A revoked friend the user removed is not shown, whatever the server lists for its ID.
+  for (const pin of pins) if (pin.hidden) byId.delete(pin.identityId);
+  const shown = pins.filter((pin) => !pin.hidden);
+  const entries: FriendEntry[] = shown.map((pin) => {
     const info = byId.get(pin.identityId) ?? null;
     byId.delete(pin.identityId);
     let status: FriendStatus;
-    if (!info) status = now - pin.addedAt < PENDING_MS ? 'pending' : 'ended';
+    // Before anything the server says: a revoked identity stays revoked.
+    if (pin.revoked) status = 'revoked';
+    else if (!info) status = now - pin.addedAt < PENDING_MS ? 'pending' : 'ended';
     else if (
       info.identity.signingKey !== pin.signingKey ||
       info.identity.encryptionKey !== pin.encryptionKey
@@ -197,6 +204,9 @@ export type FlowFailure =
   /** The peer is a pinned friend, but with other keys than the ones pinned: possible attack.
    * The user must remove the old friend first (docs/CRYPTOGRAPHY.md, "Re-adding a friend"). */
   | 'key-changed'
+  /** The peer is a friend who revoked this identity: it is refused for good
+   * (docs/CRYPTOGRAPHY.md, "Revoking an identity"). */
+  | 'revoked'
   /** A response code that belongs to another invitation. */
   | 'wrong-response'
   | 'expired'
@@ -369,6 +379,10 @@ export class InvitationFlow {
     // keys are never silently accepted.
     const pinned = (await this.#pins.all()).find((p) => p.identityId === identity.identityId);
     this.#previous = null;
+    if (pinned?.revoked) {
+      await this.#client.cancel(state.invitationId);
+      return this.#fail('revoked');
+    }
     if (pinned) {
       if (
         pinned.signingKey !== base64url(identity.signingKey) ||

@@ -374,6 +374,29 @@ describe('the position feed', () => {
   });
 });
 
+describe('a friend whose identity was revoked', () => {
+  it('is sent nothing and nothing is accepted from, even if listed as active', async () => {
+    const { alice, bob, relay, update } = await pair();
+    const revoked = { ...(await bob.pin()), revoked: true };
+    await alice.feed.setFriends([await friendOf(bob, { pin: revoked })]);
+    expect(await alice.feed.send(update)).toMatchObject({ sent: 0 });
+    expect(await alice.feed.sealProfile(bob.id, { version: 1, name: 'Ada', avatar: 0 })).toBeNull();
+    // The other way: Bob marked Alice revoked, the server still relays her envelope.
+    await alice.feed.setFriends([await friendOf(bob)]);
+    await bob.feed.setFriends([
+      await friendOf(alice, { pin: { ...(await alice.pin()), revoked: true } }),
+    ]);
+    expect(await alice.feed.send(update)).toMatchObject({ sent: 1 });
+    await relay();
+    expect(bob.events).toEqual([]);
+    const sealed = await alice.feed.sealProfile(bob.id, { version: 1, name: 'Ada', avatar: 0 });
+    expect(await bob.feed.openProfile(alice.id, sealed)).toEqual({
+      ok: false,
+      problem: 'unknown-sender',
+    });
+  });
+});
+
 describe('profiles between two devices', () => {
   const ADA = { version: 1, name: 'Ada', avatar: 3 };
 

@@ -141,6 +141,8 @@ const failures: Record<FlowFailure, string> = {
     'This person is already in your friend list, but the server now reports other keys for them. Do not add them this way: someone may be pretending to be them. If they really set up a new phone, remove the old entry first, then meet and connect again.',
   'fingerprint-mismatch':
     'The keys the server returned do not match the code you scanned. Do not add this person this way: the server or the network may have been tampered with. Try again, and tell the organizers if it happens again.',
+  revoked:
+    'This person revoked that identity, for example after losing their phone. It can never be added again: whoever uses it now is not them. Ask them for an invitation from their new identity.',
   'wrong-response': 'That code belongs to another invitation.',
   expired: 'The invitation expired or was already used. Create a new one.',
   declined: 'The invitation was declined or withdrawn.',

@@ -114,7 +114,21 @@ async function create() {
     </template>
 
     <template v-else>
-      <p v-if="identity.state.value !== 'signed-in'" class="status">
+      <div v-if="identity.offerRevocationCode.value" class="confirm" role="status">
+        <p><strong>Your identity is ready. Save its revocation code.</strong></p>
+        <RevocationCode />
+        <p class="muted small">You find it again under “Your identity”.</p>
+        <div class="actions">
+          <button @click="identity.offerRevocationCode.value = false">Done</button>
+        </div>
+      </div>
+      <p v-if="identity.state.value === 'revoked'" class="status">
+        <span class="warn">
+          ● This identity was revoked with its revocation code. It can never be used again. Delete
+          it from this device (Your identity, below), then create a new one.
+        </span>
+      </p>
+      <p v-else-if="identity.state.value !== 'signed-in'" class="status">
         <span v-if="identity.state.value === 'offline'" class="warn">
           ● Server not reachable. Your identity is safe on this device.
         </span>

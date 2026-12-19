@@ -4,13 +4,17 @@ import {
   FriendsClient,
   IndexedDbPinStore,
   InvitationFlow,
+  RevocationWatch,
   decodeBundle,
+  forgottenRevokedPin,
   pinnedIdentity,
   reconcile,
+  revokedPin,
   serialQueue,
   syncPermissions,
   type FriendDisplay,
   type FriendEntry,
+  type PinnedFriend,
 } from '@event-map/identity';
 
 /*
@@ -39,6 +43,32 @@ function setup() {
   /** The server's friend list from the last successful load. */
   let last: FriendInfo[] | null = null;
 
+  /*
+   * A friend the server no longer lists may have revoked their identity (docs/CRYPTOGRAPHY.md,
+   * "Revoking an identity"). The server is asked, and believed only with the friend's own
+   * signature, checked against the pinned keys. The mark is permanent.
+   */
+  const revocations = new RevocationWatch({
+    ask: (identityIds) => client.revocations(identityIds),
+    mark: markRevoked,
+  });
+
+  /** `pin`: as it was when the revocation was checked against its keys. */
+  function markRevoked(pin: PinnedFriend) {
+    return serial(async () => {
+      const current = (await pins.all()).find((p) => p.identityId === pin.identityId);
+      if (
+        !current ||
+        current.signingKey !== pin.signingKey ||
+        current.encryptionKey !== pin.encryptionKey
+      ) {
+        return;
+      }
+      await pins.save(revokedPin(current));
+      if (last) entries.value = reconcile(last, await pins.all(), Date.now());
+    });
+  }
+
   async function load() {
     if (identity.state.value !== 'signed-in') {
       entries.value = reconcile([], await pins.all(), Date.now());
@@ -63,6 +93,8 @@ function setup() {
       changedByServer.value = [...new Set([...changedByServer.value, ...changed])];
     entries.value = reconcile(result.value, await pins.all(), Date.now());
     loaded.value = true;
+    // Not awaited: it writes pins through this queue, after this load.
+    void revocations.check(entries.value);
   }
 
   const refresh = () => serial(load);
@@ -141,7 +173,10 @@ function setup() {
   function remove(entry: FriendEntry) {
     return serial(async () => {
       if (entry.server) await client.remove(entry.identityId);
-      await pins.remove(entry.identityId);
+      // A revoked friend leaves the list, but the mark stays: an invitation from that
+      // identity is refused for good.
+      if (entry.pin?.revoked) await pins.save(forgottenRevokedPin(entry.pin));
+      else await pins.remove(entry.identityId);
       await load();
     });
   }

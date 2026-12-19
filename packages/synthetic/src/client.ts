@@ -1,4 +1,5 @@
 import {
+  createRevocation,
   fingerprint,
   generateIdentity,
   publicIdentity,
@@ -17,10 +18,14 @@ import {
   MemoryReplayStore,
   OwnLocationKeys,
   ReplayGuard,
+  RevocationWatch,
   openFriendProfile,
   parseLink,
   pinnedIdentity,
+  reconcile,
+  revokedPin,
   sealOwnProfile,
+  type AuthResult,
   type LocationFix,
   type OpenedProfile,
   type OwnProfile,
@@ -165,6 +170,7 @@ export class SyntheticPerson {
   readonly #sender: LocationSender;
   #receiver: LocationReceiver;
   #pinned = new Map<string, PinnedFriend>();
+  #revoked = false;
 
   private constructor(
     options: SyntheticOptions,
@@ -356,9 +362,42 @@ export class SyntheticPerson {
     this.#relay?.stop();
   }
 
-  /** Deletes the identity on the server, with its friendships. */
+  /**
+   * Revokes this identity for good with its own revocation certificate, as its owner would
+   * from another device. The server keeps one small record of it (a hash and a signature)
+   * until all data is deleted.
+   */
+  async revoke(): Promise<boolean> {
+    this.disconnect();
+    this.#revoked = (await this.auth.revoke(await createRevocation(this.#keys))) === 'ok';
+    return this.#revoked;
+  }
+
+  /** Tries to register the same identity again. */
+  registerAgain(): Promise<AuthResult> {
+    return this.auth.register(this.#keys);
+  }
+
+  /**
+   * Asks the server about the pinned friends it no longer lists, and checks its answer as
+   * the app does: against the keys pinned at the invitation. Returns the friends proven
+   * revoked.
+   */
+  async revokedFriends(): Promise<string[]> {
+    const list = await this.friends.friends();
+    if (!list.ok) throw new Error(`friend list: ${list.error}`);
+    const watch = new RevocationWatch({
+      ask: (ids) => this.friends.revocations(ids),
+      mark: (pin) => this.#pins.save(revokedPin(pin)),
+    });
+    // Later than any pin was made, so none counts as still pending.
+    const later = Date.now() + 60 * 60 * 1000;
+    return watch.check(reconcile(list.value, await this.#pins.all(), later));
+  }
+
+  /** Deletes the identity on the server, with its friendships. A revoked one is gone. */
   async delete(): Promise<boolean> {
     this.disconnect();
-    return (await this.auth.deleteIdentity()) === 'ok';
+    return this.#revoked || (await this.auth.deleteIdentity()) === 'ok';
   }
 }

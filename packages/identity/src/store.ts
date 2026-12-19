@@ -47,6 +47,11 @@ export interface PinnedFriend {
   /** The friend's profile with the highest version this device accepted
    * (`profile-sharing.ts`). */
   profile?: FriendDisplay;
+  /** The friend revoked this identity (`revocation.ts`). Permanent: nothing is sent to it
+   * or accepted from it again, and an invitation from it is refused. */
+  revoked?: boolean;
+  /** A revoked friend the user removed from the list. The record stays for the mark. */
+  hidden?: boolean;
 }
 
 export interface IdentityStore {

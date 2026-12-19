@@ -4,6 +4,7 @@ import type {
   LocationKeyCertificate,
   ProfileFor,
   PutProfiles,
+  RevocationQuery,
   SharingState,
   CreateInvitation,
   InvitationCreated,
@@ -127,6 +128,16 @@ export class FriendsClient {
    * This identity's profile, sealed once for each friend it goes to (docs/CRYPTOGRAPHY.md,
    * "Profile"). The server keeps it only for friends verified in both directions.
    */
+  /**
+   * Asks which of these identities were revoked (docs/CRYPTOGRAPHY.md, "Revoking an
+   * identity"). The answer is checked with `parseRevocations` and against the pinned keys.
+   */
+  revocations(identityIds: string[]) {
+    return this.#request<unknown>('POST', '/revocations', {
+      identityIds,
+    } satisfies RevocationQuery);
+  }
+
   putProfiles(profiles: ProfileFor[]) {
     return this.#request<void>('PUT', '/profiles', { profiles } satisfies PutProfiles);
   }

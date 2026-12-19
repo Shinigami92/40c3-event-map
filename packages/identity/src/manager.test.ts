@@ -9,11 +9,12 @@ function fakeAuth() {
   const registered = new Set<string>();
   let session: string | null = null;
   /** `keepsCookie: false`: a browser that drops the session cookie. */
-  const state = { up: true, keepsCookie: true };
+  const state = { up: true, keepsCookie: true, revoked: false };
   const auth = {
     session: async () => (state.up && state.keepsCookie ? session : null),
     register: async (keys: { identityId: string }): Promise<AuthResult> => {
       if (!state.up) return 'unreachable';
+      if (state.revoked) return 'revoked';
       if (registered.has(keys.identityId)) return 'id-taken';
       registered.add(keys.identityId);
       session = keys.identityId;
@@ -21,7 +22,7 @@ function fakeAuth() {
     },
     login: async (keys: { identityId: string }): Promise<AuthResult> => {
       if (!state.up) return 'unreachable';
-      if (!registered.has(keys.identityId)) return 'unknown-identity';
+      if (state.revoked || !registered.has(keys.identityId)) return 'unknown-identity';
       session = keys.identityId;
       return 'ok';
     },
@@ -76,6 +77,19 @@ describe('IdentityManager', () => {
     await server.auth.logout();
     server.forgetAll();
     expect(await manager.connect()).toBe('signed-in');
+  });
+
+  it('says so when the identity was revoked, and keeps the keys on the device', async () => {
+    const server = fakeAuth();
+    const store = new MemoryIdentityStore();
+    const manager = new IdentityManager(store, server.auth);
+    await manager.create(true);
+    // Revoked with the code from elsewhere: the server ends the session and forgets the ID.
+    await server.auth.logout();
+    server.state.revoked = true;
+    expect(await manager.connect()).toBe('revoked');
+    expect(await store.load()).not.toBeNull();
+    expect(await manager.delete()).toBe('rejected');
   });
 
   it('reports a session the browser did not keep, instead of signed in', async () => {

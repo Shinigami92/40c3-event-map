@@ -1,8 +1,16 @@
-import { cryptoSupported, fingerprint, formatFingerprint, publicIdentity } from '@event-map/crypto';
+import {
+  cryptoSupported,
+  decodeRevocation,
+  fingerprint,
+  formatFingerprint,
+  publicIdentity,
+  type RevocationCertificate,
+} from '@event-map/crypto';
 import {
   AuthClient,
   IdentityManager,
   IndexedDbIdentityStore,
+  revocationCode as makeRevocationCode,
   type Me,
   type SessionState,
 } from '@event-map/identity';
@@ -29,10 +37,10 @@ function setup() {
   const me = shallowRef<Me | null>(null);
   /** Why the last attempt to create the identity failed, for the user to see and report. */
   const createError = ref<string | null>(null);
-  const manager = new IdentityManager(
-    new IndexedDbIdentityStore(),
-    new AuthClient({ baseUrl: API_BASE, origin: window.location.origin }),
-  );
+  /** An identity was just created: the user is offered its revocation code to save. */
+  const offerRevocationCode = ref(false);
+  const auth = new AuthClient({ baseUrl: API_BASE, origin: window.location.origin });
+  const manager = new IdentityManager(new IndexedDbIdentityStore(), auth);
 
   async function describe() {
     const identity = await manager.load();
@@ -67,6 +75,7 @@ function setup() {
       void navigator.storage?.persist?.();
       await describe();
       state.value = result.state;
+      offerRevocationCode.value = true;
     } catch (error) {
       // Never fail silently: the form would just come back, which looks like a loop. The
       // message comes from the browser (Web Crypto, IndexedDB) and holds no key material.
@@ -93,12 +102,33 @@ function setup() {
     return state.value;
   }
 
+  /**
+   * The revocation code of this device's identity, for the user to keep elsewhere
+   * (docs/CRYPTOGRAPHY.md, "Revoking an identity"). Made here with the signing key; it can
+   * be made again at any time.
+   */
+  async function revocationCode(): Promise<string | null> {
+    const keys = await manager.load();
+    return keys ? makeRevocationCode(keys) : null;
+  }
+
+  /**
+   * Revokes the identity a code names, for good. The code may belong to a lost device, so
+   * this needs no identity here. If it was this device's, the app finds out at once.
+   */
+  async function revoke(certificate: RevocationCertificate) {
+    const result = await auth.revoke(certificate);
+    if (result === 'ok' && certificate.identity.identityId === identityId.value) await connect();
+    return result;
+  }
+
   /** Deletes the identity on the server, then on this device. */
   async function deleteEverywhere() {
     const result = await manager.delete();
     if (result === 'deleted') {
       await describe();
       state.value = 'none';
+      offerRevocationCode.value = false;
     }
     return result;
   }
@@ -108,6 +138,7 @@ function setup() {
     await manager.forget();
     await describe();
     state.value = 'none';
+    offerRevocationCode.value = false;
   }
 
   void connect();
@@ -119,6 +150,11 @@ function setup() {
     /** The keys on this device, for signing and decrypting here. They are never sent. */
     keys: () => manager.load(),
     createError: computed(() => createError.value),
+    offerRevocationCode,
+    revocationCode,
+    /** The valid revocation code in a text the user pasted, or null. */
+    readRevocationCode: decodeRevocation,
+    revoke,
     retry: connect,
     recover,
     create,

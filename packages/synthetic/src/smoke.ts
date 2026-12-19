@@ -1,6 +1,8 @@
 /**
  * Production smoke test (SPEC.md §8.7, §19): synthetic identities sign up, become friends,
- * exchange end-to-end encrypted envelopes through the relay, and are deleted again.
+ * exchange end-to-end encrypted envelopes through the relay, and are deleted again. One of
+ * them is revoked instead, which leaves one small record on the server (a hash and a
+ * signature) until all data is deleted.
  *
  *   pnpm smoke https://map.example.org
  *   pnpm smoke http://localhost:3040 --api http://127.0.0.1:8080
@@ -286,6 +288,19 @@ try {
     const leaked = await bob.inbox.waitFor(carries(after.ciphertext), 2_000, since);
     expect(!leaked, 'delivered after revoking');
   });
+
+  await check(
+    'a revoked identity is gone for good, and its friend can check that it was revoked',
+    async () => {
+      expect((await alice.revokedFriends()).length === 0, 'a friend counted as revoked before');
+      expect(await bob.revoke(), 'the server refused the revocation certificate');
+      const proven = await alice.revokedFriends();
+      expect(proven.length === 1 && proven[0] === bob.id, `proven revoked: ${proven.length}`);
+      expect((await carol.revokedFriends()).length === 0, 'Carol, who is no friend, was told');
+      const again = await bob.registerAgain();
+      expect(again === 'revoked', `registering the revoked identity again: ${again}`);
+    },
+  );
 } catch (error) {
   if (!(error instanceof Error && error.message === 'stop')) throw error;
 } finally {
@@ -293,7 +308,7 @@ try {
     const results = await Promise.all(people.map((person) => person.delete()));
     const left = results.filter((ok) => !ok).length;
     expect(left === 0, `${left} could not be deleted; they expire after the inactivity limit`);
-    return `${results.length} deleted`;
+    return `${results.length} gone, deleted or revoked`;
   });
 }
 

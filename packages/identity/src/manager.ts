@@ -16,6 +16,8 @@ export type SessionState =
   | 'offline'
   /** The server refused this identity (for example its ID is taken by other keys). */
   | 'rejected'
+  /** The identity was revoked with its revocation code. It can never be used again. */
+  | 'revoked'
   /** Signed in, but the browser did not keep the session cookie (cookies blocked). Signing
    * in again would not help, so callers must not loop on it. */
   | 'no-session';
@@ -106,6 +108,8 @@ export class IdentityManager {
         return (await this.#auth.session()) === identity.identityId ? 'signed-in' : 'no-session';
       case 'unreachable':
         return 'offline';
+      case 'revoked':
+        return 'revoked';
       default:
         return 'rejected';
     }

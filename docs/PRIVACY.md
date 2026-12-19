@@ -21,6 +21,7 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 | Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server     |
 | Positions between friends (end-to-end encrypted)           | Built; the design is reviewed, the code not yet           |
 | Display name and avatar for friends (end-to-end encrypted) | Built; optional. The design is reviewed, the code not yet |
+| Revoking the identity of a lost phone                      | Built; the design is reviewed, the code not yet           |
 | Linked devices                                             | Not at 40C3: one device per identity                      |
 | Deployment                                                 | Not yet; this document will name the host when it exists  |
 
@@ -57,7 +58,8 @@ With a database (PostgreSQL), the server keeps these kinds of record:
 - **Friendship**: the two IDs, whether each side verified the other's key (QR scan or safety number), each side's sharing settings (share my location, see theirs, only while I share, precise or approximate), and when the friendship was created and last changed.
 
 - **Location key**: the public half of a key your friends encrypt positions to, with the time it runs out and your signature. Your device makes a new one every 12 hours while you use the app; each runs out after 13 hours and is deleted then, and with your identity. The server gives them to friends who verified you and whom you verified. They show the server and those friends roughly when you had the app open.
-- **Deleted identity**: a hash of its ID and a hash of its ID with its public signing key, so that nobody else can register that ID again. It does not reveal the ID: it can only confirm one that is already known.
+- **Deleted identity**: a hash of its ID and a hash of its ID with its public keys, so that nobody else can register that ID again. It does not reveal the ID: it can only confirm one that is already known.
+- **Revoked identity**: a hash of its ID and the identity's own signature over the revocation, so that the ID is never registered again and your friends' apps can check that it was you who revoked it. It does not reveal the ID either. Kept until all data is deleted after the event.
 
 So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names it could read, contact data, IP addresses, positions or location history.
 
@@ -150,9 +152,18 @@ What limits it: strict browser security settings (a Content Security Policy with
 
 Whoever has your unlocked phone, or a copy of its storage, gets your identity keys, your friend list with the names you gave your friends, and your current position. With the identity they can see the positions your friends share with you, and appear to your friends as you, until your friends remove you. The phone also keeps the keys that decrypt your friends' positions for 7 days after each key's use: whoever has the phone and a recording of the encrypted messages could read where your friends were in that time.
 
-Today there is no remedy other than asking your friends to remove you. Planned:
+**Revoke the identity.** When you create an identity, the app offers a revocation code. Keep it somewhere else than the phone: saved as a file on another device, or in a password manager. You find it again under Friends → Your identity. It holds no key and shows nothing about you; whoever has it can revoke your identity, and nothing else.
 
-- **Revocation:** when you create an identity, the app offers a revocation code to keep somewhere else (a screenshot on another device, or printed). Using it deletes the identity on the server and tells your friends' apps that it was revoked.
+If the phone is gone, open the app on any device, choose Friends → "Lost a phone? Revoke its identity" and paste the code. Then:
+
+- The server deletes the identity and ends its friendships. Nobody can sign in with it or register it again, not even with its keys.
+- Your friends' apps check that the revocation carries your identity's signature, stop sharing with it, mark it as revoked for good and refuse an invitation from it. An app that is closed learns of it the next time it is opened.
+- What it cannot do: take back positions that were already seen, or reach a friend if the server withholds the notice. Tell your friends as well.
+
+Without the code there is no remedy other than asking your friends to remove you: nobody else can revoke your identity, the operator included.
+
+Planned, not built:
+
 - **App lock:** an optional passphrase that encrypts your friend list and settings on the phone while the app is locked. It cannot encrypt the key that proves your identity: the app itself cannot read that key out of the browser, which keeps a malicious script from copying it, but someone with an image of your phone still has it.
 
 ## What friends can do
@@ -171,7 +182,7 @@ Friends → Delete identity → Delete for good. The app first asks the server t
 
 ## After the event
 
-The service may be shut down after 40C3. The operator stops the server and deletes every identity, friendship and tombstone (`event-map-server delete-all-data`); everything held in memory ends with the server. Database backups made before must be removed as well. The source code stays public; it never contains user data.
+The service may be shut down after 40C3. The operator stops the server and deletes every identity, friendship, tombstone and revocation record (`event-map-server delete-all-data`); everything held in memory ends with the server. Database backups made before must be removed as well. The source code stays public; it never contains user data.
 
 ## Logs
 

@@ -9,4 +9,5 @@ export * from './location-keys.ts';
 export * from './replay.ts';
 export * from './location-feed.ts';
 export * from './profile-sharing.ts';
+export * from './revocation.ts';
 export * from './location-sharing.ts';

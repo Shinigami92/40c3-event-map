@@ -286,3 +286,29 @@ describe('InvitationFlow, one action at a time (C6)', () => {
     expect(ran).toEqual([1, 1, 1, 1, 1, 1, 1]);
   });
 });
+
+describe('an invitation from a revoked friend', () => {
+  it('is refused for good, also with the keys that were pinned', async () => {
+    const bundle = encodePublicIdentity(friend);
+    const revoked = {
+      identityId: friend.identityId,
+      signingKey: bundle.signingKey,
+      encryptionKey: bundle.encryptionKey,
+      name: 'Ada',
+      verified: true,
+      addedAt: 0,
+      revoked: true,
+    };
+    for (const pin of [revoked, { ...revoked, name: '', verified: false, hidden: true }]) {
+      await pins.save(pin);
+      server.calls = [];
+      expect(await inviterJoined(bundle)).toEqual({ step: 'failed', reason: 'revoked' });
+      expect(server.calls).toContain(`cancel ${MINE}`);
+      expect(server.calls.some((call) => call.startsWith('confirm'))).toBe(false);
+      expect(await pins.all()).toEqual([pin]);
+    }
+    // The same friend without the mark is taken back with the pin.
+    await pins.save({ ...revoked, revoked: false });
+    expect((await inviterJoined(bundle)).step).toBe('joined');
+  });
+});

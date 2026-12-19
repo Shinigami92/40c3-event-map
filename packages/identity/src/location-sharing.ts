@@ -36,9 +36,9 @@ export interface SharingFriend {
 }
 
 /** The pinned keys of a friend, if this user verified them. Nothing is encrypted to, and
- * nothing is accepted from, a key that was not verified. */
+ * nothing is accepted from, a key that was not verified, or one whose identity was revoked. */
 export function verifiedIdentity(pin: PinnedFriend): PublicIdentity | null {
-  return pin.verified ? pinnedIdentity(pin) : null;
+  return pin.verified && !pin.revoked ? pinnedIdentity(pin) : null;
 }
 
 export interface SealedUpdate {

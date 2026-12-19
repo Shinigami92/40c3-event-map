@@ -6,15 +6,32 @@ import {
   registerMessage,
   sign,
   type IdentityKeys,
+  type RevocationCertificate,
 } from '@event-map/crypto';
-import type { AuthChallenge, ChallengeRequest, SessionInfo } from '@event-map/protocol';
+import type {
+  AuthChallenge,
+  ChallengeRequest,
+  RevokeRequest,
+  SessionInfo,
+} from '@event-map/protocol';
 
 /*
  * The client side of docs/CRYPTOGRAPHY.md, "Authentication": challenge, then a signed
  * registration or sign-in. The session itself is an HttpOnly cookie the code never sees.
  */
 
-export type AuthResult = 'ok' | 'unknown-identity' | 'id-taken' | 'rejected' | 'unreachable';
+export type AuthResult =
+  | 'ok'
+  | 'unknown-identity'
+  | 'id-taken'
+  /** The identity was revoked: the server never takes it again. */
+  | 'revoked'
+  | 'rejected'
+  | 'unreachable';
+
+/** `unknown`: the server has no identity with this ID and these keys. `invalid`: not a
+ * revocation the server accepts. */
+export type RevokeResult = 'ok' | 'unknown' | 'invalid' | 'unreachable';
 
 export interface AuthClientOptions {
   /** Base URL of the API, for example `/api`. */
@@ -108,7 +125,7 @@ export class AuthClient {
       challengeId: challenge.id,
       signature: base64url(signature),
     });
-    return outcome(response, { 409: 'id-taken' });
+    return outcome(response, { 409: 'id-taken', 410: 'revoked' });
   }
 
   async login(keys: IdentityKeys): Promise<AuthResult> {
@@ -124,6 +141,24 @@ export class AuthClient {
       signature: base64url(signature),
     });
     return outcome(response, { 401: 'unknown-identity' });
+  }
+
+  /**
+   * Revokes the identity the certificate names, for good (docs/CRYPTOGRAPHY.md, "Revoking
+   * an identity"). Needs no session: it is used when the device with the keys is lost.
+   */
+  async revoke(certificate: RevocationCertificate): Promise<RevokeResult> {
+    const { identity, signature } = certificate;
+    const request: RevokeRequest = {
+      identityId: identity.identityId,
+      signingKey: base64url(identity.signingKey),
+      encryptionKey: base64url(identity.encryptionKey),
+      signature: base64url(signature),
+    };
+    const response = await this.#post('/auth/revoke', request);
+    if (!response || response.status >= 500 || response.status === 429) return 'unreachable';
+    if (response.ok) return 'ok';
+    return response.status === 404 ? 'unknown' : 'invalid';
   }
 
   async logout(): Promise<void> {

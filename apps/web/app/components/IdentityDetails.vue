@@ -32,6 +32,9 @@ const exists = computed(
 );
 const deleting = ref(false);
 const deleteBusy = ref(false);
+/** The revocation code is on screen. */
+const showCode = ref(false);
+const revoked = computed(() => identity.state.value === 'revoked');
 /** Why deleting on the server failed, if it did. */
 const deleteFailed = ref<'unreachable' | 'rejected' | null>(null);
 
@@ -93,41 +96,61 @@ async function forgetHere() {
         <p class="muted small">Positions since the app was opened</p>
         <p class="small">{{ feedText }}</p>
       </template>
+      <template v-if="!revoked">
+        <button class="link" :aria-expanded="showCode" @click="showCode = !showCode">
+          {{
+            showCode ? 'Hide the revocation code' : 'Revocation code, in case this phone is lost…'
+          }}
+        </button>
+        <RevocationCode v-if="showCode" />
+      </template>
       <div v-if="!deleting" class="danger-zone">
         <button class="link danger" @click="deleting = true">
           Delete identity from this device…
         </button>
       </div>
       <div v-else class="confirm">
-        <p>
-          This deletes your identity for good, on this device and on the server, and ends all your
-          friendships. You cannot get it back.
-        </p>
-        <div v-if="!deleteFailed" class="actions">
-          <button class="danger" :disabled="deleteBusy" @click="deleteEverywhere">
-            {{ deleteBusy ? 'Deleting…' : 'Delete for good' }}
-          </button>
-          <button :disabled="deleteBusy" @click="cancelDelete">Cancel</button>
-        </div>
-        <template v-else>
-          <p class="warn">
-            {{
-              deleteFailed === 'unreachable'
-                ? 'The server cannot be reached, so nothing was deleted. Try again when you are online.'
-                : 'The server did not accept this identity, so it could not delete it there.'
-            }}
-          </p>
-          <p class="muted">
-            Deleting only on this device leaves your public keys and friendships on the server until
-            the event data is deleted; your friends keep you in their list.
+        <template v-if="revoked">
+          <p>
+            This identity was revoked: the server has deleted it already. This deletes its keys and
+            your friend list from this device.
           </p>
           <div class="actions">
-            <button class="primary" :disabled="deleteBusy" @click="deleteEverywhere">
-              Try again
-            </button>
-            <button class="danger" @click="forgetHere">Delete on this device only</button>
+            <button class="danger" @click="forgetHere">Delete from this device</button>
             <button @click="cancelDelete">Cancel</button>
           </div>
+        </template>
+        <template v-else>
+          <p>
+            This deletes your identity for good, on this device and on the server, and ends all your
+            friendships. You cannot get it back.
+          </p>
+          <div v-if="!deleteFailed" class="actions">
+            <button class="danger" :disabled="deleteBusy" @click="deleteEverywhere">
+              {{ deleteBusy ? 'Deleting…' : 'Delete for good' }}
+            </button>
+            <button :disabled="deleteBusy" @click="cancelDelete">Cancel</button>
+          </div>
+          <template v-else>
+            <p class="warn">
+              {{
+                deleteFailed === 'unreachable'
+                  ? 'The server cannot be reached, so nothing was deleted. Try again when you are online.'
+                  : 'The server did not accept this identity, so it could not delete it there.'
+              }}
+            </p>
+            <p class="muted">
+              Deleting only on this device leaves your public keys and friendships on the server
+              until the event data is deleted; your friends keep you in their list.
+            </p>
+            <div class="actions">
+              <button class="primary" :disabled="deleteBusy" @click="deleteEverywhere">
+                Try again
+              </button>
+              <button class="danger" @click="forgetHere">Delete on this device only</button>
+              <button @click="cancelDelete">Cancel</button>
+            </div>
+          </template>
         </template>
       </div>
     </div>

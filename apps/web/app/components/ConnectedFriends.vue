@@ -34,6 +34,7 @@ const labels: Record<FriendStatus, string> = {
   pending: 'Waiting for them to confirm',
   ended: 'Friendship ended',
   unknown: 'Not confirmed on this device',
+  revoked: 'Revoked',
 };
 
 async function toggle(entry: FriendEntry) {
@@ -137,7 +138,12 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             Another friend in your list has this name too. A name is only what a friend says about
             themselves: when in doubt, compare the key fingerprint below with them.
           </p>
-          <p v-if="entry.status === 'key-changed'" class="danger">
+          <p v-if="entry.status === 'revoked'" class="danger">
+            {{ entry.name }} revoked this identity, for example because their phone was lost or
+            stolen. Nothing is shared with it any more, and it can never be added again. To
+            reconnect, meet them and add their new identity.
+          </p>
+          <p v-else-if="entry.status === 'key-changed'" class="danger">
             The server reports a different key for {{ entry.name }} than the one you checked. Do not
             trust it: meet them and connect again.
           </p>
@@ -179,7 +185,12 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             <p class="fingerprint">{{ details.fingerprint }}</p>
           </template>
           <fieldset
-            v-if="entry.server && entry.permissions && entry.status !== 'key-changed'"
+            v-if="
+              entry.server &&
+              entry.permissions &&
+              entry.status !== 'key-changed' &&
+              entry.status !== 'revoked'
+            "
             class="permissions"
             :disabled="busy"
           >
@@ -225,7 +236,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             </p>
           </fieldset>
           <p
-            v-if="entry.status !== 'verified' && entry.status !== 'key-changed'"
+            v-if="!['verified', 'key-changed', 'revoked'].includes(entry.status)"
             class="muted small"
           >
             No positions are exchanged until both of you compared the safety number.
@@ -320,6 +331,7 @@ ul {
   color: var(--color-warn);
 }
 .status.key-changed,
+.status.revoked,
 .status.ended {
   color: var(--color-danger);
 }
