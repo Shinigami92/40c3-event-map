@@ -191,24 +191,39 @@ signature       = Ed25519-Sign(identitySigningKey, locationKeyCert)
 
 One envelope per authorized recipient and update (no group keys, no shared ciphertext). "Authorized" and the precision come from the sender's device.
 
-1. **Payload**, fixed length so that the ciphertext length is the same for every position. Precision is applied before encryption (see "Precision").
+1. **Payload**, 49 bytes, a fixed length so that the ciphertext length is the same for every position. Precision is applied before encryption (see "Precision").
    ```
    payload = version (1) || floorIndex (2) || x (4, mm, signed) || y (4, mm, signed)
              || accuracyCentimetres (4) || source (1: 0 manual, 1 steps, 2 real) || flags (1)
              || timestamp (8) || sequence (8) || sessionId (16)
    ```
-2. **Header**: its fields travel in the clear for the server's checks; the recipient rebuilds the bytes from them and the pinned fingerprints.
+   `floorIndex` counts the levels of the venue model in its order. In `flags`, bit 0 says that the position was reduced to a room, area or grid cell; the other bits are zero.
+2. **Header**, 182 bytes: its fields travel in the clear for the server's checks; the recipient rebuilds the bytes from them and the pinned fingerprints.
    ```
    header = "event-map/location/v1" 0x00 || protocolVersion (8) || senderId (16) || recipientId (16)
             || sessionId (16) || sequence (8) || timestamp (8) || retainUntil (8, 0 = none)
             || keyId (16) || senderFingerprint (32) || recipientFingerprint (32)
    ```
-3. **Encryption:** HPKE Base mode to location key `keyId`, `info = "event-map/location/v1"`, `aad = header`, a fresh ephemeral key per envelope. `ciphertext = enc (32) || sealed payload`.
-4. **Signature:** `Ed25519-Sign(senderSigningKey, header || SHA-256(ciphertext))`.
+3. **Signature, inside the sealed part:** `signature = Ed25519-Sign(senderSigningKey, header || payload)`. The header starts with the context string, so this signature is valid for nothing else.
+4. **Encryption:** HPKE Base mode to location key `keyId`, `info = "event-map/location/v1"`, `aad = header`, a fresh ephemeral key per envelope, `plaintext = payload || signature` (113 bytes). `ciphertext = enc (32) || sealed plaintext (129)`: 161 bytes for every envelope.
+
+**The signature travels only inside the ciphertext** (decided 2026-12-19, following the independent review). Outside it, the server, a database dump or whoever orders the data handed over would hold proof, which anyone can check, that the sender sent this recipient an envelope at this time. Inside, only the recipient can show it. The cost: 64 bytes more per envelope, and the recipient can check nothing but the fields in the clear before it decrypts. HPKE Base mode does not say who sealed: whoever knows the location key can make a ciphertext that opens, so nothing counts as received before the signature inside has verified.
+
+For the server this changes the wire format, not its work. It knows the sender from the session and never verified an envelope signature. The `signature` field is gone, `keyId` is new, and the server refuses a `ciphertext` that does not have exactly the length of an envelope.
 
 `sessionId` is a random UUIDv4 the client draws once per app session and keeps across reconnects. It is announced in the first WebSocket message (`hello`), not the URL; the server binds it to the connection, refuses envelopes with another, and never assigns one. While sharing, the client sends at a fixed interval whether or not the user moved.
 
-The recipient: (1) rejects an unknown `protocolVersion`; (2) checks that `recipientId` is itself, both fingerprints match its own and the **pinned** sender fingerprint, and it holds `keyId`; (3) verifies the signature with the pinned key; (4) checks freshness and replay (below); (5) decrypts, checks that `timestamp`, `sequence` and `sessionId` in the payload equal the header, and validates the payload. The AAD binds every header field, and the fingerprints bind the ciphertext to both identities.
+The recipient, in this order:
+
+1. rejects an unknown `protocolVersion`;
+2. checks that `recipientId` is itself, that the sender is a pinned friend it verified, and that it holds `keyId`; it builds the header from the fields in the clear, its own fingerprint and the **pinned** sender fingerprint;
+3. checks freshness and replay (below), without recording anything yet;
+4. decrypts with `aad = header` and takes the plaintext apart; any other length than 113 bytes is rejected;
+5. verifies the signature over `header || payload` with the pinned signing key;
+6. checks that `timestamp`, `sequence` and `sessionId` in the payload equal the header, and validates the payload (below);
+7. only now records the envelope for the replay rule and shows the position.
+
+The AAD and the signature bind every header field, and the fingerprints bind the ciphertext to both identities: an envelope for one recipient is useless to another, even to a friend who decrypts it and seals it again.
 
 ### Precision
 
@@ -228,7 +243,7 @@ A friend's position is a claim by their device. The recipient accepts a payload 
 
 ### Profile (not built)
 
-Display name and avatar, with the envelope construction to each friend's location key and its own context and header:
+Display name and avatar, with the envelope construction to each friend's location key and its own context and header. The signature is inside the sealed part here too: `Ed25519-Sign(senderSigningKey, profileHeader || profile)`, with `info = "event-map/profile/v1"` and `aad = profileHeader`.
 
 ```
 profileHeader = "event-map/profile/v1" 0x00 || senderId (16) || recipientId (16) || profileVersion (8)
@@ -325,7 +340,7 @@ Whoever serves the app (HTML, JavaScript, service worker) can ship code that rea
 Further limitations:
 
 - **Forward secrecy only per location-key period** (up to 13 hours plus retention). **No post-compromise security:** a stolen identity key works until the identity is revoked.
-- **Signatures are not deniable (decided).** A friend can prove that the sender sent a position. Without signatures, whoever stole a recipient's key could show them fake positions from any friend. As specified the server can prove something too: who sent to whom and when, not where (see "Open questions").
+- **Signatures are not deniable towards friends (decided).** A friend can prove that the sender sent a position: the signature covers the header and the payload, and the friend holds both. Without signatures, whoever stole a recipient's key could show them fake positions from any friend. The server can prove nothing: the signature is inside the ciphertext, so the server, a database dump or whoever orders the data handed over has only the relay's own records of who sent to whom and when.
 - **Metadata:** the server sees who is friends with whom, who sends to whom and when (constant cadence hides movement, not sharing itself), the number of recipients, presence, IP addresses, retention choices and the number of devices. A database dump reveals the friend graph by ID, settings, public keys and the day of last sign-in, but no names.
 - **Withholding and forking:** the server can drop or delay messages and hide that a friend is online. Clients show the age of positions honestly but cannot force delivery.
 - **Storage eviction** loses the identity: there is no linked device to restore it from. The user creates a new one and adds their friends again.
@@ -335,7 +350,6 @@ Further limitations:
 - **Q2, before writing end-to-end code:** does the pinned `@hpke/core` use the Web Crypto X25519 (no JavaScript fallback), open with a non-extractable private `CryptoKey` without `exportKey`, and reject an all-zero DH output (RFC 9180 §7.1.4)? It depends on the version: 1.10.1 has `DhkemX25519HkdfSha256` in `@hpke/core` itself, on its native path (`XCurveNativeDhkemPrimitives`); that no JavaScript fallback can run is still to be read in the code of the version that gets pinned. `@hpke/core` takes `@hpke/common` by version range, so the lockfile has to pin that too. For the all-zero output: a low-order public key as a negative vector, run in every engine (Web Crypto X25519 is specified to fail `deriveBits` on an all-zero result). Non-extractable keys are out for X25519 as long as it is stored as JWK ("Storage on the device").
 - **Location keys and linked devices (review of 2026-12-18), decided for 40C3:** one device per identity, without linking and without client state (2026-12-19, following the independent review), so location keys stay forward secret. For a later event with linking: as specified, the client state would carry the private location keys, encrypted to the identity's long-term X25519 key and kept by the server, and whoever recorded the states and later got the identity key would read every period. Options then: location keys per device, signed by the identity key and never synced (one envelope per device of a recipient); or a seed handed over in the linking bundle, from which each period's key follows by one-way hashing, old seeds deleted.
 - **App lock with a non-extractable signing key:** the lock cannot wrap the signing key, so it no longer protects the identity on an imaged phone, only the names, settings and past location keys. Whether it is still worth building is open.
-- **Signature outside the ciphertext (review of 2026-12-18):** the envelope signature travels in the clear. The server, a database dump or whoever orders the data handed over then holds proof, which anyone can check, that the sender sent this recipient an envelope at this time. Option: sign `header || payload` inside the sealed part and keep `aad = header`. The recipient verifies after decrypting; the server knows the sender from the session and verifies no envelope signature today. Cost: 64 bytes more per envelope, and nothing to check before decrypting.
 - **Hardening the safety number (review of 2026-12-18):** the review proposed the layout of Signal, one half per identity. That does not raise the cost: with n compared bits the search is about 2^(n/2) per side either way, and when only the first groups are compared, a split number leaves one of the two keys unchecked. What Signal's number adds is 5,200 hash rounds per try, about 2¹² times the work: enough to make 4 groups costly, not 2. It would change the built safety number and its vectors.
 - **Safety number as a QR code (review of 2026-12-19):** people compare a scanned number completely and a read one often in part. Either build the QR comparison, or show fewer groups.
 - **Not decided:** a QR code that changes every 30 seconds with a response window (makes forwarding screenshots impractical); 10-character short codes (would allow a 1000× higher redemption ceiling for the same guessing bound, too high to use up).
@@ -351,7 +365,7 @@ A review should cover at least:
 5. Replay and ordering on client and server.
 6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
 7. Location keys, and the client-state merge (not for 40C3).
-8. Signatures versus deniability.
+8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove.
 9. That the built code matches this document (test vectors, negative tests).
 
 ## Review log
@@ -361,7 +375,7 @@ A review should cover at least:
 They do not count as the independent review.
 
 - **2026-12-15:** worked in; the findings are in this file's git history.
-- **2026-12-18** (issue #1): worked in: the order of device linking, final revocation, the replay rule for a new session, how precision is reduced, and smaller points (short codes, app lock, profile validation, certificate lifetime, allowed origins). Open: location keys with linked devices, the place of the envelope signature and the hardening of the safety number (see "Open questions").
+- **2026-12-18** (issue #1): worked in: the order of device linking, final revocation, the replay rule for a new session, how precision is reduced, and smaller points (short codes, app lock, profile validation, certificate lifetime, allowed origins). Open: location keys with linked devices and the hardening of the safety number (see "Open questions"). The place of the envelope signature was decided on 2026-12-19: inside the sealed part.
 
 ### Independent review
 
@@ -383,4 +397,4 @@ Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or t
 - **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. Open: PostgreSQL tests pass without a database.
 - **T1, fixed** (test timeout); **T2, fixed** (unit tests of the invitation flow against a fake server); **D1** and **D2**, the document corrected.
 
-Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable (done 2026-12-19); sign inside the sealed part; build the safety-number QR comparison or show fewer groups. Those not decided are under "Open questions".
+Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable (done 2026-12-19); sign inside the sealed part (decided 2026-12-19, see "Location envelope"); build the safety-number QR comparison or show fewer groups. Those not decided are under "Open questions".

@@ -1122,11 +1122,11 @@ Have that design reviewed before proceeding with the cryptographic implementatio
 For each location update:
 
 1. Build the location payload, applying the per-recipient precision.
-2. Encrypt the payload separately for each authorized recipient.
-3. Sign the envelope (ciphertext plus routing and protocol metadata) with the sender's signing key.
+2. Sign the routing and protocol metadata and the payload with the sender's signing key.
+3. Encrypt the payload and the signature separately for each authorized recipient, bound to the metadata. The signature travels only inside the ciphertext, so the server holds no proof of who sent what to whom (decided 2026-12-19, docs/CRYPTOGRAPHY.md, "Location envelope").
 4. Send the envelopes over WSS.
 5. The server checks authentication and authorization, then relays the ciphertext without decrypting it.
-6. Recipients verify the signature, check freshness and sequence, then decrypt locally.
+6. Recipients check freshness and sequence, decrypt locally, then verify the signature before they accept anything.
 
 Example logical structures:
 
@@ -1152,8 +1152,10 @@ interface EncryptedLocationEnvelope {
   timestamp: number;
   /** End of the sender's last-known retention, or null when it is off. Signed. */
   retainUntil: number | null;
+  /** The recipient's location key the envelope is encrypted to. */
+  keyId: string;
+  /** The encrypted payload and signature. */
   ciphertext: string;
-  signature: string;
 }
 ```
 
