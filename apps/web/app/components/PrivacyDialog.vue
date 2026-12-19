@@ -223,7 +223,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           with you until they remove you. With the revocation code you saved when you created your
           identity, you delete it for good from any device (Friends → “Lost a phone? Revoke its
           identity”): it can never be used again, and your friends' apps stop sharing with it. The
-          app has no lock of its own yet: your phone's screen lock is what protects it.
+          app has no lock of its own: your phone's screen lock is what protects it.
         </p>
       </details>
 

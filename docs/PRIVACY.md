@@ -162,9 +162,9 @@ If the phone is gone, open the app on any device, choose Friends → "Lost a pho
 
 Without the code there is no remedy other than asking your friends to remove you: nobody else can revoke your identity, the operator included.
 
-Planned, not built:
+Not at 40C3:
 
-- **App lock:** an optional passphrase that encrypts your friend list and settings on the phone while the app is locked. It cannot encrypt the key that proves your identity: the app itself cannot read that key out of the browser, which keeps a malicious script from copying it, but someone with an image of your phone still has it.
+- **App lock:** an optional passphrase that would encrypt your friend list and settings on the phone while the app is locked. It could not encrypt the key that proves your identity: the app itself cannot read that key out of the browser, which keeps a malicious script from copying it, but someone with an image of your phone still has it.
 
 ## What friends can do
 
