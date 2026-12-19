@@ -11,7 +11,7 @@ What to check and what to do while Event Map runs at the event (SPEC.md §19). T
 
 ## Before the event
 
-1. Deploy a pinned image tag (`IMAGE_TAG=sha-…`) on both hosts and verify its attestation (`deploy/README.md`, "Images").
+1. Deploy a release on both hosts, pinned to its version (`IMAGE_TAG=1.2.3`), and verify its attestation (`deploy/README.md`, "Images" and "Releases").
 2. Run the release check against what is deployed (`docs/HARDENING.md`, "Release checks").
 3. Run the smoke test against production from a machine outside both hosts:
 
@@ -81,9 +81,11 @@ Restoring brings back the identities and friendships of the backup. Changes sinc
 
 ## Rollback
 
-Set `IMAGE_TAG` in `.env` to the previous `sha-<commit>` and deploy it:
+Go back to the release before, on both hosts: check out its tag, set `IMAGE_TAG` in `.env` to its version and deploy it. The GitHub releases list them, newest first, with what each one changed.
 
 ```sh
+git checkout v1.2.2
+# .env: IMAGE_TAG=1.2.2
 docker compose pull && docker compose up -d
 ```
 

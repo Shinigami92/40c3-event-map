@@ -30,7 +30,7 @@ Generated with every build (`apps/web/security-headers`): the build writes them 
 
 ## Release checks
 
-- CI builds the production web app and the release server and runs `scripts/check-release.ts`, which fails if the web output contains `dev-unencrypted-v1` or `/dev/identities` (the simulator) or if the server was built with `dev-auth`. The Docker images run the same check.
+- CI builds the production web app and the release server and runs `scripts/check-release.ts`, which fails if the web output contains `dev-unencrypted-v1` or `/dev/identities` (the simulator) or if the server was built with `dev-auth`. The Docker images run the same check, and a release runs both again on its tag (deploy/README.md, "Releases").
 - The same check fails if the web output contains the HPKE library's X25519 in JavaScript: the app must do X25519 only in the browser's Web Crypto (CRYPTOGRAPHY.md, "The HPKE library").
 - A server without `dev-auth` rejects envelopes whose ciphertext decodes to the development format (`{"format":"dev-…`). The end-to-end receive path never falls back to the development decoder.
 - Dependencies: pinned versions with lockfile integrity; review the diff of crypto-relevant packages (`@hpke/core`, `ed25519-dalek`) on every upgrade. Base images are pinned by digest (deploy/README.md).

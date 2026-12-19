@@ -13,20 +13,61 @@ The API stays on the app's origin under `/api`: the session cookie is `SameSite=
 
 ## Images
 
-GitHub Actions (`.github/workflows/images.yml`) builds both images on every push to `main` and publishes them to the GitHub Container Registry:
+GitHub Actions (`.github/workflows/images.yml`) builds both images on every push to `main` and for every release, and publishes them to the GitHub Container Registry:
 
 - `ghcr.io/shinigami92/40c3-event-map-web`
 - `ghcr.io/shinigami92/40c3-event-map-relay`
 
 The base images (Node, Rust, distroless, Caddy, PostgreSQL) are pinned by digest, so a rebuild uses exactly the same ones; Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
-Tags: `latest` (main), `sha-<commit>` for every build, and the version for a `v*` release tag. Pin a deployment to `sha-<commit>` or a version with `IMAGE_TAG` in `.env`, so that what runs is what was reviewed. Each image has a signed build provenance attestation; check it before deploying:
+| Tag            | What it is                                                            |
+| -------------- | --------------------------------------------------------------------- |
+| `1.2.3`        | The release `v1.2.3` ("Releases"): what production runs.              |
+| `latest`       | The newest release, pre-releases left out.                            |
+| `main`         | The newest build of `main`. Not released: for a staging host at most. |
+| `sha-<commit>` | One build of `main`, for the last commit of each push.                |
+
+Pin a deployment to a version with `IMAGE_TAG` in `.env`, so that what runs is what was released. Each image has a signed build provenance attestation; check it before deploying, here that the image was built by this repository's image workflow from the release tag:
 
 ```sh
-gh attestation verify oci://ghcr.io/shinigami92/40c3-event-map-web:sha-<commit> --repo Shinigami92/40c3-event-map
+gh attestation verify oci://ghcr.io/shinigami92/40c3-event-map-web:1.2.3 --repo Shinigami92/40c3-event-map \
+  --signer-workflow Shinigami92/40c3-event-map/.github/workflows/images.yml --source-ref refs/tags/v1.2.3
 ```
 
 `docker compose pull && docker compose up -d` deploys the published images; `docker compose up -d --build` builds them on the host instead.
+
+## Releases
+
+What goes live is a release: a tag `v<major>.<minor>.<patch>` on `main`, such as `v1.2.3`. `v1.2.3-rc.1` (also `alpha`, `beta`) is a pre-release, to try on a staging host. The tag alone is the version; the `version` fields in `package.json` and `Cargo.toml` stay `0.0.0`.
+
+Relay and web app of one release belong together, so the number says what a deployment has to expect: raise the minor version when the release adds a database migration or changes what app and relay send each other (rolling back then needs `docs/RUNBOOK.md`, "Rollback"), the patch version otherwise.
+
+To release what is on `main`:
+
+```sh
+git switch main && git pull
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The tag starts `.github/workflows/release.yml`, which
+
+1. refuses a tag that is not such a version or whose commit is not on `main`,
+2. runs all the checks of CI on that commit,
+3. builds and attests both images and publishes them as `1.2.3`, and as `latest` unless it is a pre-release,
+4. publishes the GitHub release, with the digests of both images and the commits since the release before.
+
+The GitHub release comes last: where one is published, both images of that version exist. A failed run can be run again. Publishing a release on GitHub's releases page with a new tag starts the same workflow, which then adds the images to the text written there. Never move or reuse a version's tag; a fix is a new version.
+
+To deploy a release, each host needs its files of that version (`compose.yaml`, and on the relay host the Caddyfile) and the images, on both hosts at the same time:
+
+```sh
+git fetch --tags && git checkout v1.2.3
+# .env: IMAGE_TAG=1.2.3
+docker compose pull && docker compose up -d
+```
+
+An automated deployment belongs in `release.yml`, as a job after `release`: it then runs only when the images are published and attested, and gets the version and both digests from the jobs before it (`needs.version.outputs.version`, `needs.images.outputs.web` and `.relay`). A separate workflow `on: release` does not start, because GitHub starts no workflow for what another one did with its own token. Keep the hosts' credentials in a GitHub environment that only `v*` tags may use, so that nothing but a release reaches them.
 
 ## Web host (`deploy/web`)
 
@@ -69,7 +110,7 @@ Relay host (`deploy/relay/.env`):
 | `POSTGRES_PASSWORD`          | URL-safe; part of the relay's `DATABASE_URL`.                                         |
 | `DELETE_INACTIVE_AFTER_DAYS` | Identities not signed in for this many days are deleted (default 60, `0` keeps them). |
 | `INVITATIONS_CLOSED`         | `true` after the event: no new invitations; existing friendships keep working.        |
-| `IMAGE_TAG`                  | The published image to run (`sha-<commit>` or a version).                             |
+| `IMAGE_TAG`                  | The release to run, such as `1.2.3` ("Releases"); `latest` without it.                |
 
 The relay itself also reads `BIND_ADDR` (default `127.0.0.1:8080`; the image sets `0.0.0.0:8080`), `DATABASE_URL` (without it, memory only), `RUN_MIGRATIONS` (`false` when someone else applies them), `ALLOWED_ORIGINS` (comma-separated), `CLIENT_ADDRESS_HEADER` (the header the reverse proxy puts the client address in), `RUST_LOG` (log levels) and `LOG_FORMAT` (`json` for one JSON object per line). `deploy/relay/compose.yaml` sets them.
 

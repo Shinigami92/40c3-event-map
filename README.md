@@ -118,6 +118,14 @@ cargo clippy --all-targets --features dev-auth -- -D warnings && cargo test --fe
 
 A plain `cargo test` reports the PostgreSQL tests (`apps/server/tests/postgres.rs`) as ignored. To run them, start the database with `pnpm db:up` and use `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map cargo test -- --include-ignored`. Each test uses its own schema and drops it. CI runs them against a PostgreSQL service.
 
+## Releases
+
+What runs in production is a release: a tag `v<major>.<minor>.<patch>` on `main`. Pushing one runs the checks, publishes both images as that version and then the GitHub release ([deploy/README.md](deploy/README.md), "Releases"):
+
+```sh
+git tag v1.2.3 && git push origin v1.2.3
+```
+
 ## Event shutdown
 
 Running the event and shutting it down step by step: [docs/RUNBOOK.md](docs/RUNBOOK.md). After the event (SPEC.md §19, "Event shutdown"), `INVITATIONS_CLOSED=true` stops new friendships; then stop the server and delete every identity and friendship:
