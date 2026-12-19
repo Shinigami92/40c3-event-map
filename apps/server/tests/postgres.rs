@@ -10,7 +10,8 @@
 //! Each test works in its own schema, which it drops at the end.
 
 use ed25519_dalek::{Signer as _, SigningKey};
-use event_map_server::hub::{self, IdentityKeys, LocationKey, Permissions};
+use event_map_server::auth::revoke_message;
+use event_map_server::hub::{self, IdentityKeys, LocationKey, Permissions, RegisterError};
 use event_map_server::location_keys::certificate_bytes;
 use event_map_server::protocol::LocationPrecision;
 use event_map_server::store::{self, Store};
@@ -288,6 +289,38 @@ async fn a_deleted_id_comes_back_only_with_its_own_key_after_a_restart() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
+async fn a_revoked_id_never_comes_back_after_a_restart() {
+    let db = TestDb::new().await;
+    let (hub, store) = db.start().await;
+    let ((alice, alice_key), (bob, _)) = (signer(&hub, 1), signer(&hub, 2));
+    hub.befriend(alice, bob, true);
+    store::flush(&hub, &store).await.unwrap();
+    let keys = hub.identity_keys(alice).unwrap();
+    let signature = alice_key.sign(&revoke_message(alice, &keys)).to_bytes();
+    hub.revoke_identity(alice, &keys, signature).unwrap();
+    store::flush(&hub, &store).await.unwrap();
+    let snapshot = store.load().await.unwrap();
+    assert_eq!(snapshot.identities.len(), 1);
+    assert!(snapshot.friendships.is_empty());
+    assert_eq!(snapshot.revocations.len(), 1);
+    assert_eq!(snapshot.revocations[0].signature, signature);
+    drop(hub);
+
+    let (hub, store) = db.start().await;
+    assert_eq!(
+        hub.register_identity(alice, keys),
+        Err(RegisterError::Revoked)
+    );
+    // Friends who were offline still get the notice.
+    assert_eq!(hub.revocations(&[alice, bob]), vec![(alice, signature)]);
+    // Revoking again writes nothing new.
+    hub.revoke_identity(alice, &keys, signature).unwrap();
+    assert_eq!(store::flush(&hub, &store).await.unwrap(), 0);
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn the_last_active_day_survives_a_restart_and_inactive_identities_go() {
     let db = TestDb::new().await;
     let (hub, store) = db.start().await;
@@ -332,9 +365,15 @@ async fn one_owner_at_a_time_and_delete_all() {
     // A tombstone, which goes too.
     let carol = register(&hub, 4);
     hub.delete_identity(carol);
+    // And a revocation.
+    let (erin, erin_key) = signer(&hub, 6);
+    let erin_keys = hub.identity_keys(erin).unwrap();
+    let signature = erin_key.sign(&revoke_message(erin, &erin_keys)).to_bytes();
+    hub.revoke_identity(erin, &erin_keys, signature).unwrap();
     store::flush(&hub, &store).await.unwrap();
     let before = store.load().await.unwrap();
-    assert_eq!(before.tombstones.len(), 1);
+    assert_eq!(before.tombstones.len(), 2);
+    assert_eq!(before.revocations.len(), 1);
     assert_eq!(before.location_keys.len(), 1);
     drop(owner);
     // Released when the owner goes away (its connection closes).

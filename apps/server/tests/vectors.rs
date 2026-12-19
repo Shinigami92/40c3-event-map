@@ -7,7 +7,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
-use event_map_server::auth::{identity_bundle, verify};
+use event_map_server::auth::{identity_bundle, revoke_message, verify};
 use event_map_server::hub::{IdentityKeys, LocationKey, is_profile};
 use event_map_server::location_keys::{self, certificate_bytes, is_low_order};
 use event_map_server::protocol::EncryptedProfile;
@@ -401,5 +401,49 @@ fn negative_profiles_fail_for_the_reason_they_name() {
         }
         assert_eq!(expect, "content", "{description}");
         assert_ne!(payload, profile_payload(vector), "{description}");
+    }
+}
+
+#[test]
+fn the_revocation_verifies() {
+    let vectors = vectors();
+    let vector = &vectors["revocation"];
+    let alice = identity(&vectors["alice"]);
+    let message = revoke_message(alice.id, &alice.keys);
+    assert_eq!(message, hex(&vector["message"]));
+    let signature: [u8; 64] = b64(&vector["signature"]).try_into().unwrap();
+    assert!(verify(&alice.keys.signing, &message, &signature));
+    // The certificate the user keeps is the bundle's parts and the signature.
+    let certificate = text(&vector["certificate"])
+        .strip_prefix("event-map-revoke-v1:")
+        .unwrap();
+    let bytes = URL_SAFE_NO_PAD.decode(certificate).unwrap();
+    let expected = [
+        alice.id.as_bytes().as_slice(),
+        &alice.keys.signing,
+        &alice.keys.encryption,
+        &signature,
+    ]
+    .concat();
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn negative_revocations_are_refused() {
+    let vectors = vectors();
+    let cases = vectors["revocationNegative"]["cases"].as_array().unwrap();
+    assert!(cases.len() >= 7);
+    for case in cases {
+        let keys = IdentityKeys {
+            signing: b64(&case["identity"]["signingKey"]).try_into().unwrap(),
+            encryption: b64(&case["identity"]["encryptionKey"]).try_into().unwrap(),
+        };
+        let id = uuid(&case["identity"]["identityId"]);
+        let signature: [u8; 64] = b64(&case["signature"]).try_into().unwrap();
+        assert!(
+            !verify(&keys.signing, &revoke_message(id, &keys), &signature),
+            "{}",
+            text(&case["description"])
+        );
     }
 }

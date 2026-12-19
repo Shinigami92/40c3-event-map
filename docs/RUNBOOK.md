@@ -43,7 +43,7 @@ What to check and what to do while Event Map runs at the event (SPEC.md §19). T
   docker compose logs --since 10m relay | grep '"message":"status"'
   ```
 
-  `connections`, `online`, `identities`, `friendships`, `location_keys`, `profiles`, `held_positions`, `open_invitations` and `pending_writes` are counts only. `location_keys` is about one or two per identity that used the app in the last 13 hours; zero while people are connected means that no device could upload its key. `profiles` counts encrypted display names, one per friend of each person who set one; it starts at zero after a restart and fills again as people open the app. `pending_writes` above zero for more than a minute means the database is not taking writes.
+  `connections`, `online`, `identities`, `friendships`, `location_keys`, `profiles`, `held_positions`, `open_invitations`, `revoked` and `pending_writes` are counts only. `location_keys` is about one or two per identity that used the app in the last 13 hours; zero while people are connected means that no device could upload its key. `profiles` counts encrypted display names, one per friend of each person who set one; it starts at zero after a restart and fills again as people open the app. `revoked` counts identities revoked since the data was last deleted. `pending_writes` above zero for more than a minute means the database is not taking writes.
 
 - **Resources:** `docker stats` on both hosts; `df -h` for the PostgreSQL volume and the logs (Docker keeps at most 5 × 10 MB per container).
 - **Smoke test** once a day, and after every deployment or restart.
@@ -90,6 +90,8 @@ Migrations only go forward. If the bad version added a migration, the older rela
 
 Migration 0004 (`location_keys`, with the end-to-end encrypted positions): the older relay works with the table in place, so `RUN_MIGRATIONS=false` is enough. Roll the web app back with it: the older relay does not take the newer app's messages.
 
+Migration 0005 (`revoked_identities`, with revocation): the older relay ignores the table, so `RUN_MIGRATIONS=false` is enough. While it runs, nobody can revoke an identity and friends get no notices. It refuses every ID that the newer relay deleted or revoked, also from its owner, because the hash in a newer tombstone covers both keys; the one exception is an identity deleted before that version and revoked after it, which the older relay takes back with its own signing key. Go forward again as soon as you can.
+
 ## After the event
 
 The steps of SPEC.md §19, "Event shutdown":
@@ -98,7 +100,7 @@ The steps of SPEC.md §19, "Event shutdown":
 - **Step 2, stop new invitations:** set `INVITATIONS_CLOSED=true` in the relay's `.env` and run `docker compose up -d relay`. Creating or redeeming an invitation then fails with "Adding friends has ended for this event"; existing friends keep working.
 - **Steps 3 and 4, stop sharing and tell connected clients:** `docker compose stop relay`. It closes every WebSocket cleanly; apps show that they are reconnecting, and keep trying with backoff (at most every 30 s).
 - **Step 5, disable the event:** `docker compose down` on the web host, or replace the app with a static notice.
-- **Step 6, delete the data:** with the relay stopped, `docker compose run --rm relay delete-all-data --yes` (identities, friendships, tombstones).
+- **Step 6, delete the data:** with the relay stopped, `docker compose run --rm relay delete-all-data --yes` (identities, friendships, tombstones, revocations).
 - **Step 7, delete backups** made before that.
 - **Step 8, decommission** both hosts, and the DNS names.
 - **Step 9, keep the source repository** public.

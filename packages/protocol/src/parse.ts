@@ -2,6 +2,7 @@ import type { EncryptedLocationEnvelope } from './generated/EncryptedLocationEnv
 import type { EncryptedProfile } from './generated/EncryptedProfile.ts';
 import type { LocationKeyCertificate } from './generated/LocationKeyCertificate.ts';
 import type { RejectCode } from './generated/RejectCode.ts';
+import type { RevocationNotice } from './generated/RevocationNotice.ts';
 import type { ServerMessage } from './generated/ServerMessage.ts';
 
 export const PROTOCOL_VERSION = 1;
@@ -121,6 +122,29 @@ export function parseEncryptedProfile(value: unknown): EncryptedProfile | null {
     return null;
   }
   return { profileVersion, keyId, ciphertext };
+}
+
+/** A 64-byte signature in base64url. */
+const SIGNATURE_CHARS = 86;
+
+/**
+ * The answer to `POST /revocations`, or null. Only the form is checked here: whether a
+ * signature revokes a friend is decided against the keys pinned for that friend.
+ */
+export function parseRevocations(value: unknown): RevocationNotice[] | null {
+  if (!isObject(value) || !hasKeys(value, ['revoked'])) return null;
+  const { revoked } = value;
+  if (!Array.isArray(revoked)) return null;
+  const notices: RevocationNotice[] = [];
+  for (const entry of revoked as unknown[]) {
+    if (!isObject(entry) || !hasKeys(entry, ['identityId', 'signature'])) return null;
+    const { identityId, signature } = entry;
+    if (!isUuid(identityId) || !isBase64url(signature) || signature.length !== SIGNATURE_CHARS) {
+      return null;
+    }
+    notices.push({ identityId, signature });
+  }
+  return notices;
 }
 
 /**

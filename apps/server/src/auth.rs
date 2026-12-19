@@ -19,10 +19,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, VerifyingKey};
 use uuid::Uuid;
 
-use crate::hub::{Hub, IdentityKeys, RegisterError};
+use crate::hub::{Hub, IdentityKeys, RegisterError, RevokeError};
 use crate::limits::{Action, ClientAddress};
 use crate::protocol::{
-    AuthChallenge, ChallengeRequest, LoginRequest, RegisterRequest, SessionInfo,
+    AuthChallenge, ChallengeRequest, LoginRequest, RegisterRequest, RevokeRequest, SessionInfo,
 };
 use crate::ws::SESSION_COOKIE;
 
@@ -33,6 +33,7 @@ pub const CSRF_HEADER: &str = "x-event-map";
 const REGISTER_CONTEXT: &[u8] = b"event-map/register/v1\0";
 const LOGIN_CONTEXT: &[u8] = b"event-map/login/v1\0";
 const IDENTITY_CONTEXT: &[u8] = b"event-map/identity/v1\0";
+const REVOKE_CONTEXT: &[u8] = b"event-map/revoke/v1\0";
 
 pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
@@ -41,6 +42,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/identity", delete(delete_identity))
+        .route("/auth/revoke", post(revoke))
         .route("/auth/session", get(session))
 }
 
@@ -78,6 +80,13 @@ pub fn login_message(origin: &str, nonce: &[u8; 32], id: Uuid) -> Vec<u8> {
         id.as_bytes(),
     ]
     .concat()
+}
+
+/// `"event-map/revoke/v1" 0x00 || identityBundle`: what a revocation certificate signs.
+/// Bound to no origin and no challenge: it is made once, kept away from the device, and
+/// must work on whatever server the identity is registered with later.
+pub fn revoke_message(id: Uuid, keys: &IdentityKeys) -> Vec<u8> {
+    [REVOKE_CONTEXT, &identity_bundle(id, keys)].concat()
 }
 
 /// Strict Ed25519 verification (rejects malleable and small-order encodings).
@@ -225,6 +234,7 @@ async fn register(
     match hub.register_identity(request.identity_id, keys) {
         Ok(()) => signed_in(&hub, jar, request.identity_id),
         Err(RegisterError::Exists) => StatusCode::CONFLICT.into_response(),
+        Err(RegisterError::Revoked) => StatusCode::GONE.into_response(),
         Err(RegisterError::Full) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
@@ -288,6 +298,43 @@ async fn delete_identity(
     hub.delete_identity(identity_id);
     tracing::info!("identity deleted by its owner");
     (removed_session_cookie(jar), StatusCode::NO_CONTENT).into_response()
+}
+
+/// `POST /auth/revoke`: revokes an identity for good with its revocation certificate
+/// (`Hub::revoke_identity`). No session: the certificate is used when the device with the
+/// keys is lost. Whoever sends it needs the identity's signature, and learns nothing about
+/// an ID from the answer: an unknown ID and other keys are refused alike.
+async fn revoke(
+    State(hub): State<Arc<Hub>>,
+    ClientAddress(client): ClientAddress,
+    headers: HeaderMap,
+    Json(request): Json<RevokeRequest>,
+) -> Response {
+    if let Err(status) = check_request(&hub, &headers, client, Action::Auth) {
+        return status.into_response();
+    }
+    let (Some(signing), Some(encryption), Some(signature)) = (
+        decode::<32>(&request.signing_key),
+        decode::<32>(&request.encryption_key),
+        decode::<64>(&request.signature),
+    ) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let keys = IdentityKeys {
+        signing,
+        encryption,
+    };
+    let message = revoke_message(request.identity_id, &keys);
+    if !verify(&keys.signing, &message, &signature) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match hub.revoke_identity(request.identity_id, &keys, signature) {
+        Ok(()) => {
+            tracing::info!("identity revoked");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(RevokeError::Unknown) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn session(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {

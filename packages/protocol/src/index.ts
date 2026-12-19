@@ -26,6 +26,10 @@ export type { LocationKeyCertificate } from './generated/LocationKeyCertificate.
 export type { EncryptedProfile } from './generated/EncryptedProfile.ts';
 export type { ProfileFor } from './generated/ProfileFor.ts';
 export type { PutProfiles } from './generated/PutProfiles.ts';
+export type { RevokeRequest } from './generated/RevokeRequest.ts';
+export type { RevocationQuery } from './generated/RevocationQuery.ts';
+export type { Revocations } from './generated/Revocations.ts';
+export type { RevocationNotice } from './generated/RevocationNotice.ts';
 export type { RejectCode } from './generated/RejectCode.ts';
 export type { ServerMessage } from './generated/ServerMessage.ts';
 export {
@@ -33,6 +37,7 @@ export {
   PROTOCOL_VERSION,
   parseEncryptedProfile,
   parseLocationKeyCertificate,
+  parseRevocations,
   parseServerMessage,
 } from './parse.ts';
 export {

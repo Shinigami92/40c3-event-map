@@ -2,7 +2,7 @@
 
 The design to review: identities and keys, sign-in, friend connections, and end-to-end encrypted positions and profiles (SPEC.md §9–§12). Server and web hardening that is not cryptography (rate limits, connection limits, security headers, release checks) is in [HARDENING.md](HARDENING.md).
 
-**Status: the design is independently reviewed; the code for end-to-end encrypted positions and profiles is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys, location envelopes and profiles were built. Nobody but their author has reviewed that code yet. Revocation and the app lock are designed, not built. The project must not be described as audited or fully secure.
+**Status: the design is independently reviewed; the code for end-to-end encrypted positions and profiles is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys, location envelopes and profiles were built. Nobody but their author has reviewed that code yet. Of revocation, the certificate and the server's side are built; the app's side is not. The app lock is designed, not built. The project must not be described as audited or fully secure.
 
 ## How to review
 
@@ -14,8 +14,9 @@ The design to review: identities and keys, sign-in, friend connections, and end-
   - the app's side: `apps/web/app/composables/useLocationFeed.ts`, and `packages/positioning/src/wire.ts` for the units of the payload;
   - the server: `apps/server/src/location_keys.rs` (certificates), and the relay's envelope checks in `hub.rs`;
   - vectors `hpke`, `locationKey`, `location` and `locationNegative` in `v1.json`, checked by `packages/crypto/src/e2ee.test.ts` and by `apps/server/tests/vectors.rs`, which opens the envelope with another HPKE implementation (the `hpke` crate);
-  - profiles: `packages/crypto/src/profile.ts` (payload, header, sealing, the validation of names), `packages/identity/src/profile-sharing.ts` (the version rule, who gets a profile, the recipient's checks in order), `apps/server/src/profiles.rs` and `set_profiles` in `hub.rs`; in the app `useProfile.ts` and `ProfileSection.vue`; vectors `profile` and `profileNegative`, checked by `profile.test.ts` and by `vectors.rs` with the `hpke` crate.
-- **Not built** (marked **(not built)**): revocation, app lock. These should be reviewed before they are written.
+  - profiles: `packages/crypto/src/profile.ts` (payload, header, sealing, the validation of names), `packages/identity/src/profile-sharing.ts` (the version rule, who gets a profile, the recipient's checks in order), `apps/server/src/profiles.rs` and `set_profiles` in `hub.rs`; in the app `useProfile.ts` and `ProfileSection.vue`; vectors `profile` and `profileNegative`, checked by `profile.test.ts` and by `vectors.rs` with the `hpke` crate;
+  - revocation, the certificate and the server's side: `packages/crypto/src/revocation.ts`, `revoke` in `apps/server/src/auth.rs`, `revocations.rs`, and `revoke_identity` and `Tombstone` in `hub.rs`; vectors `revocation` and `revocationNegative`, checked by `revocation.test.ts` and by `vectors.rs`.
+- **Not built** (marked so): the app's side of revocation, the app lock. These should be reviewed before they are written.
 - **Not for 40C3** (marked so): client state and device linking. One device per identity (decided 2026-12-19, following the independent review); the design stays for later.
 - The questions a review should answer are in "Review checklist" at the end. Remaining open questions are in "Open questions".
 
@@ -119,7 +120,7 @@ signature = Ed25519-Sign(signingKey,
 
 The server verifies the signature with the submitted key (proof of possession), consumes the challenge, rejects a known `identityId`, stores the public keys and opens a session.
 
-A deleted identity leaves a tombstone, `SHA-256("event-map/tombstone-id/v1" 0x00 || identityId)` → `SHA-256("event-map/tombstone-key/v1" 0x00 || identityId || signingKey)`, and its ID can be registered again only with the same signing key, so nobody else can take over a known ID. A database dump does not list deleted IDs; it can only confirm one already known. **(not built)** The key hash is to cover the whole identity bundle, so that an ID comes back only with both keys unchanged; today the server would accept another encryption key, and only the friends' pins catch it. A revoked identity never comes back (see "Revoking an identity").
+A deleted identity leaves a tombstone, `SHA-256("event-map/tombstone-id/v1" 0x00 || identityId)` → `SHA-256("event-map/tombstone-key/v2" 0x00 || identityId || signingKey || encryptionKey)`, and its ID can be registered again only with both keys unchanged, so nobody else can take over a known ID. A database dump does not list deleted IDs; it can only confirm one already known. Tombstones written before the hash covered both keys (`"event-map/tombstone-key/v1" 0x00 || identityId || signingKey`) still count, for the signing key alone. A revoked identity never comes back (see "Revoking an identity").
 
 ### Sign-in
 
@@ -333,22 +334,26 @@ Every device lists the identity's linked devices and when each was linked, so a 
 - **Unexpected key change:** a bundle for a pinned friend with another fingerprint is treated as an attack: the client stops sending to and accepting from that friend, warns, and requires verification in person again. Identities never rotate keys, so a legitimate change means a new identity.
 - **Removing a friend or revoking sharing:** the server deletes the friendship, permissions, held envelopes and profile at once and stops relaying. Clients delete cached positions and, on removal, the pinned key. Positions already received cannot be recalled.
 
-### Revoking an identity (not built)
+### Revoking an identity (the app's side is not built)
 
-At creation the app makes a revocation certificate, which the user saves away from the phone:
+The app makes a revocation certificate, which the user saves away from the phone:
 
 ```
-revocation = Ed25519-Sign(identitySigningKey, "event-map/revoke/v1" 0x00 || identityBundle)
+revocation  = Ed25519-Sign(identitySigningKey, "event-map/revoke/v1" 0x00 || identityBundle)
+certificate = "event-map-revoke-v1:" || base64url(identityId (16) || signingKey (32) || encryptionKey (32) || revocation (64))
 ```
 
-`POST /auth/revoke` with it deletes the identity on the server, closes its sessions and sends friends a notice that their clients check against the pinned signing key. It reveals only the public bundle; a careless copy only risks someone revoking the identity.
+The app offers it right after the identity is created (save as a file, or copy) and shows it again under "Your identity". It is not stored: the signing key makes it again each time, which works although the key cannot be exported. The signed bytes name no origin and no challenge, so the certificate works whenever it is needed, on whatever server has the identity. Sending it twice only revokes again.
+
+`POST /auth/revoke` with the bundle and the signature deletes the identity on the server, closes its sessions and ends its friendships, as a deletion by its owner does. It needs no session: the app offers it to anyone (Friends → "Lost a phone? Revoke its identity"), who pastes the certificate. It reveals only the public bundle; a careless copy only risks someone revoking the identity. The server answers `204` when the identity is revoked (also when it was before, with these keys), `401` when the signature does not verify, and `404` when it has no identity with this ID and these keys: one answer for an unknown ID and for other keys, so it confirms nothing about an ID.
 
 Unlike a deletion, a revocation is final. Whoever has the phone has the keys, and could otherwise register the identity again and ask friends to re-add it:
 
-- **Server:** it keeps a revocation tombstone apart from the deletion tombstone: the signature, stored under `SHA-256("event-map/revoked-id/v1" 0x00 || identityId)`. An ID that has one is never registered again, with any key. The request carries the whole bundle, so it also works on an identity that was deleted before: the server then checks the bundle against the deletion tombstone. The tombstone stays until all data is deleted after the event.
-- **Notice:** the server goes on answering for a revoked ID with the signature, so a friend who was offline gets it later; a client asks for every pinned friend the server no longer lists. It rebuilds the signed bytes from the bundle it pinned and verifies them with the pinned key. The signature alone names nobody, so a database dump still only confirms an ID and keys that are already known.
-- **Clients:** on a valid notice the client stops sending to and accepting from that friend, deletes the cached positions and the profile, and marks the pinned fingerprint **revoked**. The mark is permanent and part of the client state. An invitation that leads to a revoked fingerprint is refused; the re-adding rule does not apply to it.
-- **Limit:** a malicious server can withhold the notice. Then only telling the friends helps, who remove the friend by hand.
+- **Server:** it keeps a revocation tombstone apart from the deletion tombstone: the signature, stored under `SHA-256("event-map/revoked-id/v1" 0x00 || identityId)`. An ID that has one is never registered again, with any key (`410`). The request carries the whole bundle, so it also works on an identity that was deleted before: the server then checks the bundle against the deletion tombstone. The tombstone stays until all data is deleted after the event.
+- **Notice:** the server goes on answering for a revoked ID with the signature, so a friend who was offline gets it later: `POST /revocations` with up to 64 IDs, by a signed-in client, answers with the signatures of those that were revoked. A client asks for every pinned friend the server no longer lists, each time it loads the friend list and for one friend at most once an hour. It loads the friend list when the server says that a friend's sharing stopped, which the server does when a friendship ends. It rebuilds the signed bytes from the bundle it pinned and verifies them with the pinned key. The signature alone names nobody, so a database dump still only confirms an ID and keys that are already known.
+- **Clients:** on a valid notice the client marks the pinned friend **revoked** and deletes the friend's profile; the cached position went when the server stopped listing the friend. From a pin with the mark nothing is accepted and nothing is sent to it, whatever the server lists. The mark is permanent. When the user removes a revoked friend from the list, the device keeps the ID, the keys and the mark, without the name. An invitation that leads to an identity with the mark is refused, with any keys; the re-adding rule does not apply to it. The marks go only when the user deletes their own identity from the device.
+- **The revoked device:** it can no longer sign in, and registering again is answered with `410`. The app says that the identity was revoked and offers to delete it from the device.
+- **Limits:** a malicious server can withhold the notice. Then only telling the friends helps, who remove the friend by hand. A friend who removed the pin before the notice came has no mark; an honest server still refuses the ID. Whoever holds the unlocked phone can show the certificate and revoke the identity, which is no more than the deletion they could do anyway.
 
 ### Stolen or seized device
 
@@ -405,7 +410,7 @@ A review should cover at least:
 6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
 7. Location keys (in code since 2026-12-19: `location-key.ts`, `location-keys.ts`, `location_keys.rs`), and the client-state merge (not for 40C3).
 8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove. In code since 2026-12-19: `sealLocation` and `openLocation` in `location.ts`, `sealProfile` and `openProfile` in `profile.ts`.
-9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location`, `locationNegative`, `profile` and `profileNegative`.
+9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location`, `locationNegative`, `profile`, `profileNegative`, `revocation` and `revocationNegative`.
 
 ## Review log
 

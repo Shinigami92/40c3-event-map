@@ -115,8 +115,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// `event-map-server delete-all-data --yes`: deletes every identity, friendship and
-/// tombstone, for the end of the event (SPEC.md §15, "Event shutdown"). Refuses while a
+/// `event-map-server delete-all-data --yes`: deletes every identity, friendship, tombstone
+/// and revocation, for the end of the event (SPEC.md §15, "Event shutdown"). Refuses while a
 /// server runs on the database, which would otherwise write its memory back.
 async fn delete_all_data() -> Result<(), Box<dyn std::error::Error>> {
     let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
@@ -151,6 +151,7 @@ async fn status_loop(hub: Arc<Hub>) {
             location_keys = status.location_keys,
             profiles = status.profiles,
             open_invitations = status.open_invitations,
+            revoked = status.revoked,
             pending_writes = status.pending_writes,
             "status"
         );

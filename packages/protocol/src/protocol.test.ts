@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   parseLocationKeyCertificate,
+  parseRevocations,
   parseServerMessage,
   type EncryptedLocationEnvelope,
   type EncryptedProfile,
@@ -129,5 +130,35 @@ describe('parseLocationKeyCertificate', () => {
       { keyId: B, notAfter: 1, publicKey: 'cHVibGlj' },
     ];
     for (const value of bad) expect(parseLocationKeyCertificate(value)).toBeNull();
+  });
+});
+
+describe('parseRevocations', () => {
+  it('accepts a list of notices and nothing else', () => {
+    const notice = { identityId: A, signature: 'A'.repeat(86) };
+    expect(parseRevocations({ revoked: [] })).toEqual([]);
+    expect(parseRevocations({ revoked: [notice, { ...notice, identityId: B }] })).toEqual([
+      notice,
+      { ...notice, identityId: B },
+    ]);
+    const bad: unknown[] = [
+      null,
+      [],
+      [notice],
+      {},
+      { revoked: notice },
+      { revoked: [notice], more: true },
+      { revoked: [null] },
+      { revoked: [{ ...notice, identityId: 'someone' }] },
+      { revoked: [{ ...notice, signature: 'A'.repeat(85) }] },
+      { revoked: [{ ...notice, signature: 'A'.repeat(87) }] },
+      { revoked: [{ ...notice, signature: `${'A'.repeat(85)}=` }] },
+      { revoked: [{ ...notice, signature: 7 }] },
+      { revoked: [{ ...notice, reason: 'lost' }] },
+      { revoked: [{ identityId: A }] },
+      // One bad entry spoils the answer: nothing of it is believed.
+      { revoked: [notice, { identityId: B }] },
+    ];
+    for (const value of bad) expect(parseRevocations(value), JSON.stringify(value)).toBeNull();
   });
 });

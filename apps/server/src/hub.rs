@@ -37,6 +37,8 @@ pub enum DirtyKey {
     Friendship(Uuid, Uuid),
     /// The identity and the key ID.
     LocationKey(Uuid, Uuid),
+    /// The ID hash of a revoked identity (`Revocation`).
+    Revocation([u8; 32]),
 }
 
 /// A location key with its certificate (docs/CRYPTOGRAPHY.md, "Location keys"): public, and
@@ -113,13 +115,38 @@ pub struct FriendshipRecord {
     pub b_permissions: Permissions,
 }
 
-/// What stays of a deleted identity: hashes of its ID and of its ID with its signing key, so
-/// that the ID can be registered again only with the same key (docs/CRYPTOGRAPHY.md,
+/// What stays of a deleted identity: hashes of its ID and of its ID with its keys, so that
+/// the ID can be registered again only with the same keys (docs/CRYPTOGRAPHY.md,
 /// "Registration (first time)").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tombstone {
     pub id_hash: [u8; 32],
     pub key_hash: [u8; 32],
+}
+
+/// What stays of a revoked identity, for good (docs/CRYPTOGRAPHY.md, "Revoking an
+/// identity"): a hash of its ID, and its signature over the revocation, which its friends
+/// check against the key they pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Revocation {
+    pub id_hash: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+pub fn revoked_id_hash(id: Uuid) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"event-map/revoked-id/v1\0")
+        .chain_update(id.as_bytes())
+        .finalize()
+        .into()
+}
+
+/// Why a revocation was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevokeError {
+    /// No identity with this ID was ever here with these keys. One answer for an unknown
+    /// ID and for other keys, so it confirms nothing about an ID.
+    Unknown,
 }
 
 fn tombstone_id_hash(id: Uuid) -> [u8; 32] {
@@ -131,16 +158,33 @@ fn tombstone_id_hash(id: Uuid) -> [u8; 32] {
 }
 
 impl Tombstone {
-    pub fn new(id: Uuid, signing_key: &[u8; 32]) -> Self {
+    /// The key hash covers both keys, so that an ID comes back only as the same identity.
+    pub fn new(id: Uuid, keys: &IdentityKeys) -> Self {
         Self {
             id_hash: tombstone_id_hash(id),
             key_hash: Sha256::new()
-                .chain_update(b"event-map/tombstone-key/v1\0")
+                .chain_update(b"event-map/tombstone-key/v2\0")
                 .chain_update(id.as_bytes())
-                .chain_update(signing_key)
+                .chain_update(keys.signing)
+                .chain_update(keys.encryption)
                 .finalize()
                 .into(),
         }
+    }
+
+    /// Tombstones written before the hash covered both keys: the signing key only.
+    fn signing_key_hash(id: Uuid, keys: &IdentityKeys) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(b"event-map/tombstone-key/v1\0")
+            .chain_update(id.as_bytes())
+            .chain_update(keys.signing)
+            .finalize()
+            .into()
+    }
+
+    /// Whether a stored key hash is the one of this ID with these keys.
+    pub fn is_of(key_hash: &[u8; 32], id: Uuid, keys: &IdentityKeys) -> bool {
+        *key_hash == Self::new(id, keys).key_hash || *key_hash == Self::signing_key_hash(id, keys)
     }
 }
 
@@ -158,6 +202,8 @@ pub enum Record {
     LocationKey(Uuid, LocationKey),
     /// The location key (identity, key ID) expired or was replaced: delete it.
     NoLocationKey(Uuid, Uuid),
+    /// An identity was revoked: kept for good.
+    Revocation(Revocation),
 }
 
 /// Durable state loaded at startup.
@@ -168,6 +214,7 @@ pub struct Snapshot {
     pub tombstones: Vec<Tombstone>,
     /// Each with its identity.
     pub location_keys: Vec<(Uuid, LocationKey)>,
+    pub revocations: Vec<Revocation>,
 }
 
 struct Persistence {
@@ -210,6 +257,8 @@ struct Challenge {
 pub enum RegisterError {
     /// The identity ID is taken.
     Exists,
+    /// The identity was revoked: its ID is never registered again.
+    Revoked,
     /// `Config::max_identities` reached.
     Full,
 }
@@ -378,6 +427,8 @@ struct Inner {
     profiles: HashMap<(Uuid, Uuid), EncryptedProfile>,
     /// Deleted identities: ID hash → key hash (see `Tombstone`).
     tombstones: HashMap<[u8; 32], [u8; 32]>,
+    /// Revoked identities: ID hash → signature (see `Revocation`).
+    revocations: HashMap<[u8; 32], [u8; 64]>,
     /// None without a database.
     persistence: Option<Persistence>,
     /// Per identity, WebSockets that have not said `hello` yet (see `Handshake`).
@@ -502,6 +553,10 @@ impl Inner {
     fn record(&self, key: DirtyKey) -> Option<Record> {
         let registered = |id: &Uuid| self.identities.get(id).and_then(|s| s.keys).is_some();
         match key {
+            DirtyKey::Revocation(id_hash) => {
+                let signature = *self.revocations.get(&id_hash)?;
+                Some(Record::Revocation(Revocation { id_hash, signature }))
+            }
             DirtyKey::Identity(id) => {
                 let Some(state) = self.identities.get(&id) else {
                     let id_hash = tombstone_id_hash(id);
@@ -605,7 +660,7 @@ impl Inner {
         self.redeem_buckets.remove(&id);
         // Dropping the state drops its connections' outboxes, which closes the sockets.
         if let Some(keys) = self.identities.remove(&id).and_then(|state| state.keys) {
-            let tombstone = Tombstone::new(id, &keys.signing);
+            let tombstone = Tombstone::new(id, &keys);
             self.tombstones
                 .insert(tombstone.id_hash, tombstone.key_hash);
         }
@@ -879,6 +934,11 @@ impl Hub {
                 .tombstones
                 .insert(tombstone.id_hash, tombstone.key_hash);
         }
+        for revocation in snapshot.revocations {
+            inner
+                .revocations
+                .insert(revocation.id_hash, revocation.signature);
+        }
         for f in snapshot.friendships {
             if !inner.identities.contains_key(&f.a) || !inner.identities.contains_key(&f.b) {
                 continue;
@@ -993,16 +1053,18 @@ impl Hub {
         if inner.identities.contains_key(&id) {
             return false;
         }
-        // A deleted ID comes back only with its own key.
-        if let Some(keys) = &keys {
-            let tombstone = Tombstone::new(id, &keys.signing);
-            if inner
+        // A revoked ID never comes back, with any key.
+        if inner.revocations.contains_key(&revoked_id_hash(id)) {
+            return false;
+        }
+        // A deleted ID comes back only with its own keys.
+        if let Some(keys) = &keys
+            && inner
                 .tombstones
-                .get(&tombstone.id_hash)
-                .is_some_and(|key_hash| *key_hash != tombstone.key_hash)
-            {
-                return false;
-            }
+                .get(&tombstone_id_hash(id))
+                .is_some_and(|key_hash| !Tombstone::is_of(key_hash, id, keys))
+        {
+            return false;
         }
         inner.identities.insert(
             id,
@@ -1027,8 +1089,14 @@ impl Hub {
     /// Registers an identity with its public keys (after the caller checked the proof of
     /// possession, see `auth`).
     pub fn register_identity(&self, id: Uuid, keys: IdentityKeys) -> Result<(), RegisterError> {
-        if self.lock().identities.len() >= self.config.max_identities {
-            return Err(RegisterError::Full);
+        {
+            let inner = self.lock();
+            if inner.revocations.contains_key(&revoked_id_hash(id)) {
+                return Err(RegisterError::Revoked);
+            }
+            if inner.identities.len() >= self.config.max_identities {
+                return Err(RegisterError::Full);
+            }
         }
         if self.insert_identity(id, Some(keys)) {
             Ok(())
@@ -1498,6 +1566,59 @@ impl Hub {
     /// invitations, sign-in sessions and connections go, and so does its database row.
     pub fn delete_identity(&self, id: Uuid) -> bool {
         self.lock().delete_identity(id)
+    }
+
+    /// Revokes an identity for good (docs/CRYPTOGRAPHY.md, "Revoking an identity"). The
+    /// caller verified `signature` over the revocation of this ID with these keys
+    /// (`auth::revoke_message`).
+    ///
+    /// The identity is deleted as its owner would delete it, and the signature is kept, so
+    /// that the ID is never registered again and friends can check the revocation. An
+    /// identity that was deleted before is revoked too, when the keys are the ones its
+    /// tombstone names. Revoking again with the same keys changes nothing and succeeds.
+    pub fn revoke_identity(
+        &self,
+        id: Uuid,
+        keys: &IdentityKeys,
+        signature: [u8; 64],
+    ) -> Result<(), RevokeError> {
+        let mut inner = self.lock();
+        let id_hash = revoked_id_hash(id);
+        if let Some(kept) = inner.revocations.get(&id_hash) {
+            // The keys are gone with the identity: the signature kept says whose it was.
+            let message = crate::auth::revoke_message(id, keys);
+            return if crate::auth::verify(&keys.signing, &message, kept) {
+                Ok(())
+            } else {
+                Err(RevokeError::Unknown)
+            };
+        }
+        match inner.identities.get(&id).map(|state| state.keys) {
+            Some(registered) => {
+                if registered != Some(*keys) {
+                    return Err(RevokeError::Unknown);
+                }
+                inner.delete_identity(id);
+            }
+            None => {
+                let deleted = inner.tombstones.get(&tombstone_id_hash(id));
+                if !deleted.is_some_and(|key_hash| Tombstone::is_of(key_hash, id, keys)) {
+                    return Err(RevokeError::Unknown);
+                }
+            }
+        }
+        inner.revocations.insert(id_hash, signature);
+        inner.mark(DirtyKey::Revocation(id_hash));
+        Ok(())
+    }
+
+    /// The revocations of those of `ids` that were revoked, each with the identity's
+    /// signature. The recipient checks it against the key it pinned.
+    pub fn revocations(&self, ids: &[Uuid]) -> Vec<(Uuid, [u8; 64])> {
+        let inner = self.lock();
+        ids.iter()
+            .filter_map(|&id| Some((id, *inner.revocations.get(&revoked_id_hash(id))?)))
+            .collect()
     }
 
     /// Deletes identities that have not signed in for `after_days` days, as if their owners
@@ -1990,6 +2111,7 @@ impl Hub {
                 .map(|state| state.location_keys.len())
                 .sum(),
             open_invitations: inner.invitations.len(),
+            revoked: inner.revocations.len(),
             pending_writes: inner.persistence.as_ref().map_or(0, |p| p.dirty.len()),
         }
     }
@@ -2008,6 +2130,8 @@ pub struct Status {
     pub profiles: usize,
     pub location_keys: usize,
     pub open_invitations: usize,
+    /// Identities revoked since the data was last deleted.
+    pub revoked: usize,
     /// Changes not yet written to the database.
     pub pending_writes: usize,
 }
@@ -2520,7 +2644,190 @@ mod tests {
             hub.register_identity(id, keys(2)),
             Err(RegisterError::Exists)
         ));
+        // The same signing key with another encryption key is another identity.
+        let mixed = IdentityKeys {
+            signing: [1; 32],
+            encryption: [2; 32],
+        };
+        assert_eq!(hub.register_identity(id, mixed), Err(RegisterError::Exists));
         hub.register_identity(id, keys(1)).unwrap();
+    }
+
+    #[test]
+    fn a_tombstone_from_before_both_keys_were_hashed_still_counts() {
+        let id = Uuid::new_v4();
+        let keys = |seed| IdentityKeys {
+            signing: [seed; 32],
+            encryption: [seed; 32],
+        };
+        let old = Tombstone {
+            id_hash: tombstone_id_hash(id),
+            key_hash: Tombstone::signing_key_hash(id, &keys(1)),
+        };
+        assert_ne!(old.key_hash, Tombstone::new(id, &keys(1)).key_hash);
+        let snapshot = Snapshot {
+            tombstones: vec![old],
+            ..Snapshot::default()
+        };
+        let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
+        assert_eq!(
+            hub.register_identity(id, keys(2)),
+            Err(RegisterError::Exists)
+        );
+        hub.register_identity(id, keys(1)).unwrap();
+    }
+
+    /// A registered identity with the signature that revokes it.
+    fn revocable(hub: &Hub, seed: u8) -> (Uuid, IdentityKeys, [u8; 64]) {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let id = Uuid::new_v4();
+        let keys = IdentityKeys {
+            signing: key.verifying_key().to_bytes(),
+            encryption: [seed; 32],
+        };
+        hub.register_identity(id, keys).unwrap();
+        let signature = key.sign(&crate::auth::revoke_message(id, &keys)).to_bytes();
+        (id, keys, signature)
+    }
+
+    #[tokio::test]
+    async fn a_revoked_identity_is_gone_for_good() {
+        let (hub, _) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let (alice, keys, signature) = revocable(&hub, 1);
+        let (bob, _, _) = revocable(&hub, 2);
+        assert!(hub.befriend(alice, bob, true));
+        let token = hub.issue_session(alice).unwrap();
+        let mut bobs = connect(&hub, bob);
+        bobs.drain();
+        hub.take_dirty();
+        let other = IdentityKeys {
+            encryption: [9; 32],
+            ..keys
+        };
+
+        // Other keys than the identity's: refused, and nothing happens.
+        assert_eq!(
+            hub.revoke_identity(alice, &other, signature),
+            Err(RevokeError::Unknown)
+        );
+        assert!(hub.identity_keys(alice).is_some());
+        assert!(hub.revocations(&[alice]).is_empty());
+        assert_eq!(hub.status().revoked, 0);
+
+        assert_eq!(hub.revoke_identity(alice, &keys, signature), Ok(()));
+        // Gone as if deleted: the identity, its sessions and its friendships.
+        assert_eq!(hub.identity_keys(alice), None);
+        assert_eq!(hub.authenticate(&token), None);
+        assert!(hub.friends(bob).is_empty());
+        assert!(!bobs.drain().is_empty(), "the friend is told");
+        // The signature is kept and handed out for this ID only.
+        assert_eq!(
+            hub.revocations(&[bob, alice, Uuid::new_v4()]),
+            vec![(alice, signature)]
+        );
+        assert_eq!(hub.status().revoked, 1);
+        let id_hash = revoked_id_hash(alice);
+        let written: Vec<Record> = hub
+            .take_dirty()
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
+        assert!(written.contains(&Record::Revocation(Revocation { id_hash, signature })));
+        assert!(
+            written
+                .iter()
+                .any(|r| matches!(r, Record::NoIdentity(id, _) if *id == alice))
+        );
+
+        // The ID never comes back, with any key.
+        assert_eq!(
+            hub.register_identity(alice, keys),
+            Err(RegisterError::Revoked)
+        );
+        assert_eq!(
+            hub.register_identity(alice, other),
+            Err(RegisterError::Revoked)
+        );
+        assert!(!hub.ensure_identity(alice));
+
+        // Revoking again: fine with the same keys, refused with others. What is kept stays.
+        assert_eq!(hub.revoke_identity(alice, &keys, [7; 64]), Ok(()));
+        assert_eq!(
+            hub.revoke_identity(alice, &other, signature),
+            Err(RevokeError::Unknown)
+        );
+        assert_eq!(hub.revocations(&[alice]), vec![(alice, signature)]);
+        assert!(hub.take_dirty().is_empty());
+    }
+
+    #[test]
+    fn revoking_needs_an_identity_that_was_here_with_these_keys() {
+        let hub = Hub::new(Config::default());
+        // Never registered: nothing is kept, and the ID stays free.
+        let stranger = Uuid::new_v4();
+        let keys = IdentityKeys {
+            signing: [3; 32],
+            encryption: [3; 32],
+        };
+        assert_eq!(
+            hub.revoke_identity(stranger, &keys, [0; 64]),
+            Err(RevokeError::Unknown)
+        );
+        assert!(hub.revocations(&[stranger]).is_empty());
+        hub.register_identity(stranger, keys).unwrap();
+
+        // An identity without keys (development only).
+        let keyless = Uuid::new_v4();
+        assert!(hub.ensure_identity(keyless));
+        assert_eq!(
+            hub.revoke_identity(keyless, &keys, [0; 64]),
+            Err(RevokeError::Unknown)
+        );
+
+        // Deleted before, for example by whoever took the phone: still revoked, but only
+        // with the keys it had.
+        let (alice, keys, signature) = revocable(&hub, 4);
+        assert!(hub.delete_identity(alice));
+        for other in [
+            IdentityKeys {
+                signing: [5; 32],
+                ..keys
+            },
+            IdentityKeys {
+                encryption: [5; 32],
+                ..keys
+            },
+        ] {
+            assert_eq!(
+                hub.revoke_identity(alice, &other, signature),
+                Err(RevokeError::Unknown)
+            );
+        }
+        assert_eq!(hub.revoke_identity(alice, &keys, signature), Ok(()));
+        assert_eq!(hub.revocations(&[alice]), vec![(alice, signature)]);
+        assert_eq!(
+            hub.register_identity(alice, keys),
+            Err(RegisterError::Revoked)
+        );
+    }
+
+    #[test]
+    fn revocations_are_loaded_at_startup() {
+        let id = Uuid::new_v4();
+        let snapshot = Snapshot {
+            revocations: vec![Revocation {
+                id_hash: revoked_id_hash(id),
+                signature: [8; 64],
+            }],
+            ..Snapshot::default()
+        };
+        let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
+        assert_eq!(hub.revocations(&[id]), vec![(id, [8; 64])]);
+        let keys = IdentityKeys {
+            signing: [1; 32],
+            encryption: [1; 32],
+        };
+        assert_eq!(hub.register_identity(id, keys), Err(RegisterError::Revoked));
     }
 
     #[tokio::test]
@@ -2630,6 +2937,7 @@ mod tests {
             friendships: Vec::new(),
             tombstones: Vec::new(),
             location_keys: Vec::new(),
+            revocations: Vec::new(),
         };
         let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
         let token = hub.issue_session(id).unwrap();
@@ -2876,6 +3184,7 @@ mod tests {
                 .collect(),
             tombstones: Vec::new(),
             location_keys: Vec::new(),
+            revocations: Vec::new(),
         };
         let (restored, _) = Hub::with_snapshot(Config::default(), snapshot);
         assert_eq!(
@@ -3271,6 +3580,7 @@ mod tests {
             }],
             tombstones: Vec::new(),
             location_keys: vec![(a, stored), (a, expired), (gone, orphan)],
+            revocations: Vec::new(),
         };
         let (hub, _notify) = Hub::with_snapshot(Config::default(), snapshot);
         assert_eq!(location_keys_of(&hub, b, a), vec![stored]);

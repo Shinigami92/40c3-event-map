@@ -190,6 +190,49 @@ pub struct RegisterRequest {
     pub signature: String,
 }
 
+/// `POST /auth/revoke`: a revocation certificate (docs/CRYPTOGRAPHY.md, "Revoking an
+/// identity"). It names the whole identity, so that it also works without a session and
+/// for an identity that was deleted before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RevokeRequest {
+    pub identity_id: Uuid,
+    /// Ed25519 public key, 32 bytes.
+    pub signing_key: String,
+    /// X25519 public key, 32 bytes.
+    pub encryption_key: String,
+    /// Ed25519 signature over the revocation message, 64 bytes.
+    pub signature: String,
+}
+
+/// `POST /revocations`: asks which of these identities were revoked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RevocationQuery {
+    pub identity_ids: Vec<Uuid>,
+}
+
+/// The answer to `RevocationQuery`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct Revocations {
+    pub revoked: Vec<RevocationNotice>,
+}
+
+/// An identity was revoked. The signature is the identity's own, over the revocation
+/// message: the recipient rebuilds that from the keys it pinned and trusts nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RevocationNotice {
+    pub identity_id: Uuid,
+    /// 64 bytes.
+    pub signature: String,
+}
+
 /// `POST /auth/login`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

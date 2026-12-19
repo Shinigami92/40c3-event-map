@@ -2,6 +2,7 @@ export * from './encoding.ts';
 export * from './ed25519.ts';
 export * from './identity.ts';
 export * from './auth.ts';
+export * from './revocation.ts';
 export {
   HPKE_OVERHEAD_BYTES,
   hpkeOpen,

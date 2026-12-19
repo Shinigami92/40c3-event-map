@@ -266,6 +266,80 @@
       }
     ]
   },
+  "revocation": {
+    "description": "Alice revokes her identity: an Ed25519 signature with her identity key over message = \"event-map/revoke/v1\" 0x00 || identityBundle. certificate is how the app hands it to the user: the prefix, then base64url of identityId (16) || signingKey (32) || encryptionKey (32) || signature (64).",
+    "message": "6576656e742d6d61702f7265766f6b652f7631006576656e742d6d61702f6964656e746974792f7631003f2b8c1e9d4a4e6b8a7c1b2d3e4f5a6be4030998cfd5ad1723c169f956aa0b9eb8619b5992bd612c2af428ebc79f8df073e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a",
+    "signature": "QQjQK3CrVY5-7FgYGbnSKuQXImf7Q6UQ7NlNFJlmvMCzNhwlm-mLVbDLCfGR2trGke7RFCcVK7DDLOnwotxXDQ",
+    "certificate": "event-map-revoke-v1:PyuMHp1KTmuKfBstPk9aa-QDCZjP1a0XI8Fp-VaqC564YZtZkr1hLCr0KOvHn43wc-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjpBCNArcKtVjn7sWBgZudIq5BciZ_tDpRDs2U0UmWa8wLM2HCWb6YtVsMsJ8ZHa2saR7tEUJxUrsMMs6fCi3FcN"
+  },
+  "revocationNegative": {
+    "description": "What must not count as a revocation of identity. A client checks signature against the bundle it pinned; the server against the bundle in the request.",
+    "cases": [
+      {
+        "description": "Bob's signature over the revocation of Alice's identity",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo"
+        },
+        "signature": "NliIVgYXFvFoq2eon80ZKDBfj07a54seUYkIjBrjPA4_qwGEuHHykjrGLczsixvfKPIVcvDIGYuNWQcx27sfCQ"
+      },
+      {
+        "description": "Alice's signature over her identity bundle alone, without the revocation context",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo"
+        },
+        "signature": "0m_rdMVpoYbD8Kr33QQBwToGDrPByVc7MPI4UiUcSZtMjGs7LAy-W-fzT56P0kU80-3AG3sdhOtntCv_blPnAw"
+      },
+      {
+        "description": "Alice's signature over her registration message: another purpose",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo"
+        },
+        "signature": "2m0I9CdhC_0cBD7S-a8muUAqcU6LlzYwqKKnvfc5IC_njt7GNlIvHgwsb3hAP-akDfk7wom9nJa5Kp37MdzKAw"
+      },
+      {
+        "description": "Alice's signature over the revocation of a bundle with Bob's encryption key, checked against her own bundle",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo"
+        },
+        "signature": "Tr96Q7bmay-OkrhStbNz_3Vb9hCAiHzE3P8dJnXptF4fqrtwM1TOkqQxGfdjZCzB8Z8kllhPO01HwMFa-JzuAg"
+      },
+      {
+        "description": "Alice's signature over the revocation of her keys under Bob's identity ID, checked against her own bundle",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo"
+        },
+        "signature": "uwdQmUvkXm1oSX82nMZVNMPmgWa90tsA1bBIls5fXY5tYyvixRJhJX4r3Tem7O99AGLfZ5xsk5MTpsaqPB1vBA"
+      },
+      {
+        "description": "Alice's valid revocation, checked against Bob's bundle",
+        "identity": {
+          "identityId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "signingKey": "dVxMuSVsp83ErP3Gz-7ahJAX5bn5UU6ZGRvWfgsNQnY",
+          "encryptionKey": "905bt1FdVlJ0lnr3XYhJfcb8f81gfandkaYX24atARA"
+        },
+        "signature": "QQjQK3CrVY5-7FgYGbnSKuQXImf7Q6UQ7NlNFJlmvMCzNhwlm-mLVbDLCfGR2trGke7RFCcVK7DDLOnwotxXDQ"
+      },
+      {
+        "description": "Alice's valid revocation, checked against a bundle with her signing key and Bob's encryption key",
+        "identity": {
+          "identityId": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b",
+          "signingKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+          "encryptionKey": "905bt1FdVlJ0lnr3XYhJfcb8f81gfandkaYX24atARA"
+        },
+        "signature": "QQjQK3CrVY5-7FgYGbnSKuQXImf7Q6UQ7NlNFJlmvMCzNhwlm-mLVbDLCfGR2trGke7RFCcVK7DDLOnwotxXDQ"
+      }
+    ]
+  },
   "ed25519Negative": {
     "description": "Signatures every verifier must reject, though some Ed25519 implementations accept them (made by ed25519-negative.ts). Encodings of small-order points are listed with the sign bit cleared.",
     "smallOrderEncodings": [

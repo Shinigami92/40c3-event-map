@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
-use event_map_server::auth::{login_message, register_message, verify};
+use event_map_server::auth::{login_message, register_message, revoke_message, verify};
 use event_map_server::hub::{IdentityKeys, LocationKey};
 use event_map_server::location_keys::certificate_bytes;
 use event_map_server::{Config, Hub, SESSION_COOKIE};
@@ -953,6 +953,133 @@ async fn deleting_an_identity() {
     let body = json!({ "identityId": alice.id, "challengeId": challenge_id, "signature": b64(&signature.to_bytes()) });
     let login = call(&app, "POST", "/auth/login", Some(body), true).await;
     assert_eq!(login.status, StatusCode::UNAUTHORIZED);
+}
+
+/// The revocation certificate of `identity`, as `POST /auth/revoke` takes it.
+fn revocation(identity: &Identity) -> Value {
+    let message = revoke_message(identity.id, &identity.keys());
+    json!({
+        "identityId": identity.id,
+        "signingKey": b64(&identity.keys().signing),
+        "encryptionKey": b64(&identity.encryption),
+        "signature": b64(&identity.key.sign(&message).to_bytes()),
+    })
+}
+
+#[tokio::test]
+async fn revoking_an_identity() {
+    let (hub, app) = app();
+    let (alice, bob, carol) = (Identity::new(60), Identity::new(61), Identity::new(62));
+    let (a, b) = (signed_in(&app, &alice).await, signed_in(&app, &bob).await);
+    assert!(hub.befriend(alice.id, bob.id, true));
+    let certificate = revocation(&alice);
+    let revoke = |body: Value, csrf: bool| {
+        let app = app.clone();
+        async move {
+            call(&app, "POST", "/auth/revoke", Some(body), csrf)
+                .await
+                .status
+        }
+    };
+
+    // No session is needed, but the CSRF header is.
+    assert_eq!(
+        revoke(certificate.clone(), false).await,
+        StatusCode::FORBIDDEN
+    );
+    // Not a certificate.
+    let mut short = certificate.clone();
+    short["signature"] = json!(b64(&[0; 63]));
+    assert_eq!(revoke(short, true).await, StatusCode::BAD_REQUEST);
+    let mut extra = certificate.clone();
+    extra["reason"] = json!("lost");
+    assert_eq!(revoke(extra, true).await, StatusCode::UNPROCESSABLE_ENTITY);
+    // Signed by someone else, or for another purpose.
+    let mut forged = certificate.clone();
+    forged["signature"] = revocation(&bob)["signature"].clone();
+    assert_eq!(revoke(forged, true).await, StatusCode::UNAUTHORIZED);
+    let mut login = certificate.clone();
+    let (_, nonce) = challenge(&app).await;
+    let signature = alice.key.sign(&login_message(ORIGIN, &nonce, alice.id));
+    login["signature"] = json!(b64(&signature.to_bytes()));
+    assert_eq!(revoke(login, true).await, StatusCode::UNAUTHORIZED);
+    // A valid certificate of an identity that is not here, and Alice's ID with other keys:
+    // one answer, which says nothing about the ID.
+    assert_eq!(
+        revoke(revocation(&carol), true).await,
+        StatusCode::NOT_FOUND
+    );
+    let imposter = Identity {
+        id: alice.id,
+        ..Identity::new(63)
+    };
+    assert_eq!(
+        revoke(revocation(&imposter), true).await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(hub.identity_keys(alice.id).is_some());
+
+    // Nothing was revoked so far.
+    let ask = json!({ "identityIds": [alice.id, bob.id, carol.id] });
+    let asked = as_user(&app, &b, "POST", "/revocations", Some(ask.clone())).await;
+    assert_eq!(asked.status, StatusCode::OK);
+    assert_eq!(asked.body, json!({ "revoked": [] }));
+
+    assert_eq!(
+        revoke(certificate.clone(), true).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(hub.identity_keys(alice.id), None);
+    assert_eq!(
+        as_user(&app, &a, "GET", "/auth/session", None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        as_user(&app, &b, "GET", "/friends", None).await.body,
+        json!([])
+    );
+    // Again: the same answer.
+    assert_eq!(
+        revoke(certificate.clone(), true).await,
+        StatusCode::NO_CONTENT
+    );
+
+    // The friend's app asks and gets the signature, which it checks against its pin.
+    let asked = as_user(&app, &b, "POST", "/revocations", Some(ask.clone())).await;
+    assert_eq!(
+        asked.body,
+        json!({ "revoked": [{ "identityId": alice.id, "signature": certificate["signature"] }] })
+    );
+    // Only for a signed-in app, with the CSRF header, and not for a list without end.
+    let anonymous = call(&app, "POST", "/revocations", Some(ask.clone()), true).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let forged = call_with(
+        &app,
+        "POST",
+        "/revocations",
+        Some(ask),
+        false,
+        ORIGIN,
+        Some(&b),
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let many: Vec<Uuid> = (0..65).map(|_| Uuid::new_v4()).collect();
+    let too_many = json!({ "identityIds": many });
+    let refused = as_user(&app, &b, "POST", "/revocations", Some(too_many)).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let full = json!({ "identityIds": many[..64] });
+    let allowed = as_user(&app, &b, "POST", "/revocations", Some(full)).await;
+    assert_eq!(allowed.status, StatusCode::OK);
+
+    // Whoever has the keys cannot sign in or register the identity again.
+    let (challenge_id, nonce) = challenge(&app).await;
+    let signature = alice.key.sign(&login_message(ORIGIN, &nonce, alice.id));
+    let body = json!({ "identityId": alice.id, "challengeId": challenge_id, "signature": b64(&signature.to_bytes()) });
+    let login = call(&app, "POST", "/auth/login", Some(body), true).await;
+    assert_eq!(login.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(register(&app, &alice).await.status, StatusCode::GONE);
+    assert_eq!(register(&app, &imposter).await.status, StatusCode::GONE);
 }
 
 /// A location-key certificate of `identity` as the app uploads it.

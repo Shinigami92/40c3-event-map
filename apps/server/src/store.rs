@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::hub::{
     FriendshipRecord, Hub, IdentityKeys, IdentityRecord, LocationKey, Permissions, Record,
-    Snapshot, Tombstone,
+    Revocation, Snapshot, Tombstone,
 };
 use crate::protocol::LocationPrecision;
 
@@ -164,6 +164,9 @@ impl Store {
         sqlx::query("DELETE FROM deleted_identities")
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM revoked_identities")
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok((identities, friendships))
     }
@@ -238,11 +241,23 @@ impl Store {
             ))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        let revocations = sqlx::query("SELECT id_hash, signature FROM revoked_identities")
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(Revocation {
+                    id_hash: key(row, "id_hash")?,
+                    signature: bytes(row, "signature")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(Snapshot {
             identities,
             friendships,
             tombstones,
             location_keys,
+            revocations,
         })
     }
 
@@ -347,6 +362,16 @@ async fn write_record(
                 .execute(&mut **tx)
                 .await?;
             }
+        }
+        Record::Revocation(revocation) => {
+            sqlx::query(
+                "INSERT INTO revoked_identities (id_hash, signature) VALUES ($1, $2)
+                 ON CONFLICT (id_hash) DO NOTHING",
+            )
+            .bind(revocation.id_hash.as_slice())
+            .bind(revocation.signature.as_slice())
+            .execute(&mut **tx)
+            .await?;
         }
         Record::NoFriendship(a, b) => {
             sqlx::query("DELETE FROM friendships WHERE identity_a = $1 AND identity_b = $2")
