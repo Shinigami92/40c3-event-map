@@ -7,7 +7,8 @@ The design to review: identities and keys, sign-in, friend connections, and end-
 ## How to review
 
 - **Built** (code and shared test vectors exist): identity creation, sign-in, invitations with commitments, safety numbers, strict Ed25519 checks. Code: `packages/crypto` (client), `packages/identity` (flows), `apps/server/src/auth.rs` and `friends.rs` (server); vectors in `packages/crypto/test-vectors/v1.json`, checked on both sides.
-- **Not built** (marked **(not built)**): location keys, location envelopes, profiles, client state, device linking, revocation, app lock. These should be reviewed before they are written.
+- **Not built** (marked **(not built)**): location keys, location envelopes, profiles, revocation, app lock. These should be reviewed before they are written.
+- **Not for 40C3** (marked so): client state and device linking. One device per identity (decided 2026-12-19, following the independent review); the design stays for later.
 - The questions a review should answer are in "Review checklist" at the end. Remaining open questions are in "Open questions".
 
 ## Threat model
@@ -80,7 +81,7 @@ Pinning the fingerprint pins the ID and both public keys. It is shown in the fri
 
 - Private keys are in IndexedDB: the Ed25519 pair as Web Crypto `CryptoKey` objects, the X25519 pair as the private key's JWK, imported again on load. Safari on iOS reads X25519 `CryptoKey`s back from IndexedDB as `null` (iOS 18.7), which would lose the identity. Never in `localStorage`, logs or error reports, never sent to the server.
 - Pinned friends, their verification state, the local names the user gave them and the user's sharing settings for each friend are in IndexedDB too. The global sharing switch and the retention are in `localStorage`: the server learns both anyway.
-- **The identity keys are extractable (decided).** Linking a device copies them (SPEC.md §9). The cost: a script that runs in the page once (an injected script or a malicious build) can export the keys and use them later, offline and unnoticed, for as long as the identity exists. Non-extractable keys or per-device keys would avoid this and were rejected for version 1 as too much work before the event.
+- **The identity keys are extractable.** They were made so for device linking, which copies them (SPEC.md §9) and is not part of 40C3. The cost: a script that runs in the page once (an injected script or a malicious build) can export the keys and use them later, offline and unnoticed, for as long as the identity exists. Without linking and client state, the signing key could be non-extractable (review of 2026-12-19): such a script could then use it while it runs, but not take it away. Not decided yet (see "Open questions"). The identity's X25519 key is then used for nothing but its place in the bundle, and stays a JWK because of the iOS bug above.
 - **App lock (optional, not built).** With a passphrase, the private keys are wrapped with a key derived from it (PBKDF2-SHA-256, at least 600,000 iterations; `wrapKey` with AES-KW and the keys as PKCS #8), and the local names and settings are encrypted with it. AES-KW takes only multiples of 8 bytes: an Ed25519 or X25519 key as PKCS #8 is 48 bytes, a JWK is whatever its JSON comes to. It must be a passphrase and not a PIN, because the iterations do not protect six digits on an imaged phone (a GPU tries all of them in minutes); the app refuses short and digits-only input, with a minimum that is not decided yet. An unlocked or imaged phone then gives up only public data while the app is locked.
 
 ## Authentication
@@ -170,7 +171,7 @@ An invitation that leads to an already pinned identity keeps the pin and its ver
 
 ### Sharing settings live on the sender's device
 
-The global switch, per-friend sharing, precision, "only while active" and retention are stored and decided on the sender's device. The server gets a copy to enforce as well, but a value from the server never widens sharing or raises precision; a differing server copy is overwritten with a warning. Until the device's value is loaded, sharing is off. Linked devices share the settings only through the encrypted client state.
+The global switch, per-friend sharing, precision, "only while active" and retention are stored and decided on the sender's device. The server gets a copy to enforce as well, but a value from the server never widens sharing or raises precision; a differing server copy is overwritten with a warning. Until the device's value is loaded, sharing is off.
 
 ### Location keys (not built)
 
@@ -182,7 +183,7 @@ locationKeyCert = "event-map/location-key/v1" 0x00 || identityId (16) || keyId (
 signature       = Ed25519-Sign(identitySigningKey, locationKeyCert)
 ```
 
-- A device creates a new location key every 12 hours (`notAfter` = creation + 13 h) and uploads the certificate. Linked devices get the private key through the client state, which as specified undoes the forward secrecy (see "Open questions").
+- A device creates a new location key every 12 hours (`notAfter` = creation + 13 h) and uploads the certificate. The private key never leaves the device: there are no linked devices and no client state to carry it.
 - Senders check the certificate with the pinned signing key and that `notAfter` is in the future, but no more than 13 hours and 5 minutes ahead (the lifetime plus clock differences), so that no certificate keeps a key in use for longer than planned. The server can withhold a certificate but not forge one.
 - The recipient deletes a private location key once `notAfter` plus the longest retention has passed.
 
@@ -242,7 +243,9 @@ The recipient validates a profile as it does a position, before it stores or sho
 - **Look-alikes:** a display name equal to another friend's display name or local name, compared after NFKC, case folding and dropping invisible characters, is shown with a warning that two friends carry this name. Letters of another script that merely look the same pass this check.
 - **Avatar:** a preset's number or the parameters of a generated avatar (SPEC.md §9), never image data, so nothing is decoded. Unknown values give the default avatar.
 
-### Client state (not built)
+### Client state (not for 40C3)
+
+Not part of 40C3: with one device per identity there is nothing to sync. The design is kept for later; if it comes back, the private location keys stay out of it (see "Open questions").
 
 Pinned fingerprints, verification states, local names, sharing settings and the current private location keys, synced between linked devices: encrypted to the identity's own X25519 key with context `event-map/client-state/v1`, and signed. Whether the location keys stay in it is open: encrypted to the long-term key and kept by the server, they are no longer forward secret (see "Open questions").
 
@@ -251,7 +254,9 @@ Pinned fingerprints, verification states, local names, sharing settings and the 
 - A device rejects a state with an older vector than one it has seen; a new device gets the current vector in the linking bundle.
 - The server can still delay, withhold or fork states; the Devices screen shows a short hash of the current state so devices can be compared.
 
-## Linking a device (not built)
+## Linking a device (not for 40C3)
+
+Not part of 40C3 (one device per identity). The design is kept for later.
 
 The confirmation code is a short authentication string. It is safe only if a server in the middle must fix its own values towards a device before it learns that device's random value; otherwise it tries about a million values until the codes match. The devices keep this order themselves. A server that holds a value back protects nothing, because the server is the attacker here.
 
@@ -275,7 +280,7 @@ Every device lists the identity's linked devices and when each was linked, so a 
 
 ### Revoking an identity (not built)
 
-At creation the app makes a revocation certificate, which the user saves away from the phone (a linked device has it too):
+At creation the app makes a revocation certificate, which the user saves away from the phone:
 
 ```
 revocation = Ed25519-Sign(identitySigningKey, "event-map/revoke/v1" 0x00 || identityBundle)
@@ -310,27 +315,26 @@ Whoever serves the app (HTML, JavaScript, service worker) can ship code that rea
 | Breached database or recorded relay traffic | End-to-end encryption, location keys, no history           | metadata (below)                                          |
 | Malicious relay substituting keys           | Commitments, QR flow, safety numbers, pinning              | trust on first use until verified                         |
 | Malicious relay changing sharing settings   | Settings decided on the sender's device                    | it can still withhold                                     |
-| Malicious relay in device linking           | Commit-before-reveal, typed code, one attempt              | a user linking a device that is not theirs                |
 | Malicious or breached code delivery         | Separate hosting, reproducible builds, CSP, location keys  | keys readable, and exportable, by such code               |
 | Injected script (XSS)                       | CSP with Trusted Types, no `v-html` or `eval`, own origin  | key use while it runs; export, since keys are extractable |
 | Stolen or seized phone                      | Revocation certificate, optional app lock, location keys   | full access until revoked, when not locked                |
-| Device-linking phishing                     | Typed code, warning, visible device list                   | a user who ignores the warning                            |
 | Malicious friend                            | Positions validated and labelled as claims                 | false positions about themselves                          |
 | Guessing short codes                        | 40-bit codes, global redemption ceiling, 5-minute lifetime | about 10⁻⁹ per code; an unverified friendship at most     |
 | Using up the short-code ceiling             | Limits per address and per identity                        | short codes blocked for all; QR codes and links work      |
 
 Further limitations:
 
-- **Forward secrecy only per location-key period** (up to 13 hours plus retention), and as specified not even that for an identity with linked devices (see "Open questions"). **No post-compromise security:** a stolen identity key works until the identity is revoked.
+- **Forward secrecy only per location-key period** (up to 13 hours plus retention). **No post-compromise security:** a stolen identity key works until the identity is revoked.
 - **Signatures are not deniable (decided).** A friend can prove that the sender sent a position. Without signatures, whoever stole a recipient's key could show them fake positions from any friend. As specified the server can prove something too: who sent to whom and when, not where (see "Open questions").
 - **Metadata:** the server sees who is friends with whom, who sends to whom and when (constant cadence hides movement, not sharing itself), the number of recipients, presence, IP addresses, retention choices and the number of devices. A database dump reveals the friend graph by ID, settings, public keys and the day of last sign-in, but no names.
 - **Withholding and forking:** the server can drop or delay messages and hide that a friend is online. Clients show the age of positions honestly but cannot force delivery.
-- **Storage eviction** loses the identity unless a linked device has it.
+- **Storage eviction** loses the identity: there is no linked device to restore it from. The user creates a new one and adds their friends again.
 
 ## Open questions
 
 - **Q2, before writing end-to-end code:** does the pinned `@hpke/core` use the Web Crypto X25519 (no JavaScript fallback), open with a non-extractable private `CryptoKey` without `exportKey`, and reject an all-zero DH output (RFC 9180 §7.1.4)? It depends on the version: 1.10.1 has `DhkemX25519HkdfSha256` in `@hpke/core` itself, on its native path (`XCurveNativeDhkemPrimitives`); that no JavaScript fallback can run is still to be read in the code of the version that gets pinned. `@hpke/core` takes `@hpke/common` by version range, so the lockfile has to pin that too. For the all-zero output: a low-order public key as a negative vector, run in every engine (Web Crypto X25519 is specified to fail `deriveBits` on an all-zero result). Non-extractable keys are out for X25519 as long as it is stored as JWK ("Storage on the device").
-- **Location keys and linked devices (review of 2026-12-18):** the client state carries the private location keys, encrypted to the identity's long-term X25519 key and kept by the server. Whoever recorded the states and later gets the identity key reads every period, so the forward secrecy holds only for an identity without linked devices. Options: location keys per device, signed by the identity key and never synced (one envelope per device of a recipient); a seed handed over in the linking bundle, from which each period's key follows by one-way hashing, old seeds deleted; or one device per identity for the event, without linking and without client state.
+- **Location keys and linked devices (review of 2026-12-18), decided for 40C3:** one device per identity, without linking and without client state (2026-12-19, following the independent review), so location keys stay forward secret. For a later event with linking: as specified, the client state would carry the private location keys, encrypted to the identity's long-term X25519 key and kept by the server, and whoever recorded the states and later got the identity key would read every period. Options then: location keys per device, signed by the identity key and never synced (one envelope per device of a recipient); or a seed handed over in the linking bundle, from which each period's key follows by one-way hashing, old seeds deleted.
+- **Non-extractable signing key (review of 2026-12-19):** possible now that nothing copies the keys. To be tested with IndexedDB on iOS first. It rules out the app lock as designed, which wraps the private keys (`wrapKey` needs extractable keys); the lock would then protect names and settings only.
 - **Signature outside the ciphertext (review of 2026-12-18):** the envelope signature travels in the clear. The server, a database dump or whoever orders the data handed over then holds proof, which anyone can check, that the sender sent this recipient an envelope at this time. Option: sign `header || payload` inside the sealed part and keep `aad = header`. The recipient verifies after decrypting; the server knows the sender from the session and verifies no envelope signature today. Cost: 64 bytes more per envelope, and nothing to check before decrypting.
 - **Hardening the safety number (review of 2026-12-18):** the review proposed the layout of Signal, one half per identity. That does not raise the cost: with n compared bits the search is about 2^(n/2) per side either way, and when only the first groups are compared, a split number leaves one of the two keys unchecked. What Signal's number adds is 5,200 hash rounds per try, about 2¹² times the work: enough to make 4 groups costly, not 2. It would change the built safety number and its vectors.
 - **Safety number as a QR code (review of 2026-12-19):** people compare a scanned number completely and a read one often in part. Either build the QR comparison, or show fewer groups.
@@ -345,8 +349,8 @@ A review should cover at least:
 3. Sign-in, challenge lifetime, sessions and CSRF.
 4. The invitation flows: neither the QR flow nor the safety number can be bypassed by a malicious server, and the commitments bind the bundle as strongly as the fingerprint.
 5. Replay and ordering on client and server.
-6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow.
-7. Location keys and the client-state merge.
+6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
+7. Location keys, and the client-state merge (not for 40C3).
 8. Signatures versus deniability.
 9. That the built code matches this document (test vectors, negative tests).
 
@@ -379,4 +383,4 @@ Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or t
 - **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. Open: PostgreSQL tests pass without a database.
 - **T1, fixed** (test timeout); **T2, fixed** (unit tests of the invitation flow against a fake server); **D1** and **D2**, the document corrected.
 
-Design opinions, not decided yet: leave device linking and the client state out for this event (location keys are then forward secret as intended, and the signing key can be non-extractable); sign inside the sealed part; build the safety-number QR comparison or show fewer groups (see "Open questions").
+Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable; sign inside the sealed part; build the safety-number QR comparison or show fewer groups. Those not decided are under "Open questions".

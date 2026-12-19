@@ -102,7 +102,7 @@ At CCC events, photographing or filming people without consent is not acceptable
 11. Virtual venue and positioning simulator.
 12. Automated integration and production smoke tests.
 13. Link and short-code friend invitations, with in-person safety-number verification.
-14. Linking additional devices (for example iPhone and Mac) to the same identity.
+14. One device per identity. Linking further devices is not part of 40C3 (see section 9).
 15. Event schedule on the map: locations show their current, upcoming and daily events (see section 6).
 16. Last known position: friends see where someone was last, with the time, for a period the sender chooses (end-to-end encrypted, see section 11).
 
@@ -122,7 +122,7 @@ At CCC events, photographing or filming people without consent is not acceptable
 - Hardware-based positioning infrastructure.
 - Location QR checkpoints (posters at known positions used for calibration).
 - Camera-based positioning of any kind.
-- Per-device keys and revocation of individual devices (the MVP copies identity keys to linked devices; see section 9).
+- Linking devices to one identity, and the encrypted client-state sync between them (decided 2026-12-19, following the independent review; see section 9).
 - Complex multi-event administration.
 
 Do not expand the MVP without a clear reason and an explicit decision.
@@ -697,7 +697,7 @@ Provide predefined scenarios, including:
 8. Temporary positioning failure and recovery.
 9. Multiple groups moving independently through the venue.
 10. An attendee stopping sharing while other friends remain connected.
-11. An attendee with two linked devices: a phone that shares its location and a laptop that only views.
+11. An attendee with two linked devices: a phone that shares its location and a laptop that only views (not for 40C3, see section 9).
 12. Two attendees becoming friends through a link invitation, staying unverified (no location exchange) until they confirm the safety number.
 
 Scenarios must be deterministic when supplied with the same random seed.
@@ -807,11 +807,13 @@ If a user loses their local identity and keys, their identity is permanently los
 
 There is no email, phone, password, administrator or server-side key-backup recovery.
 
-A linked device (see below) keeps the identity usable if one device is lost. This is the user's own copy, not a recovery service.
+For 40C3 an identity lives on one device only (see "Linked devices"), so losing that device or its browser storage loses the identity.
 
 Before identity creation is finalized, the UI must explain this, and the user must explicitly acknowledge that losing local data means creating a new identity and reconnecting with friends.
 
 ### Linked devices
+
+**Not for 40C3** (decided 2026-12-19, following the independent review): one device per identity. Without linking there is no client state carrying private location keys, so location keys keep their forward secrecy (docs/CRYPTOGRAPHY.md), and the identity keys never have to be copied. The design below stays for a later event.
 
 A user can use the same identity on several devices, for example an iPhone and a Mac.
 
@@ -1316,6 +1318,8 @@ Delete expired invitations periodically.
 
 ### Encrypted client state
 
+Not for 40C3 (section 9, "Linked devices").
+
 - Identity ID.
 - Version counter.
 - Ciphertext.
@@ -1421,8 +1425,8 @@ Document at least the following threats:
 - Malicious dependencies (supply chain).
 - Metadata exposure, including re-identification of a random ID from timing and social-graph metadata.
 - Accidental production exposure of development features.
-- Device-linking phishing: tricking a user into scanning an attacker's linking QR code, which would hand over the identity keys.
-- A lost or stolen linked device, which cannot be revoked individually in the MVP.
+- Device-linking phishing: tricking a user into scanning an attacker's linking QR code, which would hand over the identity keys (not for 40C3: no linking).
+- A lost or stolen linked device, which cannot be revoked individually (not for 40C3: no linking).
 - Fake posters or QR codes pointing to look-alike sites.
 - Camera misuse: frames being stored or transmitted.
 
@@ -1513,6 +1517,8 @@ Settings contain a Devices screen that:
 - Controls "share my location from this device" for the current device.
 - Explains that a lost linked device cannot be revoked individually.
 
+Not for 40C3: with one device per identity there is no Devices screen.
+
 ### Onboarding
 
 Keep onboarding short, but explain:
@@ -1591,7 +1597,7 @@ On iOS, a Home Screen PWA and Safari tabs have **separate storage**. An identity
 - Detect whether the app runs standalone (`display-mode: standalone` / `navigator.standalone`).
 - Recommend installing to the Home Screen before creating an identity.
 - Never silently create a second identity when a link opens in a context without one (see section 10).
-- Device linking (section 9) can move an identity between contexts if needed.
+- An identity cannot move between contexts for 40C3 (no device linking, section 9): the onboarding has to get the choice right the first time.
 - Safari may evict storage for sites that are not on the Home Screen after a period without use. Explain this risk to users who stay in Safari.
 
 ### Implementation status
@@ -1786,7 +1792,7 @@ Test explicitly that:
 13. Approximate precision is applied before encryption.
 14. Unverified friends (link or short-code invitations) receive no locations until the safety number is confirmed.
 15. Short-code redemption is rate-limited and codes expire.
-16. The server cannot read the device-linking transfer bundle.
+16. The server cannot read the device-linking transfer bundle (16–19 only once linking is built; not for 40C3).
 17. A confirmation-code mismatch aborts device linking, and pairing sessions expire and cannot be reused.
 18. The friend scanner rejects linking QR codes and the linking scanner rejects invitation QR codes.
 19. Clients reject an older version of the encrypted client-state blob.
@@ -1876,7 +1882,7 @@ Do not block the rest of the application on achieving ideal indoor positioning a
 - Implement QR invitations.
 - Implement mutual key verification (two-way scan or safety number).
 - Implement link and short-code invitations with the unverified state.
-- Implement device linking and the encrypted client-state sync.
+- Implement device linking and the encrypted client-state sync (after 40C3).
 - Implement friendship lifecycle.
 - Implement directional permissions.
 

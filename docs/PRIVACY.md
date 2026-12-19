@@ -21,7 +21,7 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 | Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server    |
 | Positions between friends (end-to-end encrypted)           | Not yet: waits for the review of the cryptography        |
 | Display name and avatar for friends (end-to-end encrypted) | Not yet                                                  |
-| Linked devices                                             | Not yet                                                  |
+| Linked devices                                             | Not at 40C3: one device per identity                     |
 | Deployment                                                 | Not yet; this document will name the host when it exists |
 
 Sections below say "planned" for what describes the design rather than the running code.
@@ -148,7 +148,7 @@ A friend who received your position can remember it, take a screenshot or record
 
 There is no email, phone number, password, administrator or server backup to recover an identity. If the browser data is deleted or the device is lost, the identity is gone: create a new one and connect with your friends again. Nobody can restore it for you. Someone who has the phone itself can still use it; see "If your phone is stolen or seized".
 
-Planned: linking a second device, such as a laptop. How it works is not decided yet: either the second device gets a copy of the same keys, or its own keys that your identity vouches for. Linking gives the other device full control of your identity, so you type a code shown on it into your phone, and every device lists all linked devices. Only link a device you are holding: someone who asks you to "scan this" may be trying to link their own.
+At 40C3 an identity lives on one device: there is no way to link a second device, such as a laptop, to it. On iPhone, Safari and the Home Screen app count as two devices here, so pick one before you create your identity.
 
 ## Deleting your identity
 

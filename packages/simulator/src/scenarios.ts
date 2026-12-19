@@ -470,7 +470,7 @@ export const scenarios: Scenario[] = [
 
 /** SPEC.md §8.5 entries that need parts that do not exist yet. */
 export const PENDING_SCENARIOS = [
-  { specNumber: 11, reason: 'linked devices are not built yet' },
+  { specNumber: 11, reason: 'one device per identity for 40C3 (no linked devices)' },
 ] as const;
 
 function pointAlong(points: readonly [number, number][], distance: number): [number, number] {

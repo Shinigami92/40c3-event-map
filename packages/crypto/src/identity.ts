@@ -34,8 +34,8 @@ export async function cryptoSupported(): Promise<boolean> {
 }
 
 /**
- * New identity: random ID and fresh key pairs. Extractable, because linking a device copies
- * them (see docs/CRYPTOGRAPHY.md, "Storage on the device"); never exported otherwise.
+ * New identity: random ID and fresh key pairs. Extractable, as designed for device linking,
+ * which is not part of 40C3; never exported (docs/CRYPTOGRAPHY.md, "Storage on the device").
  */
 export async function generateIdentity(): Promise<IdentityKeys> {
   const [signing, encryption] = await Promise.all([
