@@ -2,7 +2,7 @@
 
 The design to review: identities and keys, sign-in, friend connections, and end-to-end encrypted positions and profiles (SPEC.md §9–§12). Server and web hardening that is not cryptography (rate limits, connection limits, security headers, release checks) is in [HARDENING.md](HARDENING.md).
 
-**Status: the design is independently reviewed; the code for end-to-end encrypted positions, profiles and revocation is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys, location envelopes, profiles and revocation were built. Nobody but their author has reviewed that code yet. The app lock is designed, not built. The project must not be described as audited or fully secure.
+**Status: the design is independently reviewed; the code for end-to-end encrypted positions, profiles and revocation is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys, location envelopes, profiles, revocation and the safety code were built. Nobody but their author has reviewed that code yet. The app lock is designed, not built. The project must not be described as audited or fully secure.
 
 ## How to review
 
@@ -15,7 +15,8 @@ The design to review: identities and keys, sign-in, friend connections, and end-
   - the server: `apps/server/src/location_keys.rs` (certificates), and the relay's envelope checks in `hub.rs`;
   - vectors `hpke`, `locationKey`, `location` and `locationNegative` in `v1.json`, checked by `packages/crypto/src/e2ee.test.ts` and by `apps/server/tests/vectors.rs`, which opens the envelope with another HPKE implementation (the `hpke` crate);
   - profiles: `packages/crypto/src/profile.ts` (payload, header, sealing, the validation of names), `packages/identity/src/profile-sharing.ts` (the version rule, who gets a profile, the recipient's checks in order), `apps/server/src/profiles.rs` and `set_profiles` in `hub.rs`; in the app `useProfile.ts` and `ProfileSection.vue`; vectors `profile` and `profileNegative`, checked by `profile.test.ts` and by `vectors.rs` with the `hpke` crate;
-  - revocation: `packages/crypto/src/revocation.ts` (the certificate), `packages/identity/src/revocation.ts` (how a friend's device checks a notice, the permanent mark), the refusal of a revoked friend's invitation in `friendship.ts`, `revoke` in `apps/server/src/auth.rs`, `revocations.rs`, and `revoke_identity` and `Tombstone` in `hub.rs`; in the app `RevocationCode.vue` and `RevokeDialog.vue`; vectors `revocation` and `revocationNegative`, checked by `revocation.test.ts` and by `vectors.rs`.
+  - revocation: `packages/crypto/src/revocation.ts` (the certificate), `packages/identity/src/revocation.ts` (how a friend's device checks a notice, the permanent mark), the refusal of a revoked friend's invitation in `friendship.ts`, `revoke` in `apps/server/src/auth.rs`, `revocations.rs`, and `revoke_identity` and `Tombstone` in `hub.rs`; in the app `RevocationCode.vue` and `RevokeDialog.vue`; vectors `revocation` and `revocationNegative`, checked by `revocation.test.ts` and by `vectors.rs`;
+  - the safety code: `packages/crypto/src/safety-code.ts`, `scanSafetyCode` in `apps/web/app/composables/useFriendships.ts`, and in the app `ConnectedFriends.vue` and `QrScanner.vue`; vector `safetyCode`, checked by `safety-code.test.ts`.
 - **Not built** (marked **(not built)**): the app lock. Whether to build it is open (see "Open questions"); it should be reviewed before it is written.
 - **Not for 40C3** (marked so): client state and device linking. One device per identity (decided 2026-12-19, following the independent review); the design stays for later.
 - The questions a review should answer are in "Review checklist" at the end. Remaining open questions are in "Open questions".
@@ -174,13 +175,30 @@ Each side pinned the other's key from the other's screen, so the server could no
 - **Link:** `#i=<token>.<invitationCommitmentA>.<code>`, sent through a messenger. The commitment came through the same, possibly untrusted channel, so the result is unverified.
 - **Short code:** 8 base32 characters (40 bits) naming the invitation for 5 minutes. A global redemption ceiling (5 per second with bursts of 50, about 1,550 in 5 minutes, real users included) keeps guessing a live code at about 10⁻⁹ per code and lifetime; with k live codes, the chance of hitting one of them is k times that. The ceiling is one for everybody: about 60 throwaway identities on 10 addresses can use it up with junk codes and keep everyone from redeeming short codes, while QR codes and links go on working. Longer codes would ease both (see "Open questions"). Whoever redeems a code learns the inviter's ID and public keys.
 
-An unverified friendship exchanges no positions and no profiles. Both clients show a **safety number** that the users compare in person:
+An unverified friendship exchanges no positions and no profiles. The users check each other's keys in person: each scans the **safety code** on the other's phone, or they compare a **safety number**.
+
+**Safety code** (built 2026-12-19, following the independent review: people compare a scanned code completely, a number they read often only in part). Each client shows the friend a QR code with a hash of both fingerprints, its own first:
+
+```
+safetyCode = "event-map-safety-v1:" || base64url(SHA-256("event-map/safety-code/v1" 0x00
+                                                 || ownFingerprint (32) || pinnedFingerprintOfFriend (32)))
+```
+
+The friend's client scans it and compares all 32 bytes with the hash of the fingerprint it pinned for the friend, then its own. If they are equal, the friend's device is the identity pinned here, and it pinned this device's identity: neither side has a substituted key. The scanning client marks the friend verified, as it does when the user confirms the number. The other client learns nothing from being scanned, so each scans the other.
+
+- A server that substituted keys on both sides needs two different pairs of fingerprints with the same SHA-256 hash, a collision of about 2¹²⁸ tries, where the safety number takes about 2¹⁰⁰ for all 12 groups and far less for the groups people do compare.
+- The code holds nothing secret: whoever knows both public identities can make it, the server included. What it proves comes from where it was scanned, the screen of the friend's own phone. So it is plain text and no link, and the app takes it only from its own scanner, opened in the friend's entry: nothing that arrives in a message or opens the app can stand in for a scan.
+- The order makes the code differ on the two devices. A client knows its own code, for example from a screenshot, and says so.
+- A code that does not match verifies nothing. The app cannot tell why: it is from someone else, made for someone else, or one of the two devices holds other keys. It says to check that the friend opened this user's entry, and not to trust the connection if they did.
+- It names neither identity, as SPEC.md §10 asks of QR codes: whoever sees it learns nothing without both public identities, and two codes of one person for two friends have nothing in common.
+
+**Safety number,** for when no camera works:
 
 ```
 safetyNumber = SHA-512("event-map/safety-number/v1" 0x00 || min(fpA, fpB) || max(fpA, fpB))
 ```
 
-The first 60 bytes give 12 chunks of 5 bytes, each shown as a 5-digit number (the chunk as a 40-bit integer mod 100000). A server that substitutes keys on both sides can search for a pair of fake identities whose numbers agree in the first groups, and people tend to compare only those. It is a collision search over both sides and costs only hashes, since the ID in a fake bundle is free to choose: about 2¹⁷ tries per side for the first 2 groups, about 2³³ for the first 4, about 2¹⁰⁰ for all 12. Only the whole number protects; so the app offers the QR flow instead and asks to compare all groups. Showing the safety number as a QR code to scan is not built yet (see "Open questions").
+The first 60 bytes give 12 chunks of 5 bytes, each shown as a 5-digit number (the chunk as a 40-bit integer mod 100000). A server that substitutes keys on both sides can search for a pair of fake identities whose numbers agree in the first groups, and people tend to compare only those. It is a collision search over both sides and costs only hashes, since the ID in a fake bundle is free to choose: about 2¹⁷ tries per side for the first 2 groups, about 2³³ for the first 4, about 2¹⁰⁰ for all 12. Only the whole number protects; so the app offers the safety code first, shows the number only on request, and asks to compare all 12 groups.
 
 ### Re-adding a friend
 
@@ -394,8 +412,7 @@ Further limitations:
 
 - **Location keys and linked devices (review of 2026-12-18), decided for 40C3:** one device per identity, without linking and without client state (2026-12-19, following the independent review), so location keys stay forward secret. For a later event with linking: as specified, the client state would carry the private location keys, encrypted to the identity's long-term X25519 key and kept by the server, and whoever recorded the states and later got the identity key would read every period. Options then: location keys per device, signed by the identity key and never synced (one envelope per device of a recipient); or a seed handed over in the linking bundle, from which each period's key follows by one-way hashing, old seeds deleted.
 - **App lock with a non-extractable signing key:** the lock cannot wrap the signing key, so it no longer protects the identity on an imaged phone, only the names, settings and past location keys. Whether it is still worth building is open.
-- **Hardening the safety number (review of 2026-12-18):** the review proposed the layout of Signal, one half per identity. That does not raise the cost: with n compared bits the search is about 2^(n/2) per side either way, and when only the first groups are compared, a split number leaves one of the two keys unchecked. What Signal's number adds is 5,200 hash rounds per try, about 2¹² times the work: enough to make 4 groups costly, not 2. It would change the built safety number and its vectors.
-- **Safety number as a QR code (review of 2026-12-19):** people compare a scanned number completely and a read one often in part. Either build the QR comparison, or show fewer groups.
+- **Hardening the safety number (review of 2026-12-18):** the review proposed the layout of Signal, one half per identity. That does not raise the cost: with n compared bits the search is about 2^(n/2) per side either way, and when only the first groups are compared, a split number leaves one of the two keys unchecked. What Signal's number adds is 5,200 hash rounds per try, about 2¹² times the work: enough to make 4 groups costly, not 2. It would change the built safety number and its vectors. It matters less since the safety code is what the app offers first (see "Link or short code").
 - **Not decided:** a QR code that changes every 30 seconds with a response window (makes forwarding screenshots impractical); 10-character short codes (would allow a 1000× higher redemption ceiling for the same guessing bound, too high to use up).
 
 ## Review checklist
@@ -405,12 +422,12 @@ A review should cover at least:
 1. The HPKE suite and modes, and the `info` and AAD bindings. In code since 2026-12-19: `hpke.ts`, `location.ts`, `profile.ts`.
 2. The encodings and context strings: no ambiguity, no cross-purpose signatures or hashes.
 3. Sign-in, challenge lifetime, sessions and CSRF.
-4. The invitation flows: neither the QR flow nor the safety number can be bypassed by a malicious server, and the commitments bind the bundle as strongly as the fingerprint.
+4. The invitation flows: neither the QR flow nor the safety number can be bypassed by a malicious server, and the commitments bind the bundle as strongly as the fingerprint. The safety code is in code since 2026-12-19: `safety-code.ts`, and `scanSafetyCode` in `useFriendships.ts` for where a code is taken from.
 5. Replay and ordering on client and server. The client's rule is in code since 2026-12-19: `replay.ts`, with the order of the recipient's checks in `location-sharing.ts`. For profiles the rule is the version counter: `openFriendProfile` and `caughtUp` in `profile-sharing.ts`, `set_profiles` in `hub.rs`.
 6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
 7. Location keys (in code since 2026-12-19: `location-key.ts`, `location-keys.ts`, `location_keys.rs`), and the client-state merge (not for 40C3).
 8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove. In code since 2026-12-19: `sealLocation` and `openLocation` in `location.ts`, `sealProfile` and `openProfile` in `profile.ts`. A revocation is the one signature the server keeps: it is meant to be proof.
-9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location`, `locationNegative`, `profile`, `profileNegative`, `revocation` and `revocationNegative`.
+9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location`, `locationNegative`, `profile`, `profileNegative`, `revocation`, `revocationNegative` and `safetyCode`.
 10. Revocation: that only the identity's key revokes it, that a notice cannot be forged or turned against another friend, that a revoked ID cannot come back, and what the answers of `POST /auth/revoke` and `POST /revocations` give away. In code since 2026-12-19: `revocation.ts` in `packages/crypto` and `packages/identity`, `revoke` in `auth.rs`, `revoke_identity` in `hub.rs`.
 
 ## Review log
@@ -442,4 +459,4 @@ Result: no exploitable hole in the primitives, the encodings, sign-in, CSRF or t
 - **S6, fixed:** a friend redeeming an invitation destroyed it; an extreme `timestamp` overflowed. PostgreSQL tests counted as passed without a database (fixed after the review): they are ignored by a plain `cargo test`, and CI runs them with `--include-ignored`.
 - **T1, fixed** (test timeout); **T2, fixed** (unit tests of the invitation flow against a fake server); **D1** and **D2**, the document corrected.
 
-Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable (done 2026-12-19); sign inside the sealed part (decided 2026-12-19, see "Location envelope"); build the safety-number QR comparison or show fewer groups. Those not decided are under "Open questions".
+Design opinions: leave device linking and the client state out for this event, so that location keys are forward secret as intended (decided 2026-12-19: one device per identity for 40C3), and then make the signing key non-extractable (done 2026-12-19); sign inside the sealed part (decided 2026-12-19, see "Location envelope"); build the safety-number QR comparison or show fewer groups (the QR comparison is built, 2026-12-19: the safety code under "Link or short code"). Those not decided are under "Open questions".

@@ -224,8 +224,8 @@ const failures: Record<FlowFailure, string> = {
         <p>Your friend opens Event Map → Friends → Add a friend → <em>Scan a code</em>.</p>
         <p class="muted">
           No camera? They enter <span class="code inline">{{ formatCode(state.code) }}</span>, or
-          you send the link. Codes and links are not verified: you will compare a safety number
-          afterwards.
+          you send the link. Codes and links are not verified: you will scan each other’s safety
+          code afterwards, in person.
         </p>
         <div class="choices">
           <button class="ui-button" @click="share(state.link)">
@@ -263,7 +263,7 @@ const failures: Record<FlowFailure, string> = {
         <p :class="state.verified ? 'ok' : 'warn'">
           {{
             !state.verified
-              ? 'Not verified yet: compare the safety number afterwards.'
+              ? 'Not verified yet: scan each other’s safety code afterwards.'
               : state.previousName
                 ? '✓ You verified this key before.'
                 : '✓ Their key matches the code you scanned.'
@@ -289,7 +289,7 @@ const failures: Record<FlowFailure, string> = {
       <template v-else-if="state.step === 'done'">
         <p class="ok">✓ {{ state.friend.name }} is now your friend.</p>
         <p v-if="!state.friend.verified" class="muted">
-          Compare the safety number with them in the friend list. Until both of you confirmed it, no
+          Scan each other’s safety code in the friend list, in person. Until both of you did, no
           positions can be shared.
         </p>
         <p class="muted small">

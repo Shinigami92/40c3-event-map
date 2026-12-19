@@ -17,7 +17,7 @@ packages/positioning/    Own position (by hand, device location, steps), compass
 packages/routing/        On-device routing: navigation grid, A*, step-free routes, elevators (opt-in)
 packages/simulator/      Development simulator: deterministic attendees, positioning faults, scenarios
 packages/protocol/       WebSocket protocol types (generated from the server), validation, reconnecting client
-packages/crypto/         Identity keys, fingerprints, safety numbers, signed auth messages (docs/CRYPTOGRAPHY.md)
+packages/crypto/         Identity keys, fingerprints, safety numbers and codes, signed auth messages (docs/CRYPTOGRAPHY.md)
 packages/identity/       Identity on the device (IndexedDB), registration and sign-in
 packages/synthetic/      Synthetic clients: production smoke test and relay load test
 events/<id>/event.json   Event configuration (39c3 = development fixture, 40c3 = target)

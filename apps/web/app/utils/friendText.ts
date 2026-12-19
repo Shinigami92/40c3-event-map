@@ -19,7 +19,7 @@ export function friendStatusText(
 ): string {
   const position = friend.position;
   if (friend.profile.hiddenByMe) return 'Hidden by you';
-  if (friend.profile.unverified) return 'Not verified: compare the safety number';
+  if (friend.profile.unverified) return 'Not verified: scan each other’s safety code';
   if (friend.status === 'hidden' || !position) {
     if (!friend.sharing) return 'Not sharing their location';
     return friend.connected ? 'Connected, no position yet' : 'Offline';

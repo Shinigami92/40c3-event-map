@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { SAFETY_CODE_PREFIX } from '@event-map/crypto';
 import { parseLink, type ScannedLink } from '@event-map/identity';
 
 /*
  * In-app QR scanner (SPEC.md §10, "Scanner and URL rules"). The camera image never leaves
  * the device: decoding runs here, with the browser's BarcodeDetector where it exists and
  * jsQR otherwise.
+ *
+ * It reads one kind of code at a time: a friend code (invitation or response), or a safety
+ * code, which is plain text and handed on as it was scanned.
  */
-const emit = defineEmits<{ scan: [link: ScannedLink]; close: [] }>();
+const props = withDefaults(defineProps<{ kind?: 'friend' | 'safety' }>(), { kind: 'friend' });
+const emit = defineEmits<{ scan: [link: ScannedLink]; text: [text: string]; close: [] }>();
 
 const video = ref<HTMLVideoElement | null>(null);
 const problem = ref<string | null>(null);
@@ -74,6 +79,15 @@ onMounted(async () => {
     if (stopped || !video.value) return;
     try {
       for (const { rawValue } of await detector.detect(video.value)) {
+        if (props.kind === 'safety') {
+          if (rawValue.startsWith(SAFETY_CODE_PREFIX)) {
+            stop();
+            emit('text', rawValue);
+            return;
+          }
+          hint.value = 'That is not a safety code. Your friend opens your entry in their list.';
+          continue;
+        }
         const link = parseLink(rawValue);
         if (link) {
           stop();

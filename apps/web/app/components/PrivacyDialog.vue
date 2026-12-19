@@ -155,7 +155,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <summary>What friends can see</summary>
         <p>A friend sees your position only when all of this is true:</p>
         <ol>
-          <li>you both checked each other's keys (QR codes or safety number),</li>
+          <li>you both checked each other's keys (by scanning each other's QR codes),</li>
           <li>you share with them, and they want to see you,</li>
           <li>you are sharing right now.</li>
         </ol>

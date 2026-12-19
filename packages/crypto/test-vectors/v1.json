@@ -17,6 +17,12 @@
     "fingerprint": "c2dffa1280537a8598a8922e3384c959471f88a8e6809813d7bfc0999768004a"
   },
   "safetyNumber": "75866 35244 69592 07970 42940 45752 01734 57396 02228 26495 13338 15969",
+  "safetyCode": {
+    "description": "What a device shows a friend as a QR code: the prefix \"event-map-safety-v1:\", then base64url of SHA-256(\"event-map/safety-code/v1\" 0x00 || its own fingerprint (32) || the fingerprint it pinned for the friend (32)). hashed is the input of the hash for aliceShowsBob, what Alice shows Bob; bobShowsAlice is what Bob shows Alice. Only clients make and check it.",
+    "hashed": "6576656e742d6d61702f7361666574792d636f64652f7631006f2bc1c82ec8d859af177ad7a533725be9b9f142f372ac5da11b898b71367a8fc2dffa1280537a8598a8922e3384c959471f88a8e6809813d7bfc0999768004a",
+    "aliceShowsBob": "event-map-safety-v1:0Fz4DOdwH5SBMGko9AmpMOqBbuUB9sQNfzkQZ0xacec",
+    "bobShowsAlice": "event-map-safety-v1:0T0t6fUrWmJUtTTYwhSD9Yd7WHBgorUqd-jcFYi7Acg"
+  },
   "auth": {
     "origin": "https://events.example",
     "nonce": "CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I",

@@ -1,4 +1,11 @@
-import { fingerprint, formatFingerprint, safetyNumber } from '@event-map/crypto';
+import {
+  checkSafetyCode,
+  fingerprint,
+  formatFingerprint,
+  safetyCode,
+  safetyNumber,
+  type SafetyCodeCheck,
+} from '@event-map/crypto';
 import type { FriendInfo, FriendPermissions } from '@event-map/protocol';
 import {
   FriendsClient,
@@ -124,7 +131,31 @@ function setup() {
     return {
       fingerprint: formatFingerprint(theirs),
       safetyNumber: await safetyNumber(me.fingerprint, theirs),
+      /** What this device shows the friend to scan: plain text for a QR code, no link. */
+      safetyCode: await safetyCode(me.fingerprint, theirs),
     };
+  }
+
+  /**
+   * The user scanned the safety code on the friend's phone. A match says that both devices
+   * hold each other's keys, and verifies the friend as comparing the whole number does.
+   * Only a scan gets here: nothing the app opens or receives is taken for one.
+   */
+  function scanSafetyCode(entry: FriendEntry, text: string): Promise<SafetyCodeCheck> {
+    return serial(async () => {
+      const me = identity.me.value;
+      if (!me || entry.status !== 'unverified') return 'invalid';
+      // The pin as it is stored now: the keys that are compared are the keys that get verified.
+      const pin = (await pins.all()).find((p) => p.identityId === entry.identityId);
+      if (!pin || pin.revoked) return 'invalid';
+      const pinned = await fingerprint(pinnedIdentity(pin));
+      const result = await checkSafetyCode(text, me.fingerprint, pinned);
+      if (result !== 'match') return result;
+      await pins.save({ ...pin, verified: true });
+      await client.verify(entry.identityId);
+      await load();
+      return result;
+    });
   }
 
   /** The users compared the safety number in person. */
@@ -201,6 +232,7 @@ function setup() {
     newFlow,
     details,
     markVerified,
+    scanSafetyCode,
     setPermissions,
     saveProfile,
     remove,
