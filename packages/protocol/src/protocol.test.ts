@@ -4,6 +4,7 @@ import {
   parseLocationKeyCertificate,
   parseServerMessage,
   type EncryptedLocationEnvelope,
+  type EncryptedProfile,
   type LocationKeyCertificate,
 } from './index.ts';
 
@@ -20,6 +21,12 @@ const envelope: EncryptedLocationEnvelope = {
   retainUntil: null,
   keyId: B,
   ciphertext: 'c2VjcmV0',
+};
+
+const profile: EncryptedProfile = {
+  profileVersion: 3,
+  keyId: B,
+  ciphertext: 'A'.repeat(368),
 };
 
 const certificate: LocationKeyCertificate = {
@@ -43,6 +50,7 @@ describe('parseServerMessage', () => {
       { type: 'location', envelope, held: true },
       { type: 'sharingStopped', identityId: A },
       { type: 'locationKey', identityId: A, certificate },
+      { type: 'profile', identityId: A, profile },
       { type: 'rejected', code: 'outOfOrder', sequence: 3 },
       { type: 'rejected', code: 'rateLimited', sequence: null },
     ];
@@ -70,6 +78,17 @@ describe('parseServerMessage', () => {
       { type: 'locationKey', identityId: 'someone', certificate },
       { type: 'locationKey', identityId: A, certificate, extra: 1 },
       { type: 'locationKey', identityId: A, certificate: { ...certificate, notAfter: '1' } },
+      { type: 'profile', identityId: A },
+      { type: 'profile', identityId: 'someone', profile },
+      { type: 'profile', identityId: A, profile, name: 'Ada' },
+      { type: 'profile', identityId: A, profile: { ...profile, profileVersion: '1' } },
+      { type: 'profile', identityId: A, profile: { ...profile, profileVersion: -1 } },
+      { type: 'profile', identityId: A, profile: { ...profile, keyId: 'key' } },
+      // A profile has one length, so that nothing else travels as one.
+      { type: 'profile', identityId: A, profile: { ...profile, ciphertext: 'A'.repeat(367) } },
+      { type: 'profile', identityId: A, profile: { ...profile, ciphertext: 'A'.repeat(369) } },
+      { type: 'profile', identityId: A, profile: { ...profile, ciphertext: '='.repeat(368) } },
+      { type: 'profile', identityId: A, profile: { ...profile, name: 'Ada' } },
       // Session IDs come from the client; a welcome that hands one out is not the protocol.
       {
         type: 'welcome',

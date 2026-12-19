@@ -7,6 +7,7 @@ import {
   sameBytes,
   sha256,
   strictPoint,
+  nameSkeleton,
   usableEncryptionKey,
   uuidBytes,
   type PublicIdentity,
@@ -84,9 +85,22 @@ export type FriendStatus =
   /** A friendship on the server this device never confirmed. */
   | 'unknown';
 
+/** The name of a friend this user gave no name. */
+export const DEFAULT_FRIEND_NAME = 'Friend';
+
 export interface FriendEntry {
   identityId: string;
+  /** The name this user gave the friend; without one, the friend's own display name. */
   name: string;
+  /** The friend's own display name from their profile, if they set one. */
+  displayName: string | null;
+  /** The friend's avatar from their profile: 0 for none, or the number of a symbol. */
+  avatar: number;
+  /**
+   * Another friend carries this friend's display name, as their display name or as the
+   * name this user gave them (compared by `nameSkeleton`): the user is warned.
+   */
+  sharedName: boolean;
   status: FriendStatus;
   pin: PinnedFriend | null;
   /** The keys the server reports now, and its copy of the sharing settings. */
@@ -117,9 +131,13 @@ export function reconcile(
       status = 'key-changed';
     else if (!pin.verified) status = 'unverified';
     else status = info.verifiedByThem ? 'verified' : 'awaiting-their-check';
+    const displayName = pin.profile?.name || null;
     return {
       identityId: pin.identityId,
-      name: pin.name,
+      name: pin.name === DEFAULT_FRIEND_NAME && displayName ? displayName : pin.name,
+      displayName,
+      avatar: pin.profile?.avatar ?? 0,
+      sharedName: false,
       status,
       pin,
       server: info,
@@ -130,13 +148,45 @@ export function reconcile(
     entries.push({
       identityId: info.identity.identityId,
       name: 'Unknown friend',
+      displayName: null,
+      avatar: 0,
+      sharedName: false,
       status: 'unknown',
       pin: null,
       server: info,
       permissions: null,
     });
   }
+  markSharedNames(entries);
   return entries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Marks the friends whose display name another friend carries too, as their display name
+ * or as the name this user gave them. A display name is the friend's own claim: two friends
+ * with one name may be one of them posing as the other.
+ */
+function markSharedNames(entries: FriendEntry[]): void {
+  const carriers = new Map<string, Set<FriendEntry>>();
+  const claimed = new Set<string>();
+  const add = (name: string, entry: FriendEntry) => {
+    const skeleton = nameSkeleton(name);
+    if (skeleton === '') return null;
+    let set = carriers.get(skeleton);
+    if (!set) carriers.set(skeleton, (set = new Set()));
+    set.add(entry);
+    return skeleton;
+  };
+  for (const entry of entries) {
+    if (!entry.pin) continue;
+    if (entry.pin.name !== DEFAULT_FRIEND_NAME) add(entry.pin.name, entry);
+    const skeleton = entry.displayName ? add(entry.displayName, entry) : null;
+    if (skeleton) claimed.add(skeleton);
+  }
+  for (const skeleton of claimed) {
+    const set = carriers.get(skeleton)!;
+    if (set.size > 1) for (const entry of set) entry.sharedName = true;
+  }
 }
 
 // ------------------------------------------------------------------------ invitation flow
@@ -424,7 +474,7 @@ export class InvitationFlow {
     const state = this.state;
     if (state.step !== 'joined') return state;
     const previous = this.#previous;
-    this.#name = name.trim() || previous?.name || 'Friend';
+    this.#name = name.trim() || previous?.name || DEFAULT_FRIEND_NAME;
     const pin: PinnedFriend = previous
       ? {
           ...previous,

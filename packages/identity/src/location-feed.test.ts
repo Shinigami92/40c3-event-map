@@ -2,6 +2,7 @@ import { base64url, generateIdentity, publicIdentity, type VenueFrame } from '@e
 import type {
   ClientMessage,
   EncryptedLocationEnvelope,
+  EncryptedProfile,
   LocationKeyCertificate,
   ServerMessage,
   WebSocketLike,
@@ -58,6 +59,7 @@ async function device(clock: { now: number }) {
   const uploads: LocationKeyCertificate[] = [];
   const server = { accepts: true, keysWanted: 0 };
   const rejections: string[] = [];
+  const profiles: [string, EncryptedProfile][] = [];
   const sockets: FakeSocket[] = [];
   const keyStore = new MemoryLocationKeyStore();
   const replayStore = new MemoryReplayStore();
@@ -80,6 +82,7 @@ async function device(clock: { now: number }) {
       onEvent: (event) => events.push(event),
       onKeysWanted: () => server.keysWanted++,
       onRejected: (code) => rejections.push(code),
+      onProfile: (friendId, profile) => profiles.push([friendId, profile]),
       now: () => clock.now,
     });
   const state = { identity, events, uploads, server, sockets, keyStore, replayStore, feed: feed() };
@@ -87,6 +90,7 @@ async function device(clock: { now: number }) {
     ...state,
     id: identity.identityId,
     rejections,
+    profiles,
     restart: () => (state.feed = feed()),
     get feed() {
       return state.feed;
@@ -367,5 +371,126 @@ describe('the position feed', () => {
     await settle();
     expect(alice.feed.stats.rejected).toEqual({ notSharing: 2, stale: 1 });
     expect(alice.rejections).toEqual(['notSharing', 'stale', 'notSharing']);
+  });
+});
+
+describe('profiles between two devices', () => {
+  const ADA = { version: 1, name: 'Ada', avatar: 3 };
+
+  it('are sealed on one and open on the other', async () => {
+    const { alice, bob } = await pair();
+    const sealed = await alice.feed.sealProfile(bob.id, ADA);
+    expect(sealed).toMatchObject({ profileVersion: 1, keyId: bob.uploads[0]!.keyId });
+    expect(sealed!.ciphertext).toHaveLength(368);
+    expect(JSON.stringify(sealed)).not.toContain('Ada');
+    expect(await bob.feed.openProfile(alice.id, sealed)).toEqual({ ok: true, profile: ADA });
+    // No name is a profile too: it takes the name back.
+    const none = await alice.feed.sealProfile(bob.id, { version: 2, name: '', avatar: 0 });
+    expect(none!.ciphertext).toHaveLength(368);
+    expect(await bob.feed.openProfile(alice.id, none)).toEqual({
+      ok: true,
+      profile: { version: 2, name: '', avatar: 0 },
+    });
+  });
+
+  it('are sealed only for a friend verified on both sides who has a location key', async () => {
+    const { alice, bob } = await pair();
+    const stranger = await device({ now: T0 });
+    expect(await alice.feed.sealProfile(stranger.id, ADA)).toBeNull();
+    await alice.feed.setFriends([await friendOf(bob, { active: false })]);
+    expect(await alice.feed.sealProfile(bob.id, ADA)).toBeNull();
+    await alice.feed.setFriends([await friendOf(bob, { pin: await bob.pin(false) })]);
+    expect(await alice.feed.sealProfile(bob.id, ADA)).toBeNull();
+    await alice.feed.setFriends([await friendOf(bob)]);
+    expect(await alice.feed.sealProfile(bob.id, ADA)).not.toBeNull();
+    // A friend whose key is not known (yet).
+    const carol = await device({ now: T0 });
+    await alice.feed.setFriends([await friendOf(carol, { certificates: [] })]);
+    expect(await alice.feed.sealProfile(carol.id, ADA)).toBeNull();
+  });
+
+  it('count only when newer than the one kept', async () => {
+    const { alice, bob } = await pair();
+    const kept = { ...(await alice.pin()), profile: { version: 2, name: 'Ada', avatar: 0 } };
+    await bob.feed.setFriends([await friendOf(alice, { pin: kept })]);
+    const open = async (version: number) =>
+      bob.feed.openProfile(alice.id, await alice.feed.sealProfile(bob.id, { ...ADA, version }));
+    // The server hands out an older one, or the same again.
+    expect(await open(1)).toEqual({ ok: false, problem: 'not-newer' });
+    expect(await open(2)).toEqual({ ok: false, problem: 'not-newer' });
+    expect(await open(3)).toMatchObject({ ok: true, profile: { version: 3 } });
+  });
+
+  it('are refused from anyone this user did not verify', async () => {
+    const { alice, bob } = await pair();
+    const sealed = await alice.feed.sealProfile(bob.id, ADA);
+    await bob.feed.setFriends([await friendOf(alice, { pin: await alice.pin(false) })]);
+    expect(await bob.feed.openProfile(alice.id, sealed)).toEqual({
+      ok: false,
+      problem: 'unknown-sender',
+    });
+    await bob.feed.setFriends([]);
+    expect(await bob.feed.openProfile(alice.id, sealed)).toEqual({
+      ok: false,
+      problem: 'unknown-sender',
+    });
+  });
+
+  it('are refused when the server changes what it hands out', async () => {
+    const { clock, alice, bob } = await pair();
+    const carol = await device(clock);
+    await carol.connect();
+    await carol.feed.uploadKey();
+    await carol.feed.setFriends([await friendOf(alice), await friendOf(bob)]);
+    await alice.feed.setFriends([await friendOf(bob), await friendOf(carol)]);
+    await bob.feed.setFriends([await friendOf(alice), await friendOf(carol)]);
+    const sealed = (await alice.feed.sealProfile(bob.id, ADA))!;
+    const open = (encrypted: unknown, from = alice.id) => bob.feed.openProfile(from, encrypted);
+
+    // Another version than the one that was sealed.
+    expect(await open({ ...sealed, profileVersion: 9 })).toEqual({ ok: false, problem: 'decrypt' });
+    // Carol's profile for Bob, handed out as Alice's.
+    const carols = await carol.feed.sealProfile(bob.id, { version: 1, name: 'Carol', avatar: 0 });
+    expect(await open(carols)).toEqual({ ok: false, problem: 'decrypt' });
+    expect(await open(carols, carol.id)).toMatchObject({ ok: true, profile: { name: 'Carol' } });
+    // Alice's profile for Carol, handed to Bob: sealed to a key he does not hold.
+    const forCarol = await alice.feed.sealProfile(carol.id, ADA);
+    expect(await open(forCarol)).toEqual({ ok: false, problem: 'unknown-key' });
+    // The same with Bob's key ID written on it.
+    expect(await open({ ...forCarol!, keyId: sealed.keyId })).toEqual({
+      ok: false,
+      problem: 'decrypt',
+    });
+    // Not a profile at all.
+    const broken = [
+      null,
+      'profile',
+      {},
+      { ...sealed, ciphertext: sealed.ciphertext.slice(1) },
+      { ...sealed, ciphertext: `${sealed.ciphertext}A` },
+      { ...sealed, profileVersion: '1' },
+      { ...sealed, keyId: 'key' },
+      { ...sealed, name: 'Ada' },
+    ];
+    for (const encrypted of broken) {
+      expect(await open(encrypted), JSON.stringify(encrypted)).toEqual({
+        ok: false,
+        problem: 'malformed',
+      });
+    }
+    expect(await open(sealed)).toEqual({ ok: true, profile: ADA });
+  });
+
+  it('are passed on from the server only for friends pinned here', async () => {
+    const { alice, bob } = await pair();
+    const sealed = (await alice.feed.sealProfile(bob.id, ADA))!;
+    bob.socket.deliver({ type: 'profile', identityId: alice.id, profile: sealed });
+    bob.socket.deliver({
+      type: 'profile',
+      identityId: '00000000-0000-4000-8000-0000000000aa',
+      profile: sealed,
+    });
+    await settle();
+    expect(bob.profiles).toEqual([[alice.id, sealed]]);
   });
 });

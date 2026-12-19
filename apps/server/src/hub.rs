@@ -23,8 +23,8 @@ use crate::config::Config;
 use crate::invitations::{Invitation, Invitations};
 use crate::limits::{Action, Limits, TokenBucket};
 use crate::protocol::{
-    ClientMessage, EncryptedLocationEnvelope, FriendPermissions, PROTOCOL_VERSION, RejectCode,
-    ServerMessage,
+    ClientMessage, EncryptedLocationEnvelope, EncryptedProfile, FriendPermissions,
+    PROTOCOL_VERSION, RejectCode, ServerMessage,
 };
 
 pub type Outbox = mpsc::Sender<ServerMessage>;
@@ -63,6 +63,19 @@ pub enum LocationKeyError {
     Invalid,
     /// The key ID is in use for another certificate.
     Conflict,
+}
+
+/// Why `Hub::set_profiles` refused a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileError {
+    /// No such identity.
+    Unknown,
+    RateLimited,
+    /// More profiles than one request may carry.
+    TooMany,
+    /// A ciphertext that does not have the form of a profile, or a version that is no
+    /// number a client can hold.
+    Invalid,
 }
 
 /// A calendar day (UTC) as days since 1970-01-01. Activity is kept per day, not to the
@@ -267,6 +280,10 @@ pub struct FriendRecord {
     /// The friend's location keys that have not expired; empty unless both sides verified
     /// each other.
     pub location_keys: Vec<LocationKey>,
+    /// The friend's profile for the viewer; None unless both sides verified each other.
+    pub profile: Option<EncryptedProfile>,
+    /// The version of the viewer's profile held for this friend.
+    pub my_profile_version: Option<u64>,
 }
 
 /// Crockford's base32 alphabet: no I, L, O or U, so codes are easy to read aloud and type.
@@ -331,6 +348,8 @@ struct IdentityState {
     location_keys: Vec<LocationKey>,
     /// New location keys.
     location_key_bucket: Option<TokenBucket>,
+    /// `PUT /profiles` requests.
+    profile_bucket: Option<TokenBucket>,
 }
 
 #[derive(Default)]
@@ -354,6 +373,9 @@ struct Inner {
     permissions: HashMap<(Uuid, Uuid), Permissions>,
     /// (sender, recipient) → the held last known position.
     held: HashMap<(Uuid, Uuid), EncryptedLocationEnvelope>,
+    /// (sender, recipient) → the sender's profile, sealed for the recipient. In memory
+    /// only, like held positions (docs/CRYPTOGRAPHY.md, "Profile").
+    profiles: HashMap<(Uuid, Uuid), EncryptedProfile>,
     /// Deleted identities: ID hash → key hash (see `Tombstone`).
     tombstones: HashMap<[u8; 32], [u8; 32]>,
     /// None without a database.
@@ -433,6 +455,20 @@ fn is_base64url(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The `ciphertext` of every profile is 276 bytes (docs/CRYPTOGRAPHY.md, "Profile"): 368
+/// characters of base64url.
+const PROFILE_CIPHERTEXT_CHARS: usize = 368;
+
+/// The largest whole number a client can hold exactly (2^53 − 1).
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// Whether `profile` has the form of a profile: the server cannot tell more.
+pub fn is_profile(profile: &EncryptedProfile) -> bool {
+    profile.ciphertext.len() == PROFILE_CIPHERTEXT_CHARS
+        && is_base64url(&profile.ciphertext)
+        && profile.profile_version <= MAX_SAFE_INTEGER
 }
 
 /// Whether `ciphertext` has the form of a location envelope's: the server cannot tell more.
@@ -585,6 +621,7 @@ impl Inner {
         for (x, y) in [(a, b), (b, a)] {
             self.permissions.remove(&(x, y));
             self.verifications.remove(&(x, y));
+            self.profiles.remove(&(x, y));
         }
         self.mark_friendship(a, b);
         self.announce_changes(a, b, before);
@@ -828,6 +865,7 @@ impl Hub {
                     bucket: None,
                     location_keys: Vec::new(),
                     location_key_bucket: None,
+                    profile_bucket: None,
                 },
             );
         }
@@ -979,6 +1017,7 @@ impl Hub {
                 bucket: None,
                 location_keys: Vec::new(),
                 location_key_bucket: None,
+                profile_bucket: None,
             },
         );
         inner.mark(DirtyKey::Identity(id));
@@ -1293,6 +1332,12 @@ impl Hub {
                 Some(FriendRecord {
                     id: friend,
                     keys: state.keys?,
+                    // Kept only between friends verified in both directions.
+                    profile: inner.profiles.get(&(friend, identity)).cloned(),
+                    my_profile_version: inner
+                        .profiles
+                        .get(&(identity, friend))
+                        .map(|profile| profile.profile_version),
                     location_keys: state
                         .location_keys
                         .iter()
@@ -1378,6 +1423,59 @@ impl Hub {
             inner.send(friend, &message);
         }
         Ok(())
+    }
+
+    /// Keeps the sender's profile for each recipient who is a friend verified in both
+    /// directions, and hands it to those who are connected. A profile for anyone else is
+    /// dropped without a word, and so is one older than the one held. Returns how many
+    /// were kept. Nothing is kept unless every profile has the form of one.
+    pub fn set_profiles(
+        &self,
+        sender: Uuid,
+        profiles: Vec<(Uuid, EncryptedProfile)>,
+    ) -> Result<usize, ProfileError> {
+        let config = &self.config;
+        let mut inner = self.lock();
+        let now = Instant::now();
+        let state = inner
+            .identities
+            .get_mut(&sender)
+            .ok_or(ProfileError::Unknown)?;
+        if profiles.len() > config.max_profiles_per_request {
+            return Err(ProfileError::TooMany);
+        }
+        if !profiles.iter().all(|(_, profile)| is_profile(profile)) {
+            return Err(ProfileError::Invalid);
+        }
+        if !state
+            .profile_bucket
+            .get_or_insert_with(|| TokenBucket::full(config.profile_burst, now))
+            .take(config.profile_rate_per_second, config.profile_burst, now)
+        {
+            return Err(ProfileError::RateLimited);
+        }
+        let mut kept = 0;
+        for (recipient, profile) in profiles {
+            if inner.friendships.get(&pair(sender, recipient)) != Some(&true) {
+                continue;
+            }
+            let held = inner.profiles.get(&(sender, recipient));
+            if held.is_some_and(|held| held.profile_version > profile.profile_version) {
+                continue;
+            }
+            if held != Some(&profile) {
+                inner.send(
+                    recipient,
+                    &ServerMessage::Profile {
+                        identity_id: sender,
+                        profile: profile.clone(),
+                    },
+                );
+            }
+            inner.profiles.insert((sender, recipient), profile);
+            kept += 1;
+        }
+        Ok(kept)
     }
 
     /// The verifier compared the safety number with the friend in person.
@@ -1885,6 +1983,7 @@ impl Hub {
             online: inner.identities.values().filter(|s| s.online).count(),
             friendships: inner.friendships.len(),
             held_positions: inner.held.len(),
+            profiles: inner.profiles.len(),
             location_keys: inner
                 .identities
                 .values()
@@ -1905,6 +2004,8 @@ pub struct Status {
     pub online: usize,
     pub friendships: usize,
     pub held_positions: usize,
+    /// Profiles held, each sealed by one friend for another.
+    pub profiles: usize,
     pub location_keys: usize,
     pub open_invitations: usize,
     /// Changes not yet written to the database.
@@ -3182,5 +3283,233 @@ mod tests {
                 Some(Record::NoLocationKey(a, expired.key_id))
             )]
         );
+    }
+    fn profile(version: u64) -> EncryptedProfile {
+        EncryptedProfile {
+            profile_version: version,
+            key_id: Uuid::new_v4(),
+            ciphertext: "A".repeat(PROFILE_CIPHERTEXT_CHARS),
+        }
+    }
+
+    /// The profile that `viewer` gets from `friend`, and the version of its own that the
+    /// server holds for that friend.
+    fn profile_of(
+        hub: &Hub,
+        viewer: Uuid,
+        friend: Uuid,
+    ) -> (Option<EncryptedProfile>, Option<u64>) {
+        hub.friends(viewer)
+            .into_iter()
+            .find(|record| record.id == friend)
+            .map(|record| (record.profile, record.my_profile_version))
+            .expect("a friend")
+    }
+
+    fn profiles(messages: Vec<S>) -> Vec<(Uuid, u64)> {
+        messages
+            .into_iter()
+            .filter_map(|message| match message {
+                S::Profile {
+                    identity_id,
+                    profile,
+                } => Some((identity_id, profile.profile_version)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn profiles_reach_verified_friends_only() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob, carol, mallory) = (
+            owner(&hub, 1),
+            owner(&hub, 2),
+            owner(&hub, 3),
+            owner(&hub, 4),
+        );
+        assert!(hub.befriend(alice.id, bob.id, true));
+        // Carol is a friend by link: nobody compared keys yet.
+        assert!(hub.befriend(alice.id, carol.id, false));
+        let (mut b, mut c, mut m) = (
+            connect(&hub, bob.id),
+            connect(&hub, carol.id),
+            connect(&hub, mallory.id),
+        );
+        for device in [&mut b, &mut c, &mut m] {
+            device.drain();
+        }
+
+        let (for_bob, for_carol, for_mallory) = (profile(1), profile(1), profile(1));
+        let sent = vec![
+            (bob.id, for_bob.clone()),
+            (carol.id, for_carol),
+            (mallory.id, for_mallory),
+            (Uuid::new_v4(), profile(1)),
+        ];
+        // Kept for the verified friend alone; the answer is the same either way.
+        assert_eq!(hub.set_profiles(alice.id, sent), Ok(1));
+        assert_eq!(profiles(b.drain()), vec![(alice.id, 1)]);
+        assert!(c.drain().is_empty());
+        assert!(m.drain().is_empty());
+        assert_eq!(hub.status().profiles, 1);
+        assert_eq!(profile_of(&hub, bob.id, alice.id), (Some(for_bob), None));
+        assert_eq!(profile_of(&hub, alice.id, bob.id), (None, Some(1)));
+        assert_eq!(profile_of(&hub, carol.id, alice.id), (None, None));
+        assert_eq!(profile_of(&hub, alice.id, carol.id), (None, None));
+
+        // One side verifying is not enough; both are.
+        assert!(hub.verify_friend(alice.id, carol.id));
+        assert_eq!(
+            hub.set_profiles(alice.id, vec![(carol.id, profile(1))]),
+            Ok(0)
+        );
+        assert!(hub.verify_friend(carol.id, alice.id));
+        assert_eq!(
+            hub.set_profiles(alice.id, vec![(carol.id, profile(1))]),
+            Ok(1)
+        );
+        assert_eq!(profiles(c.drain()), vec![(alice.id, 1)]);
+    }
+
+    #[tokio::test]
+    async fn the_latest_profile_is_kept_and_an_older_one_never_replaces_it() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        let mut b = connect(&hub, bob.id);
+        b.drain();
+        let set = |profile: &EncryptedProfile| {
+            hub.set_profiles(alice.id, vec![(bob.id, profile.clone())])
+        };
+
+        let (second, third) = (profile(2), profile(3));
+        assert_eq!(set(&second), Ok(1));
+        assert_eq!(set(&third), Ok(1));
+        assert_eq!(profiles(b.drain()), vec![(alice.id, 2), (alice.id, 3)]);
+        // An older one is dropped: no message, and the newer one stays.
+        assert_eq!(set(&second), Ok(0));
+        assert!(b.drain().is_empty());
+        assert_eq!(profile_of(&hub, bob.id, alice.id).0, Some(third.clone()));
+        // The same one again is kept and not announced again.
+        assert_eq!(set(&third), Ok(1));
+        assert!(b.drain().is_empty());
+        // The same version sealed again (to a newer location key) replaces it.
+        let again = profile(3);
+        assert_eq!(set(&again), Ok(1));
+        assert_eq!(profiles(b.drain()), vec![(alice.id, 3)]);
+        assert_eq!(profile_of(&hub, bob.id, alice.id).0, Some(again));
+        assert_eq!(hub.status().profiles, 1);
+    }
+
+    #[tokio::test]
+    async fn a_profile_must_have_the_form_of_one() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        let with = |change: fn(&mut EncryptedProfile)| {
+            let mut changed = profile(1);
+            change(&mut changed);
+            // A good one first: nothing of a request is kept when one part is refused.
+            hub.set_profiles(alice.id, vec![(bob.id, profile(1)), (bob.id, changed)])
+        };
+        assert_eq!(with(|p| p.ciphertext.push('A')), Err(ProfileError::Invalid));
+        assert_eq!(
+            with(|p| {
+                p.ciphertext.pop();
+            }),
+            Err(ProfileError::Invalid)
+        );
+        assert_eq!(
+            with(|p| p.ciphertext.replace_range(0..1, "+")),
+            Err(ProfileError::Invalid)
+        );
+        assert_eq!(
+            with(|p| p.ciphertext.replace_range(0..1, "=")),
+            Err(ProfileError::Invalid)
+        );
+        assert_eq!(
+            with(|p| p.profile_version = 1 << 53),
+            Err(ProfileError::Invalid)
+        );
+        assert_eq!(hub.status().profiles, 0);
+        assert_eq!(with(|p| p.profile_version = (1 << 53) - 1), Ok(2));
+
+        assert_eq!(
+            hub.set_profiles(Uuid::new_v4(), vec![(bob.id, profile(1))]),
+            Err(ProfileError::Unknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn profile_uploads_are_limited() {
+        let config = Config::default();
+        let (burst, most) = (config.profile_burst, config.max_profiles_per_request);
+        assert_eq!((burst, most), (6.0, 64));
+        let hub = Hub::new(config);
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+
+        // Too many in one request, or malformed: refused before the limit counts it.
+        let many = |count: usize| (0..count).map(|_| (bob.id, profile(1))).collect::<Vec<_>>();
+        assert_eq!(
+            hub.set_profiles(alice.id, many(most + 1)),
+            Err(ProfileError::TooMany)
+        );
+        assert_eq!(hub.set_profiles(alice.id, many(most)), Ok(most));
+        for _ in 1..6 {
+            assert_eq!(hub.set_profiles(alice.id, many(1)), Ok(1));
+        }
+        assert_eq!(
+            hub.set_profiles(alice.id, many(1)),
+            Err(ProfileError::RateLimited)
+        );
+        // The limit is per identity.
+        assert_eq!(
+            hub.set_profiles(bob.id, vec![(alice.id, profile(1))]),
+            Ok(1)
+        );
+    }
+
+    #[tokio::test]
+    async fn profiles_go_with_the_friendship_and_with_either_identity() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob, carol) = (owner(&hub, 1), owner(&hub, 2), owner(&hub, 3));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        assert!(hub.befriend(alice.id, carol.id, true));
+        assert!(hub.befriend(bob.id, carol.id, true));
+        let both = |from: Uuid, x: Uuid, y: Uuid| {
+            hub.set_profiles(from, vec![(x, profile(1)), (y, profile(1))])
+        };
+        assert_eq!(both(alice.id, bob.id, carol.id), Ok(2));
+        assert_eq!(both(bob.id, alice.id, carol.id), Ok(2));
+        assert_eq!(both(carol.id, alice.id, bob.id), Ok(2));
+        assert_eq!(hub.status().profiles, 6);
+
+        // Unfriending: both directions of that pair.
+        assert!(hub.unfriend(alice.id, bob.id));
+        assert_eq!(hub.status().profiles, 4);
+        // Friends again: nothing of before comes back.
+        assert!(hub.befriend(alice.id, bob.id, true));
+        assert_eq!(profile_of(&hub, bob.id, alice.id), (None, None));
+        assert_eq!(profile_of(&hub, alice.id, bob.id), (None, None));
+
+        // Deleting an identity: what it sent and what was sent to it.
+        assert!(hub.delete_identity(carol.id));
+        assert_eq!(hub.status().profiles, 0);
+    }
+
+    #[tokio::test]
+    async fn profiles_are_never_written_to_the_database() {
+        let (hub, notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let _ = notify;
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        hub.take_dirty();
+        assert_eq!(
+            hub.set_profiles(alice.id, vec![(bob.id, profile(1))]),
+            Ok(1)
+        );
+        assert_eq!(hub.dirty_count(), 0);
     }
 }

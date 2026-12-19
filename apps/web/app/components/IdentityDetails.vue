@@ -8,6 +8,7 @@ const identity = useIdentity();
 const install = useInstall();
 const friendships = useFriendships();
 const sharing = useSharing();
+const profile = useProfile();
 const feed = useFeedStats();
 /** Counters of the position feed, for finding out why a friend does not show up. */
 const feedText = computed(() => {
@@ -47,6 +48,7 @@ async function deleteEverywhere() {
     if (result === 'deleted') {
       await friendships.forgetLocal();
       sharing.forget();
+      profile.forget();
       cancelDelete();
     } else {
       deleteFailed.value = result;
@@ -60,6 +62,7 @@ async function deleteEverywhere() {
 async function forgetHere() {
   await friendships.forgetLocal();
   sharing.forget();
+  profile.forget();
   await identity.forget();
   cancelDelete();
 }

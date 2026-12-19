@@ -225,6 +225,45 @@ try {
     expect(opened.ok, `Bob could not open it: ${opened.ok ? '' : opened.problem}`);
   });
 
+  await check(
+    'an encrypted profile reaches the verified friend, who opens it; nobody else gets it',
+    async () => {
+      const own = { version: 1, name: 'Synthetic client', avatar: 1 };
+      const profile = await alice.sealProfile(bob.id, own);
+      const since = [bob, carol].map((person) => person.inbox.messages.length);
+      // The second is addressed to someone who is no friend: the server must not keep it.
+      const put = await alice.friends.putProfiles([
+        { recipientId: bob.id, profile },
+        { recipientId: carol.id, profile },
+      ]);
+      expect(put.ok, `profiles: ${put.ok ? '' : put.error}`);
+      const got = await bob.inbox.waitFor(
+        (m) => m.type === 'profile' && m.identityId === alice.id,
+        TIMEOUT,
+        since[0],
+      );
+      expect(got?.type === 'profile', 'Bob was not sent the profile');
+      expect(!JSON.stringify(got).includes(own.name), 'the name is readable on the way');
+      const opened = await bob.openProfile(alice.id, got.profile);
+      expect(opened.ok, `Bob could not open it: ${opened.ok ? '' : opened.problem}`);
+      expect(
+        opened.profile.name === own.name && opened.profile.avatar === 1,
+        'the profile is not what Alice sealed',
+      );
+      const changed = await bob.openProfile(alice.id, { ...got.profile, profileVersion: 2 });
+      expect(!changed.ok && changed.problem === 'decrypt', 'a changed version was accepted');
+      // The friend list hands it out too, and tells Alice which version her friend has.
+      const [bobs, alices] = [await bob.friends.friends(), await alice.friends.friends()];
+      expect(bobs.ok && alices.ok, 'friend list');
+      const fromAlice = bobs.value.find((f) => f.identity.identityId === alice.id);
+      expect(fromAlice?.profile?.ciphertext === profile.ciphertext, 'not in the friend list');
+      const forBob = alices.value.find((f) => f.identity.identityId === bob.id);
+      expect(forBob?.myProfileVersion === 1, `myProfileVersion: ${forBob?.myProfileVersion}`);
+      const stray = await carol.inbox.waitFor((m) => m.type === 'profile', 2_000, since[1]);
+      expect(!stray, 'Carol, who is no friend, received a profile');
+    },
+  );
+
   await check('revoking sharing stops delivery at once', async () => {
     const closed: FriendPermissions = {
       shareMyLocation: false,

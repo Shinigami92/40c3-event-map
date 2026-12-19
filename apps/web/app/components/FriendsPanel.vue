@@ -71,6 +71,7 @@ const sorted = computed(() =>
       >
     </p>
     <SharingSection />
+    <ProfileSection />
     <IdentityDetails />
     <button class="privacy" @click="privacy.show">What the server and friends can see</button>
   </section>

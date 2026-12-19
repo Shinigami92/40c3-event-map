@@ -43,7 +43,7 @@ What to check and what to do while Event Map runs at the event (SPEC.md §19). T
   docker compose logs --since 10m relay | grep '"message":"status"'
   ```
 
-  `connections`, `online`, `identities`, `friendships`, `location_keys`, `held_positions`, `open_invitations` and `pending_writes` are counts only. `location_keys` is about one or two per identity that used the app in the last 13 hours; zero while people are connected means that no device could upload its key. `pending_writes` above zero for more than a minute means the database is not taking writes.
+  `connections`, `online`, `identities`, `friendships`, `location_keys`, `profiles`, `held_positions`, `open_invitations` and `pending_writes` are counts only. `location_keys` is about one or two per identity that used the app in the last 13 hours; zero while people are connected means that no device could upload its key. `profiles` counts encrypted display names, one per friend of each person who set one; it starts at zero after a restart and fills again as people open the app. `pending_writes` above zero for more than a minute means the database is not taking writes.
 
 - **Resources:** `docker stats` on both hosts; `df -h` for the PostgreSQL volume and the logs (Docker keeps at most 5 × 10 MB per container).
 - **Smoke test** once a day, and after every deployment or restart.

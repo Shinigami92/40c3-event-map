@@ -2,6 +2,7 @@ import {
   IndexedDbLocationKeyStore,
   IndexedDbReplayStore,
   LocationFeed,
+  ProfileSync,
   type FeedFriend,
   type FeedStats,
   type FriendEntry,
@@ -54,9 +55,12 @@ export function useLocationFeed(options: {
   const identity = useIdentity();
   const friendships = useFriendships();
   const sharing = useSharing();
+  const profile = useProfile();
   const online = useOnline();
 
   let feed: LocationFeed | null = null;
+  /** Display names and avatars, in both directions (docs/CRYPTOGRAPHY.md, "Profile"). */
+  let profileSync: ProfileSync | null = null;
   let wire: VenueWire | null = null;
   let approximate: Approximator | null = null;
   /** The identity the feed was built for. */
@@ -180,8 +184,17 @@ export function useLocationFeed(options: {
         // The server's copy of the sharing switch differs: make it match this device's.
         if (code === 'notSharing') void sharing.load();
       },
+      onProfile: (friendId, encrypted) => void profileSync?.accept(friendId, encrypted),
     });
     feed = built;
+    profileSync = new ProfileSync({
+      seal: (friendId, own) => built.sealProfile(friendId, own),
+      open: (friendId, encrypted) => built.openProfile(friendId, encrypted),
+      upload: (profiles) => friendships.client.putProfiles(profiles),
+      save: (friendId, theirs) => friendships.saveProfile(friendId, theirs),
+      own: () => profile.own.value,
+      replaceOwn: profile.replace,
+    });
     await built.setFriends(feedFriends());
     if (feed !== built) return;
     void built.uploadKey();
@@ -192,6 +205,7 @@ export function useLocationFeed(options: {
   async function close(keep: boolean) {
     const closing = feed;
     feed = null;
+    profileSync = null;
     builtFor = null;
     stats.value = null;
     options.friends.setConnection(null);
@@ -217,10 +231,18 @@ export function useLocationFeed(options: {
       options.friends.setFriends(profiles());
       await feed?.setFriends(feedFriends());
       connectIfWanted();
+      syncProfiles();
     },
     { immediate: true },
   );
   watch(online, connectIfWanted);
+  watch(profile.own, syncProfiles);
+
+  /** Opens what friends sent, and sends the own profile to those who do not have it. */
+  function syncProfiles() {
+    if (identity.state.value !== 'signed-in') return;
+    void profileSync?.sync(friendships.entries.value);
+  }
 
   function retainUntil(now: number): number | null {
     switch (sharing.retention.value) {

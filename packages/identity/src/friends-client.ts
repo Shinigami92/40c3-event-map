@@ -2,6 +2,8 @@ import type {
   FriendInfo,
   FriendPermissions,
   LocationKeyCertificate,
+  ProfileFor,
+  PutProfiles,
   SharingState,
   CreateInvitation,
   InvitationCreated,
@@ -119,6 +121,14 @@ export class FriendsClient {
    */
   uploadLocationKey(certificate: LocationKeyCertificate) {
     return this.#request<void>('PUT', '/location-keys', certificate);
+  }
+
+  /**
+   * This identity's profile, sealed once for each friend it goes to (docs/CRYPTOGRAPHY.md,
+   * "Profile"). The server keeps it only for friends verified in both directions.
+   */
+  putProfiles(profiles: ProfileFor[]) {
+    return this.#request<void>('PUT', '/profiles', { profiles } satisfies PutProfiles);
   }
 
   remove(friendId: string) {

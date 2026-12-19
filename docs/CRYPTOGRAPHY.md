@@ -2,7 +2,7 @@
 
 The design to review: identities and keys, sign-in, friend connections, and end-to-end encrypted positions and profiles (SPEC.md §9–§12). Server and web hardening that is not cryptography (rate limits, connection limits, security headers, release checks) is in [HARDENING.md](HARDENING.md).
 
-**Status: the design is independently reviewed; the code for end-to-end encrypted positions is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys and location envelopes were built. Nobody but their author has reviewed that code yet. Profiles and revocation are designed, not built. The project must not be described as audited or fully secure.
+**Status: the design is independently reviewed; the code for end-to-end encrypted positions and profiles is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys, location envelopes and profiles were built. Nobody but their author has reviewed that code yet. Revocation and the app lock are designed, not built. The project must not be described as audited or fully secure.
 
 ## How to review
 
@@ -13,8 +13,9 @@ The design to review: identities and keys, sign-in, friend connections, and end-
   - what the device does with them: `packages/identity/src/location-keys.ts` (own and friends' keys), `replay.ts` (the replay rule), `location-sharing.ts` (who gets what, the recipient's checks in order) and `location-feed.ts` (the session with the server);
   - the app's side: `apps/web/app/composables/useLocationFeed.ts`, and `packages/positioning/src/wire.ts` for the units of the payload;
   - the server: `apps/server/src/location_keys.rs` (certificates), and the relay's envelope checks in `hub.rs`;
-  - vectors `hpke`, `locationKey`, `location` and `locationNegative` in `v1.json`, checked by `packages/crypto/src/e2ee.test.ts` and by `apps/server/tests/vectors.rs`, which opens the envelope with another HPKE implementation (the `hpke` crate).
-- **Not built** (marked **(not built)**): profiles, revocation, app lock. These should be reviewed before they are written.
+  - vectors `hpke`, `locationKey`, `location` and `locationNegative` in `v1.json`, checked by `packages/crypto/src/e2ee.test.ts` and by `apps/server/tests/vectors.rs`, which opens the envelope with another HPKE implementation (the `hpke` crate);
+  - profiles: `packages/crypto/src/profile.ts` (payload, header, sealing, the validation of names), `packages/identity/src/profile-sharing.ts` (the version rule, who gets a profile, the recipient's checks in order), `apps/server/src/profiles.rs` and `set_profiles` in `hub.rs`; in the app `useProfile.ts` and `ProfileSection.vue`; vectors `profile` and `profileNegative`, checked by `profile.test.ts` and by `vectors.rs` with the `hpke` crate.
+- **Not built** (marked **(not built)**): revocation, app lock. These should be reviewed before they are written.
 - **Not for 40C3** (marked so): client state and device linking. One device per identity (decided 2026-12-19, following the independent review); the design stays for later.
 - The questions a review should answer are in "Review checklist" at the end. Remaining open questions are in "Open questions".
 
@@ -97,7 +98,7 @@ Pinning the fingerprint pins the ID and both public keys. It is shown in the fri
 ### Storage on the device
 
 - Private keys are in IndexedDB: the Ed25519 pair as Web Crypto `CryptoKey` objects, the X25519 pair and every location key as the private key's JWK, imported again on load. Safari on iOS reads X25519 `CryptoKey`s back from IndexedDB as `null` (iOS 18.7), which would lose the identity. Never in `localStorage`, logs or error reports, never sent to the server.
-- Pinned friends, their verification state, the local names the user gave them and the user's sharing settings for each friend are in IndexedDB too. The global sharing switch and the retention are in `localStorage`: the server learns both anyway.
+- Pinned friends, their verification state, the local names the user gave them, the user's sharing settings for each friend and the friend's profile are in IndexedDB too. The global sharing switch and the retention are in `localStorage`: the server learns both anyway. The user's own display name and avatar are in `localStorage` as well.
 - **The private signing key is not extractable (decided 2026-12-19, following the review).** Nothing copies it now that there is no device linking. A script that runs in the page (an injected script or a malicious build) can use it while it runs, but cannot export it to use later, offline and unnoticed. This is about scripts only: the browser keeps the key in its own files, which an image of the phone gives up. Identities created while the key was extractable are converted once when the app loads them: the same key is imported again as non-extractable, and the stored record is replaced only once the new one reads back and signs; otherwise the old one is written back. The browser may keep the old copy in its files until it reclaims the space. The identity's X25519 key stays extractable as a JWK (the iOS bug above); without client state it is used for nothing but its place in the bundle.
 - **App lock (optional, not built).** With a passphrase, the extractable private keys (X25519) are wrapped with a key derived from it (PBKDF2-SHA-256, at least 600,000 iterations; `wrapKey` with AES-KW and the keys as PKCS #8), and the local names and settings are encrypted with it. The signing key cannot be wrapped, because `wrapKey` exports it: an imaged phone gives it up even while the app is locked, and with it the thief can sign in as the user and certify a location key of their own, which lets them read friends' positions from then on until the identity is revoked. AES-KW takes only multiples of 8 bytes: an Ed25519 or X25519 key as PKCS #8 is 48 bytes, a JWK is whatever its JSON comes to. It must be a passphrase and not a PIN, because the iterations do not protect six digits on an imaged phone (a GPU tries all of them in minutes); the app refuses short and digits-only input, with a minimum that is not decided yet. While the app is locked, an imaged phone then gives up the signing key, but not the names, the settings or the location keys of past periods.
 
@@ -396,15 +397,15 @@ Further limitations:
 
 A review should cover at least:
 
-1. The HPKE suite and modes, and the `info` and AAD bindings. In code since 2026-12-19: `hpke.ts`, `location.ts`.
+1. The HPKE suite and modes, and the `info` and AAD bindings. In code since 2026-12-19: `hpke.ts`, `location.ts`, `profile.ts`.
 2. The encodings and context strings: no ambiguity, no cross-purpose signatures or hashes.
 3. Sign-in, challenge lifetime, sessions and CSRF.
 4. The invitation flows: neither the QR flow nor the safety number can be bypassed by a malicious server, and the commitments bind the bundle as strongly as the fingerprint.
-5. Replay and ordering on client and server. The client's rule is in code since 2026-12-19: `replay.ts`, with the order of the recipient's checks in `location-sharing.ts`.
+5. Replay and ordering on client and server. The client's rule is in code since 2026-12-19: `replay.ts`, with the order of the recipient's checks in `location-sharing.ts`. For profiles the rule is the version counter: `openFriendProfile` and `caughtUp` in `profile-sharing.ts`, `set_profiles` in `hub.rs`.
 6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
 7. Location keys (in code since 2026-12-19: `location-key.ts`, `location-keys.ts`, `location_keys.rs`), and the client-state merge (not for 40C3).
-8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove. In code since 2026-12-19: `sealLocation` and `openLocation` in `location.ts`.
-9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location` and `locationNegative`.
+8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove. In code since 2026-12-19: `sealLocation` and `openLocation` in `location.ts`, `sealProfile` and `openProfile` in `profile.ts`.
+9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location`, `locationNegative`, `profile` and `profileNegative`.
 
 ## Review log
 

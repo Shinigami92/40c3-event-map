@@ -1,6 +1,7 @@
 import type { IdentityKeys, LocationPayload, VenueFrame } from '@event-map/crypto';
 import {
   RelayClient,
+  type EncryptedProfile,
   type LocationKeyCertificate,
   type RejectCode,
   type RelayState,
@@ -16,6 +17,12 @@ import {
   type ReceiveProblem,
   type SharingFriend,
 } from './location-sharing.ts';
+import {
+  openFriendProfile,
+  sealOwnProfile,
+  type OpenedProfile,
+  type OwnProfile,
+} from './profile-sharing.ts';
 import { ReplayGuard, type ReplayStore } from './replay.ts';
 
 /*
@@ -79,6 +86,8 @@ export interface LocationFeedOptions {
   onKeysWanted?: () => void;
   /** The server refused something this device sent. */
   onRejected?: (code: RejectCode) => void;
+  /** The server passed on a profile of a friend pinned here: open it with `openProfile`. */
+  onProfile?: (friendId: string, profile: EncryptedProfile) => void;
   now?: () => number;
   random?: () => number;
 }
@@ -235,6 +244,34 @@ export class LocationFeed {
     return { sent, withoutKey: sealed.withoutKey };
   }
 
+  /**
+   * This user's profile, sealed for one friend. Null unless both sides compared the safety
+   * number and the friend has a location key in use.
+   */
+  async sealProfile(friendId: string, profile: OwnProfile): Promise<EncryptedProfile | null> {
+    const friend = this.#active(friendId);
+    const identity = friend && verifiedIdentity(friend.pin);
+    const key = identity && this.#friendKeys.current(identity, this.#now());
+    if (!identity || !key) return null;
+    return sealOwnProfile({ identity: this.#options.identity, friend: identity, key, profile });
+  }
+
+  /**
+   * What the server handed out as a friend's profile, checked and opened
+   * (`openFriendProfile`). The friend must be pinned here and verified by this user.
+   */
+  async openProfile(friendId: string, encrypted: unknown): Promise<OpenedProfile> {
+    const friend = this.#friends.get(friendId);
+    if (!friend) return { ok: false, problem: 'unknown-sender' };
+    return openFriendProfile({
+      identity: this.#options.identity,
+      pin: friend.pin,
+      keys: this.#own,
+      encrypted,
+      now: this.#now(),
+    });
+  }
+
   async #handle(message: ServerMessage): Promise<void> {
     switch (message.type) {
       case 'welcome':
@@ -277,6 +314,11 @@ export class LocationFeed {
         if (identity) await this.#friendKeys.offer(identity, message.certificate, this.#now());
         break;
       }
+      case 'profile':
+        if (this.#friends.has(message.identityId)) {
+          this.#options.onProfile?.(message.identityId, message.profile);
+        }
+        break;
       case 'rejected':
         this.stats.rejected[message.code] = (this.stats.rejected[message.code] ?? 0) + 1;
         this.#options.onRejected?.(message.code);

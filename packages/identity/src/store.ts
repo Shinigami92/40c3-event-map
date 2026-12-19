@@ -16,6 +16,16 @@ export interface StoredIdentity extends IdentityKeys {
   registered: boolean;
 }
 
+/** A friend's own display name and avatar, as their profile said (docs/CRYPTOGRAPHY.md,
+ * "Profile"). `name` is empty when they set none. */
+export interface FriendDisplay {
+  /** The profile's version: only a higher one replaces it. */
+  version: number;
+  name: string;
+  /** 0 for none, or the number of a preset symbol. */
+  avatar: number;
+}
+
 /** A friend's keys as this device saw and accepted them (docs/CRYPTOGRAPHY.md). */
 export interface PinnedFriend {
   identityId: string;
@@ -34,6 +44,9 @@ export interface PinnedFriend {
   permissions?: FriendPermissions;
   /** The server confirmed `permissions`. */
   permissionsSynced?: boolean;
+  /** The friend's profile with the highest version this device accepted
+   * (`profile-sharing.ts`). */
+  profile?: FriendDisplay;
 }
 
 export interface IdentityStore {

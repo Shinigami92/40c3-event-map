@@ -1,4 +1,5 @@
 import type { EncryptedLocationEnvelope } from './generated/EncryptedLocationEnvelope.ts';
+import type { EncryptedProfile } from './generated/EncryptedProfile.ts';
 import type { LocationKeyCertificate } from './generated/LocationKeyCertificate.ts';
 import type { RejectCode } from './generated/RejectCode.ts';
 import type { ServerMessage } from './generated/ServerMessage.ts';
@@ -100,6 +101,28 @@ export function parseLocationKeyCertificate(value: unknown): LocationKeyCertific
   return { keyId, notAfter, publicKey, signature };
 }
 
+/** A profile's ciphertext is 276 bytes (docs/CRYPTOGRAPHY.md, "Profile"), in base64url. */
+export const PROFILE_CIPHERTEXT_CHARS = 368;
+
+/**
+ * A sealed profile as the server hands it out (in `GET /friends` and the `profile`
+ * message), or null. Only the form is checked here: whether it is the friend's is decided
+ * by opening it with the pinned signing key.
+ */
+export function parseEncryptedProfile(value: unknown): EncryptedProfile | null {
+  if (!isObject(value) || !hasKeys(value, ['profileVersion', 'keyId', 'ciphertext'])) return null;
+  const { profileVersion, keyId, ciphertext } = value;
+  if (
+    !isUint(profileVersion) ||
+    !isUuid(keyId) ||
+    !isBase64url(ciphertext) ||
+    ciphertext.length !== PROFILE_CIPHERTEXT_CHARS
+  ) {
+    return null;
+  }
+  return { profileVersion, keyId, ciphertext };
+}
+
 /**
  * Parses one WebSocket text frame from the server. Returns null for anything that is not a
  * well-formed message of this protocol version; callers ignore those.
@@ -170,6 +193,14 @@ export function parseServerMessage(text: string): ServerMessage | null {
       }
       if (!certificate) return null;
       return { type: 'locationKey', identityId, certificate };
+    }
+    case 'profile': {
+      const { identityId } = value;
+      const profile = parseEncryptedProfile(value.profile);
+      if (!hasKeys(value, ['type', 'identityId', 'profile']) || !isUuid(identityId) || !profile) {
+        return null;
+      }
+      return { type: 'profile', identityId, profile };
     }
     case 'rejected': {
       const { code, sequence } = value;

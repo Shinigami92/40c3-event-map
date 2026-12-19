@@ -1,6 +1,6 @@
 import type { FriendInfo } from '@event-map/protocol';
 import { describe, expect, it } from 'vitest';
-import { reconcile } from './friendship.ts';
+import { DEFAULT_FRIEND_NAME, reconcile } from './friendship.ts';
 import type { PinnedFriend } from './store.ts';
 
 const pin = (id: string, verified: boolean, addedAt = 0): PinnedFriend => ({
@@ -16,6 +16,8 @@ const server = (id: string, verifiedByThem: boolean, signingKey = `sign-${id}`):
   verifiedByMe: false,
   verifiedByThem,
   locationKeys: [],
+  profile: null,
+  myProfileVersion: null,
   permissions: {
     shareMyLocation: true,
     allowViewingTheirLocation: true,
@@ -55,5 +57,59 @@ describe('reconcile', () => {
       fritz: 'pending',
       gus: 'ended',
     });
+  });
+});
+
+describe('names in the friend list', () => {
+  const named = (id: string, name: string, display?: string, avatar = 0): PinnedFriend => ({
+    ...pin(id, true),
+    name,
+    ...(display === undefined ? {} : { profile: { version: 1, name: display, avatar } }),
+  });
+  const list = (pins: PinnedFriend[]) =>
+    Object.fromEntries(
+      reconcile(
+        pins.map((p) => server(p.identityId, true)),
+        pins,
+        0,
+      ).map((entry) => [entry.identityId, entry]),
+    );
+
+  it("puts the user's own name for a friend first, then the friend's display name", () => {
+    const entries = list([
+      named('a', 'Anna from work', 'Ann', 4),
+      named('b', DEFAULT_FRIEND_NAME, 'Ben', 2),
+      named('c', DEFAULT_FRIEND_NAME),
+      // A profile that takes the name back.
+      named('d', DEFAULT_FRIEND_NAME, ''),
+    ]);
+    expect(entries['a']).toMatchObject({ name: 'Anna from work', displayName: 'Ann', avatar: 4 });
+    expect(entries['b']).toMatchObject({ name: 'Ben', displayName: 'Ben', avatar: 2 });
+    expect(entries['c']).toMatchObject({ name: 'Friend', displayName: null, avatar: 0 });
+    expect(entries['d']).toMatchObject({ name: 'Friend', displayName: null });
+    expect(Object.values(entries).some((entry) => entry.sharedName)).toBe(false);
+  });
+
+  it("warns when a friend's display name is another friend's name too", () => {
+    const shared = (pins: PinnedFriend[]) =>
+      Object.values(list(pins))
+        .filter((entry) => entry.sharedName)
+        .map((entry) => entry.identityId)
+        .sort();
+    // Two display names, written differently.
+    expect(
+      shared([named('a', 'x', 'Ada'), named('b', 'y', 'ADA '.trim()), named('c', 'z')]),
+    ).toEqual(['a', 'b']);
+    expect(shared([named('a', 'x', 'Ada'), named('b', 'y', 'a d a')])).toEqual(['a', 'b']);
+    // A display name that is the name the user gave someone else.
+    expect(shared([named('a', 'Ada'), named('b', 'y', 'ada')])).toEqual(['a', 'b']);
+    // The user's own names for two friends are the user's business.
+    expect(shared([named('a', 'Ada'), named('b', 'Ada')])).toEqual([]);
+    // A friend whose display name is the name the user gave them.
+    expect(shared([named('a', 'Ada', 'Ada'), named('b', 'Ben', 'Ben')])).toEqual([]);
+    // "Friend" is no name the user gave.
+    expect(shared([named('a', DEFAULT_FRIEND_NAME), named('b', 'y', 'Friend')])).toEqual([]);
+    // Nobody is warned about a name taken back.
+    expect(shared([named('a', 'x', ''), named('b', 'y', '')])).toEqual([]);
   });
 });

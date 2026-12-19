@@ -1,15 +1,16 @@
 //! The shared test vectors of the end-to-end encryption
-//! (`packages/crypto/test-vectors/v1.json`, docs/CRYPTOGRAPHY.md "Location keys" and
-//! "Location envelope"), checked with other implementations than the client's: the server's
+//! (`packages/crypto/test-vectors/v1.json`, docs/CRYPTOGRAPHY.md "Location keys",
+//! "Location envelope" and "Profile"), checked with other implementations than the client's: the server's
 //! certificate code, `ed25519-dalek`, and the `hpke` crate. The server never opens an
-//! envelope; the `hpke` crate is a dependency of this test only.
+//! envelope or a profile; the `hpke` crate is a dependency of this test only.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
 use event_map_server::auth::{identity_bundle, verify};
-use event_map_server::hub::{IdentityKeys, LocationKey};
+use event_map_server::hub::{IdentityKeys, LocationKey, is_profile};
 use event_map_server::location_keys::{self, certificate_bytes, is_low_order};
+use event_map_server::protocol::EncryptedProfile;
 use hpke::aead::AesGcm128;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
@@ -205,6 +206,10 @@ fn payload(vector: &Value) -> Vec<u8> {
 }
 
 fn open(seed: &[u8], ciphertext: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    open_with(b"event-map/location/v1", seed, ciphertext, aad)
+}
+
+fn open_with(info: &[u8], seed: &[u8], ciphertext: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
     let private = <Kem as hpke::Kem>::PrivateKey::from_bytes(seed).ok()?;
     let (enc, sealed) = ciphertext.split_at_checked(32)?;
     let enc = <Kem as hpke::Kem>::EncappedKey::from_bytes(enc).ok()?;
@@ -212,7 +217,7 @@ fn open(seed: &[u8], ciphertext: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
         &OpModeR::Base,
         &private,
         &enc,
-        b"event-map/location/v1",
+        info,
         sealed,
         aad,
     )
@@ -287,5 +292,114 @@ fn negative_envelopes_fail_for_the_reason_they_name() {
         }
         assert_eq!(expect, "payload", "{description}");
         assert_ne!(payload, expected_payload, "{description}");
+    }
+}
+
+/// The profile header as docs/CRYPTOGRAPHY.md defines it, written again here.
+fn profile_header(vector: &Value, sender: &Identity, recipient: &Identity) -> Vec<u8> {
+    [
+        b"event-map/profile/v1\0".as_slice(),
+        uuid(&vector["senderId"]).as_bytes(),
+        uuid(&vector["recipientId"]).as_bytes(),
+        &vector["profileVersion"].as_u64().unwrap().to_be_bytes(),
+        uuid(&vector["keyId"]).as_bytes(),
+        &fingerprint(sender),
+        &fingerprint(recipient),
+    ]
+    .concat()
+}
+
+/// The profile payload as docs/CRYPTOGRAPHY.md defines it, written again here.
+fn profile_payload(vector: &Value) -> Vec<u8> {
+    let name = text(&vector["profile"]["name"]).as_bytes();
+    let avatar = u16::try_from(vector["profile"]["avatar"].as_u64().unwrap()).unwrap();
+    let mut bytes = vec![1u8];
+    bytes.extend(avatar.to_be_bytes());
+    bytes.push(u8::try_from(name.len()).unwrap());
+    bytes.extend(name);
+    bytes.resize(164, 0);
+    bytes
+}
+
+fn open_profile(seed: &[u8], ciphertext: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    open_with(b"event-map/profile/v1", seed, ciphertext, aad)
+}
+
+#[test]
+fn the_profile_opens_with_another_implementation() {
+    let vectors = vectors();
+    let (alice, bob) = (identity(&vectors["alice"]), identity(&vectors["bob"]));
+    let vector = &vectors["profile"];
+    let seed = hex(&vectors["locationKey"]["seed"]);
+
+    let header = profile_header(vector, &alice, &bob);
+    assert_eq!(header.len(), 141);
+    assert_eq!(header, hex(&vector["header"]));
+    let payload = profile_payload(vector);
+    assert_eq!(payload, hex(&vector["payloadBytes"]));
+
+    let ciphertext = b64(&vector["ciphertext"]);
+    assert_eq!(ciphertext.len(), 276);
+    let plaintext =
+        open_profile(&seed, &ciphertext, &header).expect("opens with the header as AAD");
+    let (sealed_payload, signature) = plaintext.split_at(164);
+    assert_eq!(sealed_payload, payload);
+    assert_eq!(signature, b64(&vector["signature"]));
+    let signature: [u8; 64] = signature.try_into().unwrap();
+    let signed = [header.clone(), payload].concat();
+    assert!(verify(&alice.keys.signing, &signed, &signature));
+    assert!(!verify(&bob.keys.signing, &signed, &signature));
+
+    // Bound to the header, and not an envelope: neither other data nor the other context.
+    let mut other = header.clone();
+    other[60] ^= 1;
+    assert!(open_profile(&seed, &ciphertext, &other).is_none());
+    assert!(open(&seed, &ciphertext, &header).is_none());
+
+    // The wire form is what the relay takes, and it takes no other length.
+    let mut wire = EncryptedProfile {
+        profile_version: vector["profileVersion"].as_u64().unwrap(),
+        key_id: uuid(&vector["keyId"]),
+        ciphertext: text(&vector["ciphertext"]).to_owned(),
+    };
+    assert_eq!(wire.ciphertext.len(), 368);
+    assert!(is_profile(&wire));
+    wire.ciphertext.push('A');
+    assert!(!is_profile(&wire));
+}
+
+/// The negative profiles are refused by a recipient for the reason they name; here the
+/// same reasons are found with the other implementations.
+#[test]
+fn negative_profiles_fail_for_the_reason_they_name() {
+    let vectors = vectors();
+    let (alice, bob) = (identity(&vectors["alice"]), identity(&vectors["bob"]));
+    let vector = &vectors["profile"];
+    let seed = hex(&vectors["locationKey"]["seed"]);
+    let header = profile_header(vector, &alice, &bob);
+    let cases = vectors["profileNegative"]["profiles"].as_array().unwrap();
+    assert!(cases.len() >= 6);
+    for case in cases {
+        let description = &case["description"];
+        let ciphertext = b64(&case["ciphertext"]);
+        let expect = text(&case["expect"]);
+        if expect == "length" {
+            assert_ne!(ciphertext.len(), 276, "{description}");
+            continue;
+        }
+        assert_eq!(ciphertext.len(), 276, "{description}");
+        let Some(plaintext) = open_profile(&seed, &ciphertext, &header) else {
+            assert_eq!(expect, "decrypt", "{description}");
+            continue;
+        };
+        let (payload, signature) = plaintext.split_at(164);
+        let signature: [u8; 64] = signature.try_into().unwrap();
+        let signed = [header.as_slice(), payload].concat();
+        if !verify(&alice.keys.signing, &signed, &signature) {
+            assert_eq!(expect, "signature", "{description}");
+            continue;
+        }
+        assert_eq!(expect, "content", "{description}");
+        assert_ne!(payload, profile_payload(vector), "{description}");
     }
 }

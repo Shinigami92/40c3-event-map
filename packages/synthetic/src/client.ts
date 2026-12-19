@@ -17,9 +17,13 @@ import {
   MemoryReplayStore,
   OwnLocationKeys,
   ReplayGuard,
+  openFriendProfile,
   parseLink,
   pinnedIdentity,
+  sealOwnProfile,
   type LocationFix,
+  type OpenedProfile,
+  type OwnProfile,
   type PinnedFriend,
   type Received,
   type ScannedLink,
@@ -27,6 +31,7 @@ import {
 import {
   RelayClient,
   type EncryptedLocationEnvelope,
+  type EncryptedProfile,
   type FriendPermissions,
   type ServerMessage,
   type WebSocketLike,
@@ -307,6 +312,30 @@ export class SyntheticPerson {
     const [envelope] = sealed.envelopes;
     if (!envelope) throw new Error('no valid location key for the friend');
     return envelope;
+  }
+
+  /** A profile for a verified friend, sealed as the app seals the user's own. */
+  async sealProfile(recipient: string, profile: OwnProfile): Promise<EncryptedProfile> {
+    const pin = this.#pinned.get(recipient);
+    if (!pin) throw new Error('not a pinned friend: call loadFriendKeys first');
+    const friend = pinnedIdentity(pin);
+    const key = this.#friendKeys.current(friend, Date.now());
+    if (!key) throw new Error('no valid location key for the friend');
+    return sealOwnProfile({ identity: this.#keys, friend, key, profile });
+  }
+
+  /** Opens what the server handed out as a friend's profile, with every check the app
+   * makes. */
+  async openProfile(sender: string, encrypted: unknown): Promise<OpenedProfile> {
+    const pin = this.#pinned.get(sender);
+    if (!pin) return { ok: false, problem: 'unknown-sender' };
+    return openFriendProfile({
+      identity: this.#keys,
+      pin,
+      keys: this.#own,
+      encrypted,
+      now: Date.now(),
+    });
   }
 
   /** Opens an envelope with every check the app makes. */

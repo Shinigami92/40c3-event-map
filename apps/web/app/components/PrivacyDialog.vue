@@ -44,10 +44,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </p>
 
       <ul class="short">
-        <li>No account: no email, phone number, password or name.</li>
+        <li>No account: no email, phone number or password. A name only if you set one.</li>
         <li>
           The server knows a random ID per person, their public keys, who is friends with whom and
-          the sharing settings. Never your name, or the names you give friends.
+          the sharing settings. It cannot read your name for friends, and never gets the names you
+          give friends.
         </li>
         <li>Map, routes and schedule work on your device. No analytics, no trackers.</li>
         <li>There is no recovery, and you can delete your identity at any time.</li>
@@ -70,8 +71,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             one cannot be shown again. Not the position.
           </li>
           <li>
-            Your friends: their keys, the names you gave them and your sharing settings for them.
+            Your friends: their keys, the names you gave them, the name and symbol they set for
+            themselves, and your sharing settings for them.
           </li>
+          <li>The name and symbol you set for friends, if any.</li>
           <li>Your current position, only until the tab closes (at most 2 hours). No history.</li>
           <li>Step counting and compass readings: in memory only, never stored or sent.</li>
           <li>Settings such as step-free routes.</li>
@@ -106,8 +109,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             as long as you chose.
           </li>
           <li>
-            Never: names, contact data, IP addresses, positions it could read, or a location
-            history.
+            In memory only, if you set a name or symbol for friends: one encrypted copy per verified
+            friend, which only that friend can open. All copies are the same size, whatever the
+            name. Gone when the friendship ends or the server restarts; your device then sends it
+            again.
+          </li>
+          <li>
+            Never: names it could read, contact data, IP addresses, positions it could read, or a
+            location history.
           </li>
         </ul>
         <p>
@@ -199,8 +208,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <strong>The app's code.</strong> This is a website: whoever controls the code your browser
           loads (the operator, the host, or someone who broke into them) could ship a version that
           reads your keys. Strict browser security settings already let the app run only its own
-          scripts, which blocks injected ones. <em>Planned:</em> separate hosting, published
-          checksums of each release, and keys that change every 12 hours.
+          scripts, which blocks injected ones. The keys that positions are encrypted to change every
+          12 hours, so a key read once does not open what comes later. <em>Planned:</em> separate
+          hosting and published checksums of each release.
         </p>
         <p>
           <strong>A stolen or seized phone.</strong> Whoever has it unlocked gets your keys, your

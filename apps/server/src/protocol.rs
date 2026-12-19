@@ -108,6 +108,12 @@ pub enum ServerMessage {
         identity_id: Uuid,
         certificate: LocationKeyCertificate,
     },
+    /// A verified friend set or changed the profile they send you.
+    #[serde(rename_all = "camelCase")]
+    Profile {
+        identity_id: Uuid,
+        profile: EncryptedProfile,
+    },
     /// A message or envelope of yours was refused. Authorization failures are never
     /// reported: they would tell the sender a recipient's private settings.
     #[serde(rename_all = "camelCase")]
@@ -295,6 +301,44 @@ pub struct FriendInfo {
     pub permissions: FriendPermissions,
     /// The friend's current location keys; empty unless both sides verified each other.
     pub location_keys: Vec<LocationKeyCertificate>,
+    /// The friend's profile for the viewer, if they set one; never unless both sides
+    /// verified each other.
+    pub profile: Option<EncryptedProfile>,
+    /// The version of the viewer's own profile that the server holds for this friend, so
+    /// that the viewer's app knows when to send it (again).
+    #[ts(type = "number | null")]
+    pub my_profile_version: Option<u64>,
+}
+
+/// A display name and avatar, sealed by one friend for another (docs/CRYPTOGRAPHY.md,
+/// "Profile"). The server cannot read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct EncryptedProfile {
+    /// The sender's counter of changes; the recipient keeps the highest it has seen.
+    #[ts(type = "number")]
+    pub profile_version: u64,
+    /// The recipient's location key that the profile is sealed to.
+    pub key_id: Uuid,
+    /// 276 bytes, base64url: the same length for every profile.
+    pub ciphertext: String,
+}
+
+/// `PUT /profiles`: the sender's profile, sealed once for each friend it goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct PutProfiles {
+    pub profiles: Vec<ProfileFor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct ProfileFor {
+    pub recipient_id: Uuid,
+    pub profile: EncryptedProfile,
 }
 
 // ------------------------------------------------------------------------ permissions

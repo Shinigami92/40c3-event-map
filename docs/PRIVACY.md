@@ -14,15 +14,15 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 
 ## Status
 
-| Part                                                       | Status                                                   |
-| ---------------------------------------------------------- | -------------------------------------------------------- |
-| Map, routing, your own position, schedule                  | Built; all on your device                                |
-| Identity, sign-in, friends by QR code, link or code        | Built                                                    |
-| Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server    |
-| Positions between friends (end-to-end encrypted)           | Built; the design is reviewed, the code not yet          |
-| Display name and avatar for friends (end-to-end encrypted) | Not yet                                                  |
-| Linked devices                                             | Not at 40C3: one device per identity                     |
-| Deployment                                                 | Not yet; this document will name the host when it exists |
+| Part                                                       | Status                                                    |
+| ---------------------------------------------------------- | --------------------------------------------------------- |
+| Map, routing, your own position, schedule                  | Built; all on your device                                 |
+| Identity, sign-in, friends by QR code, link or code        | Built                                                     |
+| Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server     |
+| Positions between friends (end-to-end encrypted)           | Built; the design is reviewed, the code not yet           |
+| Display name and avatar for friends (end-to-end encrypted) | Built; optional. The design is reviewed, the code not yet |
+| Linked devices                                             | Not at 40C3: one device per identity                      |
+| Deployment                                                 | Not yet; this document will name the host when it exists  |
 
 Sections below say "planned" for what describes the design rather than the running code.
 
@@ -32,6 +32,8 @@ Sections below say "planned" for what describes the design rather than the runni
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------- |
 | Your identity: ID, private and public keys                                                                                                | IndexedDB                                       | Until you delete it, or the browser deletes it                |
 | Your friends: their ID, public keys, the name you gave them, whether you verified them, your sharing settings for them                    | IndexedDB                                       | Until you remove them or delete your identity                 |
+| The name and symbol a friend set for themselves, if they did                                                                              | IndexedDB, with that friend                     | Until you remove them or delete your identity                 |
+| The name and symbol you set for your friends, if you did                                                                                  | `localStorage`                                  | Until you delete your identity                                |
 | The keys your friends encrypt positions to: a new one every 12 hours                                                                      | IndexedDB                                       | 7 days after a key ran out, or until you delete your identity |
 | For each friend, the time and number of the last position accepted from them (not the position), so that an old one cannot be shown again | IndexedDB                                       | Until you remove them or delete your identity                 |
 | Your friends' positions                                                                                                                   | Memory only                                     | While the app is open                                         |
@@ -57,7 +59,7 @@ With a database (PostgreSQL), the server keeps these kinds of record:
 - **Location key**: the public half of a key your friends encrypt positions to, with the time it runs out and your signature. Your device makes a new one every 12 hours while you use the app; each runs out after 13 hours and is deleted then, and with your identity. The server gives them to friends who verified you and whom you verified. They show the server and those friends roughly when you had the app open.
 - **Deleted identity**: a hash of its ID and a hash of its ID with its public signing key, so that nobody else can register that ID again. It does not reveal the ID: it can only confirm one that is already known.
 
-So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names, contact data, IP addresses, positions or location history.
+So the server knows **who is friends with whom**, by random ID, and how each of them chose to share. It does not store names it could read, contact data, IP addresses, positions or location history.
 
 Your sharing settings are decided on your device and kept there. The server gets a copy so that it can enforce them, but the app never takes them from the server: if the server's copy differs, the app sends your settings again and warns you. So a value from the server can never make you share more, or more precisely, than you chose. Settings from an older version of the app, which were kept only on the server, are taken over once, and only as far as the defaults allow.
 
@@ -96,7 +98,18 @@ Sharing is set separately in each direction. A friend sees your position only wh
 
 Friends see your position, its accuracy, the floor and how old it is, or only the room or area when you chose "approximate" for them. They also see whether you set it by hand, by walking from there, or from your phone's location, and whether you set it more than 30 minutes ago. They never see your history. When you stop sharing, revoke a friend, or remove them, the server stops relaying at once, deletes what it held, and tells their app to forget your position.
 
-You see the same about friends who share with you. Your friends see the ID and keys of your identity, never a name, unless you tell them one (planned: a display name you choose, sent end-to-end encrypted, and only to friends whose keys you checked in person).
+You see the same about friends who share with you. Your friends see the ID and keys of your identity, never a name, unless you set one.
+
+## Your name for friends
+
+You can set a display name and pick one of 16 symbols (Friends → "Your name for friends"). Both are optional, and nothing else needs them.
+
+- Your device encrypts them separately for each friend, and only for friends where both of you verified each other's keys. The server cannot read them. Every encrypted copy has the same size, so its size does not show how long your name is.
+- The server keeps the latest copy per friend in memory, so that a friend who opens the app later gets it. It is gone when the friendship ends, when you delete your identity, and when the server restarts; your device then sends it again.
+- The server sees that you set or changed a name or symbol, when, and for which friends. It does not see what.
+- When you take the name back, your friends' devices drop it too, the next time they are online.
+- A friend who gave you a name of their own keeps seeing that one; yours is shown with your details in their list.
+- A display name is only what a friend says about themselves. The app shows a warning when two of your friends carry names that look alike, and never shows a name from someone whose key you did not check.
 
 A friend's position is what their phone reports. Someone could send a false position about themselves, for example to get you to a certain place. The app checks that it is a valid place on the map, but cannot check that it is true.
 

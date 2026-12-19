@@ -204,6 +204,8 @@ async fn list(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {
                 .iter()
                 .map(crate::location_keys::to_wire)
                 .collect(),
+            profile: friend.profile,
+            my_profile_version: friend.my_profile_version,
         })
         .collect();
     Json(friends).into_response()

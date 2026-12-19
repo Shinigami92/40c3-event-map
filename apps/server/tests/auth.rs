@@ -1090,3 +1090,82 @@ fn the_location_key_notice_carries_the_certificate() {
         })
     );
 }
+
+#[tokio::test]
+async fn profiles_are_uploaded_and_handed_to_verified_friends() {
+    let (hub, app) = app();
+    let (alice, bob, carol) = (Identity::new(60), Identity::new(61), Identity::new(62));
+    let a: &'static str = signed_in(&app, &alice).await.leak();
+    let b: &'static str = signed_in(&app, &bob).await.leak();
+    let c: &'static str = signed_in(&app, &carol).await.leak();
+    assert!(hub.befriend(alice.id, bob.id, true));
+    assert!(hub.befriend(alice.id, carol.id, false));
+    let profile = |version: u64| {
+        json!({
+            "profileVersion": version,
+            "keyId": Uuid::new_v4(),
+            "ciphertext": "A".repeat(368),
+        })
+    };
+    let for_bob = profile(1);
+    let body = json!({ "profiles": [
+        { "recipientId": bob.id, "profile": for_bob },
+        { "recipientId": carol.id, "profile": profile(1) },
+    ] });
+
+    // Needs a session and the CSRF header.
+    let anonymous = call(&app, "PUT", "/profiles", Some(body.clone()), true).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let cross_site = call_with(
+        &app,
+        "PUT",
+        "/profiles",
+        Some(body.clone()),
+        false,
+        ORIGIN,
+        Some(a),
+    )
+    .await;
+    assert_eq!(cross_site.status, StatusCode::FORBIDDEN);
+
+    let put = as_user(&app, a, "PUT", "/profiles", Some(body)).await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+
+    // Bob and Alice verified each other: he gets exactly what she uploaded for him.
+    let friends = as_user(&app, b, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["profile"], for_bob);
+    assert_eq!(friends[0]["myProfileVersion"], Value::Null);
+    // Carol and Alice did not: nothing was kept for her.
+    let friends = as_user(&app, c, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["profile"], Value::Null);
+    // Alice sees which version the server holds for whom, and nothing of Bob's yet.
+    let friends = as_user(&app, a, "GET", "/friends", None).await.body;
+    let entry = |id: Uuid| {
+        friends
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["identity"]["identityId"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(entry(bob.id)["myProfileVersion"], json!(1));
+    assert_eq!(entry(bob.id)["profile"], Value::Null);
+    assert_eq!(entry(carol.id)["myProfileVersion"], Value::Null);
+
+    // Malformed: a ciphertext of another length, a field too many, no list.
+    let mut long = profile(2);
+    long["ciphertext"] = json!("A".repeat(369));
+    let refused = [
+        json!({ "profiles": [{ "recipientId": bob.id, "profile": long }] }),
+        json!({ "profiles": [{ "recipientId": bob.id, "profile": profile(2), "name": "Ada" }] }),
+        json!({ "profiles": [{ "recipientId": bob.id, "profile": { "name": "Ada" } }] }),
+        json!({ "recipientId": bob.id, "profile": profile(2) }),
+    ];
+    for body in refused {
+        let answer = as_user(&app, a, "PUT", "/profiles", Some(body.clone())).await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let friends = as_user(&app, b, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["profile"], for_bob);
+}

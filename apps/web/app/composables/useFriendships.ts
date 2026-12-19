@@ -9,6 +9,7 @@ import {
   reconcile,
   serialQueue,
   syncPermissions,
+  type FriendDisplay,
   type FriendEntry,
 } from '@event-map/identity';
 
@@ -122,6 +123,21 @@ function setup() {
     });
   }
 
+  /**
+   * Keeps a friend's profile, which this device opened and validated, with their pin. Only
+   * for a friend this user verified, and only a newer one than the one kept.
+   */
+  function saveProfile(identityId: string, profile: FriendDisplay) {
+    return serial(async () => {
+      const pin = (await pins.all()).find((p) => p.identityId === identityId);
+      if (!pin?.verified || profile.version <= (pin.profile?.version ?? 0)) return false;
+      await pins.save({ ...pin, profile });
+      // Shown at once, without asking the server again.
+      if (last) entries.value = reconcile(last, await pins.all(), Date.now());
+      return true;
+    });
+  }
+
   function remove(entry: FriendEntry) {
     return serial(async () => {
       if (entry.server) await client.remove(entry.identityId);
@@ -151,6 +167,7 @@ function setup() {
     details,
     markVerified,
     setPermissions,
+    saveProfile,
     remove,
     forgetLocal,
   };

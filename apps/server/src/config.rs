@@ -101,6 +101,11 @@ pub struct Config {
     /// New location keys per second per identity, with bursts up to `location_key_burst`.
     pub location_key_rate_per_second: f64,
     pub location_key_burst: f64,
+    /// Profiles in one `PUT /profiles`: one per friend.
+    pub max_profiles_per_request: usize,
+    /// `PUT /profiles` requests per second per identity, with bursts up to `profile_burst`.
+    pub profile_rate_per_second: f64,
+    pub profile_burst: f64,
     /// Messages per second per connection, with bursts up to `rate_burst`.
     pub rate_per_second: f64,
     pub rate_burst: f64,
@@ -182,6 +187,10 @@ impl Default for Config {
             // A device makes one every 12 hours.
             location_key_rate_per_second: 1.0 / 3600.0,
             location_key_burst: 4.0,
+            max_profiles_per_request: 64,
+            // A change of name or avatar, and the upload for a friend who was just verified.
+            profile_rate_per_second: 1.0 / 60.0,
+            profile_burst: 6.0,
             rate_per_second: 10.0,
             rate_burst: 20.0,
             identity_rate_per_second: 20.0,

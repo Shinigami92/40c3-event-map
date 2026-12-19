@@ -33,6 +33,8 @@ const server = (id: string, permissions: FriendPermissions): FriendInfo => ({
   verifiedByMe: true,
   verifiedByThem: true,
   locationKeys: [],
+  profile: null,
+  myProfileVersion: null,
   permissions,
 });
 

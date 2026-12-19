@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIntervalFn } from '@vueuse/core';
-import type { FriendEntry, FriendStatus } from '@event-map/identity';
+import { avatarSymbol, type FriendEntry, type FriendStatus } from '@event-map/identity';
 import type { FriendView } from '@event-map/positioning';
 import type { FriendPermissions } from '@event-map/protocol';
 
@@ -116,7 +116,13 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               v-if="viewOf(entry)"
               class="swatch"
               :style="{ background: hexColor(viewOf(entry)!.profile.color) }"
-            />{{ entry.name }}
+            /><span v-if="avatarSymbol(entry.avatar)" class="avatar" aria-hidden="true">{{
+              avatarSymbol(entry.avatar)
+            }}</span
+            >{{ entry.name }}
+            <span v-if="entry.sharedName" class="warn" title="Another friend has this name too"
+              >⚠</span
+            >
           </span>
           <span v-if="viewOf(entry)" class="status where" :class="viewOf(entry)!.status">
             {{ friendStatusText(viewOf(entry)!, { levelName, time }) }}
@@ -124,6 +130,13 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
           <span v-else class="status" :class="entry.status">{{ labels[entry.status] }}</span>
         </button>
         <div v-if="open === entry.identityId" class="details">
+          <p v-if="entry.displayName && entry.displayName !== entry.name" class="muted">
+            Calls themselves “{{ entry.displayName }}”.
+          </p>
+          <p v-if="entry.sharedName" class="warn">
+            Another friend in your list has this name too. A name is only what a friend says about
+            themselves: when in doubt, compare the key fingerprint below with them.
+          </p>
           <p v-if="entry.status === 'key-changed'" class="danger">
             The server reports a different key for {{ entry.name }} than the one you checked. Do not
             trust it: meet them and connect again.
@@ -289,6 +302,9 @@ ul {
 }
 .status.where {
   text-align: right;
+}
+.avatar {
+  margin-right: 0.3rem;
 }
 .swatch {
   display: inline-block;
