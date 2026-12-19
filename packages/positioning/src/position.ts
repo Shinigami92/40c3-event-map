@@ -26,6 +26,11 @@ export interface Position {
   fixedAt?: number;
   /** Reduced on the sender's device to a room, area or grid cell (SPEC.md §11). */
   approximate?: boolean;
+  /**
+   * A friend's position that their device marked as possibly outdated when it sent it. Its
+   * `timestamp` is the time of sending, so it cannot say how old the fix is.
+   */
+  outdated?: boolean;
 }
 
 export type PositionListener = (position: Position | null) => void;
@@ -59,9 +64,10 @@ export function fixAgeMinutes(position: Position, now: number): number {
 
 export function isPossiblyOutdated(position: Position, now: number): boolean {
   return (
-    (position.source === 'manual' ||
+    position.outdated === true ||
+    ((position.source === 'manual' ||
       position.source === 'location' ||
       position.source === 'steps') &&
-    fixAgeMinutes(position, now) >= MANUAL_REVIEW_AFTER_MINUTES
+      fixAgeMinutes(position, now) >= MANUAL_REVIEW_AFTER_MINUTES)
   );
 }
