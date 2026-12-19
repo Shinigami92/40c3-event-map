@@ -30,6 +30,30 @@ const SMALL_ORDER = [
   'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
 ];
 
+const p = 2n ** 255n - 19n;
+
+function power(base: bigint, exponent: bigint): bigint {
+  let result = 1n;
+  while (exponent > 0n) {
+    if (exponent & 1n) result = (result * base) % p;
+    base = (base * base) % p;
+    exponent >>= 1n;
+  }
+  return result;
+}
+
+/**
+ * Whether some x satisfies -x² + y² = 1 + d·x²·y², that is x² = (y² - 1) / (d·y² + 1) is a
+ * square mod p (Euler's criterion). Web Crypto imports keys that are not on the curve in
+ * every engine tested (Node 26), so this cannot be left to it.
+ */
+function onCurve(y: bigint): boolean {
+  const d = (p - 121665n) * power(121666n, p - 2n);
+  const y2 = (y * y) % p;
+  const x2 = ((y2 - 1n + p) * power((d * y2 + 1n) % p, p - 2n)) % p;
+  return x2 === 0n || power(x2, (p - 1n) / 2n) === 1n;
+}
+
 /** a < b for 32-byte little-endian numbers. */
 function less(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 31; i >= 0; i--) {
@@ -39,8 +63,8 @@ function less(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * Whether 32 bytes are a canonical encoding (y < p) of a point that is not of small order.
- * It does not check that y is on the curve; Web Crypto refuses such keys.
+ * Whether 32 bytes are a canonical encoding (y < p) of a point on the curve that is not of
+ * small order: what `ed25519-dalek` accepts as a key or `R` in `verify_strict`.
  */
 export function strictPoint(encoding: Uint8Array): boolean {
   if (encoding.length !== 32) return false;
@@ -48,7 +72,10 @@ export function strictPoint(encoding: Uint8Array): boolean {
   y[31]! &= 0x7f;
   if (!less(y, P)) return false;
   const hex = Array.from(y, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return !SMALL_ORDER.includes(hex);
+  if (SMALL_ORDER.includes(hex)) return false;
+  let value = 0n;
+  for (let i = 31; i >= 0; i--) value = (value << 8n) | BigInt(y[i]!);
+  return onCurve(value);
 }
 
 /** Whether a signature is strictly well-formed: R a strict point, S < L. */

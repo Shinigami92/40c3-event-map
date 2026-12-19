@@ -36,6 +36,12 @@ const errors: Record<number, ApiError> = {
   429: 'rate-limited',
 };
 
+/** What the invitation flow needs, so tests can stand in for the server. */
+export type FriendsApi = Pick<
+  FriendsClient,
+  'createInvitation' | 'redeem' | 'invitation' | 'confirm' | 'cancel' | 'friends' | 'verify'
+>;
+
 export class FriendsClient {
   readonly #base: string;
   readonly #fetch: typeof fetch;

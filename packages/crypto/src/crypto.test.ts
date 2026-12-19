@@ -128,6 +128,18 @@ describe('strict Ed25519 (docs/CRYPTOGRAPHY.md, "Signature verification")', () =
     expect(strictPoint(fromBase64url(vectors.alice['signingKey']!))).toBe(true);
   });
 
+  it('refuses points that are not on the curve, which Web Crypto imports', async () => {
+    const y = (value: number) => Uint8Array.from({ length: 32 }, (_, i) => (i ? 0 : value));
+    // (y² - 1) / (d·y² + 1) is not a square for these y, a square for the others.
+    for (const value of [2, 7, 8, 11, 12, 13, 17])
+      expect(strictPoint(y(value)), `${value}`).toBe(false);
+    for (const value of [3, 4, 5, 6, 9, 10]) expect(strictPoint(y(value)), `${value}`).toBe(true);
+    for (let i = 0; i < 20; i++) {
+      const { signingKey } = await publicIdentity(await generateIdentity());
+      expect(strictPoint(signingKey)).toBe(true);
+    }
+  });
+
   it('accepts real signatures and refuses S ≥ L', async () => {
     const real = fromBase64url(vectors.auth['loginSignature']!);
     expect(strictSignature(real)).toBe(true);
@@ -140,7 +152,8 @@ describe('strict Ed25519 (docs/CRYPTOGRAPHY.md, "Signature verification")', () =
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     expect(JSON.parse(output.toString())).toEqual({ smallOrderEncodings, cases });
-  });
+    // The generator does its curve arithmetic in BigInt: 4–7 s on an 8-core machine.
+  }, 30_000);
 });
 
 describe('identities', () => {

@@ -4,8 +4,10 @@ import {
   fromBase64url,
   invitationCommitment,
   responseCommitment,
+  buffer,
   sha256,
   strictPoint,
+  uuidBytes,
   type PublicIdentity,
 } from '@event-map/crypto';
 import type {
@@ -14,7 +16,7 @@ import type {
   InvitationState,
   PublicIdentityBundle,
 } from '@event-map/protocol';
-import type { ApiError, FriendsClient } from './friends-client.ts';
+import type { ApiError, FriendsApi } from './friends-client.ts';
 import { invitationLink, responseLink, type ScannedLink } from './invite-links.ts';
 import { DEFAULT_PERMISSIONS, devicePermissions } from './sharing.ts';
 import type { PinnedFriend, PinStore } from './store.ts';
@@ -28,16 +30,49 @@ import type { PinnedFriend, PinStore } from './store.ts';
  * is a warning, never silently accepted.
  */
 
+export function isUuid(text: string): boolean {
+  try {
+    uuidBytes(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function decodeBundle(bundle: PublicIdentityBundle): PublicIdentity | null {
   try {
     const signingKey = fromBase64url(bundle.signingKey);
     const encryptionKey = fromBase64url(bundle.encryptionKey);
-    // A small-order signing key verifies any signature: never pin one. The server refuses
-    // them at registration, so this only matters if it is bypassed.
-    if (!strictPoint(signingKey) || encryptionKey.length !== 32) return null;
+    // A small-order or off-curve signing key: never pin one. The server refuses them at
+    // registration, so this only matters if it is bypassed.
+    if (!isUuid(bundle.identityId) || !strictPoint(signingKey) || encryptionKey.length !== 32) {
+      return null;
+    }
     return { identityId: bundle.identityId, signingKey, encryptionKey };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether the encryption key is one to encrypt to: Web Crypto imports it, and an agreement
+ * with it gives no all-zero secret (RFC 7748 §6.1), which every low-order point gives.
+ */
+export async function usableEncryptionKey(key: Uint8Array): Promise<boolean> {
+  try {
+    const own = await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
+    const theirs = await crypto.subtle.importKey('raw', buffer(key), { name: 'X25519' }, false, []);
+    const secret = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'X25519', public: theirs },
+        (own as CryptoKeyPair).privateKey,
+        256,
+      ),
+    );
+    return secret.some((byte) => byte !== 0);
+  } catch {
+    // Web Crypto refuses the all-zero result (Node, and as specified).
+    return false;
   }
 }
 
@@ -186,7 +221,7 @@ const failure = (error: ApiError): FlowFailure =>
 
 export class InvitationFlow {
   state: FlowState = { step: 'idle' };
-  readonly #client: FriendsClient;
+  readonly #client: FriendsApi;
   readonly #pins: PinStore;
   readonly #me: Me;
   readonly #origin: string;
@@ -196,7 +231,7 @@ export class InvitationFlow {
   #previous: PinnedFriend | null = null;
 
   constructor(options: {
-    client: FriendsClient;
+    client: FriendsApi;
     pins: PinStore;
     me: Me;
     origin: string;
@@ -247,8 +282,21 @@ export class InvitationFlow {
     role: 'inviter' | 'invitee',
     expected: { token: string; commitment: Uint8Array } | null,
   ): Promise<FlowState> {
+    // What the server returns is checked before anything is computed from it or pinned.
     const identity = state.peer && decodeBundle(state.peer);
-    if (!identity) return this.#fail('invalid');
+    const own =
+      identity !== null &&
+      (identity.identityId === this.#me.identity.identityId ||
+        sameBytes(identity.signingKey, this.#me.identity.signingKey));
+    if (
+      !identity ||
+      !isUuid(state.invitationId) ||
+      own ||
+      !(await usableEncryptionKey(identity.encryptionKey))
+    ) {
+      if (isUuid(state.invitationId)) await this.#client.cancel(state.invitationId);
+      return this.#fail('invalid');
+    }
     const peer = { identity, fingerprint: await fingerprint(identity) };
     if (
       expected &&
@@ -312,19 +360,39 @@ export class InvitationFlow {
     return this.#joined(result.value, 'invitee', null);
   }
 
-  /** The inviter scanned the invitee's response code. */
+  /**
+   * The inviter scanned the invitee's response code. Only the inviter: the invitee's keys
+   * come with the response, and an invitee checking it against the server's bundle would
+   * verify whatever the server sent (review of 2026-12-19, C1).
+   */
   async scanResponse(link: ScannedLink): Promise<FlowState> {
     if (this.state.step === 'inviting') await this.poll();
     const state = this.state;
     if (link.kind !== 'response' || !('invitationId' in state)) return state;
-    if (link.invitationId !== state.invitationId || state.step === 'inviting') {
-      return this.#fail('wrong-response');
-    }
+    if (state.step === 'inviting') return this.#fail('wrong-response');
+    if (state.role !== 'inviter') return state;
+    if (link.invitationId !== state.invitationId) return this.#fail('wrong-response');
     const expected = await responseCommitment(state.invitationId, state.peer.identity);
     if (!sameBytes(link.commitment, expected)) {
       await this.#client.cancel(state.invitationId);
       return this.#fail('fingerprint-mismatch');
     }
+    if (state.step === 'waiting' && !state.verified) return this.#verifyAfterConfirm(state);
+    return this.#set({ ...state, verified: true });
+  }
+
+  /**
+   * Scanned after this side confirmed: the pin and the server learn it too, so the tick on
+   * screen and the stored verification agree.
+   */
+  async #verifyAfterConfirm(state: Extract<FlowState, { role: unknown }>): Promise<FlowState> {
+    const id = state.peer.identity.identityId;
+    const pin = (await this.#pins.all()).find((p) => p.identityId === id);
+    if (pin) await this.#pins.save({ ...pin, verified: true });
+    // Confirming again records the verification while the friend has not confirmed; once
+    // they have, the friendship exists and is verified like by a safety number.
+    const result = await this.#client.confirm(state.invitationId, true);
+    if (result.ok && result.value.completed) await this.#client.verify(id);
     return this.#set({ ...state, verified: true });
   }
 
@@ -377,7 +445,14 @@ export class InvitationFlow {
     }
     const current = result.value;
     if (state.step === 'inviting') {
-      return current.peer ? this.#joined(current, 'inviter', null) : state;
+      if (!current.peer) return state;
+      // The answer must be about this invitation: a response code binds the invitation ID
+      // this side created, not one the server names (C2).
+      if (current.invitationId !== state.invitationId) {
+        await this.#client.cancel(state.invitationId);
+        return this.#fail('invalid');
+      }
+      return this.#joined(current, 'inviter', null);
     }
     if (state.step === 'waiting' && current.completed) {
       const pin = (await this.#pins.all()).find(
