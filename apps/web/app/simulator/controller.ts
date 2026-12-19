@@ -65,7 +65,8 @@ export interface SimulatorController {
 export function createSimulatorController(options: {
   model: VenueModel;
   nav: NavGrid;
-  store: FriendStore;
+  /** The app's friend store, as far as the simulator feeds it. */
+  store: Pick<FriendStore, 'apply' | 'setFriends' | 'stats' | 'resetStats'>;
   /** Where simulated time starts (the app's event clock). */
   startTime: () => number;
   /** This device's simulated connection, or null when no simulation runs. */

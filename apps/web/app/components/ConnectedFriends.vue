@@ -1,13 +1,26 @@
 <script setup lang="ts">
 import { useIntervalFn } from '@vueuse/core';
 import type { FriendEntry, FriendStatus } from '@event-map/identity';
+import type { FriendView } from '@event-map/positioning';
 import type { FriendPermissions } from '@event-map/protocol';
 
 /*
  * Friends connected through invitations, with their verification status, fingerprint and
- * safety number (SPEC.md §10, "Key verification" and "Friendship management").
+ * safety number (SPEC.md §10, "Key verification" and "Friendship management"). A verified
+ * friend's row says where they are, as far as they share it.
  */
+const props = defineProps<{
+  /** The friends with their positions, as the map shows them. */
+  friends: FriendView[];
+  levelName: (levelId: string) => string;
+  time: (at: number) => string;
+}>();
+defineEmits<{ select: [id: string] }>();
 const friendships = useFriendships();
+const views = computed(() => new Map(props.friends.map((f) => [f.profile.id, f])));
+/** The friend as the map shows them, once both sides verified. */
+const viewOf = (entry: FriendEntry) =>
+  entry.status === 'verified' ? (views.value.get(entry.identityId) ?? null) : null;
 const open = ref<string | null>(null);
 const details = shallowRef<{ fingerprint: string; safetyNumber: string[] } | null>(null);
 const removing = ref(false);
@@ -98,8 +111,17 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
     <ul ref="list">
       <li v-for="entry in friendships.entries.value" :key="entry.identityId">
         <button class="row" :aria-expanded="open === entry.identityId" @click="toggle(entry)">
-          <span class="name">{{ entry.name }}</span>
-          <span class="status" :class="entry.status">{{ labels[entry.status] }}</span>
+          <span class="name">
+            <i
+              v-if="viewOf(entry)"
+              class="swatch"
+              :style="{ background: hexColor(viewOf(entry)!.profile.color) }"
+            />{{ entry.name }}
+          </span>
+          <span v-if="viewOf(entry)" class="status where" :class="viewOf(entry)!.status">
+            {{ friendStatusText(viewOf(entry)!, { levelName, time }) }}
+          </span>
+          <span v-else class="status" :class="entry.status">{{ labels[entry.status] }}</span>
         </button>
         <div v-if="open === entry.identityId" class="details">
           <p v-if="entry.status === 'key-changed'" class="danger">
@@ -111,6 +133,16 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             development server restarted. Invite them again.
           </p>
           <template v-else-if="details">
+            <template v-if="entry.status === 'verified'">
+              <p class="ok">✓ Verified: you both compared your keys.</p>
+              <button
+                v-if="viewOf(entry)?.position && viewOf(entry)?.status !== 'hidden'"
+                class="ui-button"
+                @click="$emit('select', entry.identityId)"
+              >
+                Show on map
+              </button>
+            </template>
             <template
               v-if="entry.status === 'unverified' || entry.status === 'awaiting-their-check'"
             >
@@ -179,8 +211,11 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               Saved on this device. The server could not be reached; it is updated when it can be.
             </p>
           </fieldset>
-          <p class="muted small">
-            No positions are shared yet: that needs the reviewed encryption.
+          <p
+            v-if="entry.status !== 'verified' && entry.status !== 'key-changed'"
+            class="muted small"
+          >
+            No positions are exchanged until both of you compared the safety number.
           </p>
           <button v-if="!removing" class="ui-link danger" @click="removing = true">
             {{ entry.server ? 'Remove friend…' : 'Remove from this device' }}
@@ -247,8 +282,20 @@ ul {
   font-size: var(--text-sm);
   opacity: 0.85;
 }
-.status.verified {
+.status.verified,
+.status.where.live,
+.ok {
   color: var(--color-ok);
+}
+.status.where {
+  text-align: right;
+}
+.swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
 }
 .status.unverified,
 .status.awaiting-their-check,

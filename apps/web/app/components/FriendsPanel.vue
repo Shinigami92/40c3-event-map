@@ -20,10 +20,13 @@ const hasIdentity = computed(
 const simulated = __SIMULATOR__;
 
 const order = { live: 0, 'last-known': 1, hidden: 2 } as const;
+// Real friends have their row with the connected friends; this lists the simulated ones.
 const sorted = computed(() =>
-  [...props.friends].sort(
-    (a, b) => order[a.status] - order[b.status] || a.profile.name.localeCompare(b.profile.name),
-  ),
+  props.friends
+    .filter((friend) => friend.profile.simulated)
+    .sort(
+      (a, b) => order[a.status] - order[b.status] || a.profile.name.localeCompare(b.profile.name),
+    ),
 );
 </script>
 
@@ -41,8 +44,13 @@ const sorted = computed(() =>
     </p>
     <!-- One list: the friends connected by invitation, then those with a position on the map. -->
     <div v-if="friends.length || connected.length" class="people">
-      <ConnectedFriends />
-      <ul>
+      <ConnectedFriends
+        :friends="friends"
+        :level-name="levelName"
+        :time="time"
+        @select="(id) => $emit('select', id)"
+      />
+      <ul v-if="sorted.length">
         <li v-for="friend in sorted" :key="friend.profile.id">
           <button :class="friend.status" @click="$emit('select', friend.profile.id)">
             <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />

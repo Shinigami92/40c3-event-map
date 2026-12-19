@@ -430,6 +430,16 @@ const trackingNote = ref<string | null>(null);
 // ---------------------------------------------------------------------------- friends
 
 const friends = useFriends();
+// Positions of verified friends, end to end encrypted, for signed-in users.
+useLocationFeed({
+  friends,
+  model,
+  position: own.position,
+  eventEnd: () => {
+    const end = Date.parse(schedule.value?.days.at(-1)?.end ?? '');
+    return Number.isNaN(end) ? null : end;
+  },
+});
 const friendsPanelOpen = ref(false);
 const selectedFriendId = ref<string | null>(null);
 const selectedFriend = computed(
@@ -1048,9 +1058,9 @@ async function openSimulator() {
     simulator.value = createSimulatorController({
       model: venue,
       nav: navigationGrid(venue),
-      store: friends.store,
+      store: friends.simulator,
       startTime: () => clock.now.value,
-      onConnection: (state) => friends.setConnection(state),
+      onConnection: (state) => friends.simulator.setConnection(state),
     });
     friends.setClock(() => simulator.value?.now() ?? Date.now());
   }

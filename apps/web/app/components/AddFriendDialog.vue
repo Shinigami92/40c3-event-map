@@ -291,8 +291,8 @@ const failures: Record<FlowFailure, string> = {
           positions can be shared.
         </p>
         <p class="muted small">
-          Sharing positions with friends needs the end-to-end encryption, which comes after the
-          security review.
+          Verified friends see each other on the map while both share. Positions are encrypted on
+          your devices; the server passes them on and cannot read them.
         </p>
         <button class="ui-button primary" @click="emit('close')">Done</button>
       </template>

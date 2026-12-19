@@ -8,6 +8,23 @@ const identity = useIdentity();
 const install = useInstall();
 const friendships = useFriendships();
 const sharing = useSharing();
+const feed = useFeedStats();
+/** Counters of the position feed, for finding out why a friend does not show up. */
+const feedText = computed(() => {
+  const stats = feed.value;
+  if (!stats) return null;
+  const list = (counts: Record<string, number | undefined>) =>
+    Object.entries(counts)
+      .map(([reason, count]) => `${reason} ${count}`)
+      .join(', ');
+  const refused = list(stats.refused);
+  const rejected = list(stats.rejected);
+  return (
+    `sent ${stats.sent}, received ${stats.received}` +
+    (refused ? `, not accepted: ${refused}` : '') +
+    (rejected ? `, refused by the server: ${rejected}` : '')
+  );
+});
 
 const exists = computed(
   () => !['loading', 'creating', 'unsupported', 'none'].includes(identity.state.value),
@@ -69,6 +86,10 @@ async function forgetHere() {
       </p>
       <p class="muted small">Your key fingerprint</p>
       <p class="fingerprint">{{ identity.fingerprint.value }}</p>
+      <template v-if="feedText">
+        <p class="muted small">Positions since the app was opened</p>
+        <p class="small">{{ feedText }}</p>
+      </template>
       <div v-if="!deleting" class="danger-zone">
         <button class="link danger" @click="deleting = true">
           Delete identity from this device…

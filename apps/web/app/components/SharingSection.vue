@@ -72,9 +72,9 @@ const retentions: { value: Retention; label: string }[] = [
       </select>
     </label>
     <p class="muted">
-      No positions are sent to real friends yet: that needs the end-to-end encryption, which waits
-      for its security review. These settings are kept on this device; the server gets a copy so
-      that stopping and the settings per friend take effect there too.
+      Your position goes only to friends you verified, encrypted on this device for each of them,
+      and only while this app is open. These settings are kept on this device; the server gets a
+      copy so that stopping and the settings per friend take effect there too.
     </p>
   </section>
 </template>

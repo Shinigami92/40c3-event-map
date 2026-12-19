@@ -22,6 +22,12 @@ defineEmits<{ route: []; show: [] }>();
     <p v-if="friend.status === 'last-known'" class="note">
       This is where {{ friend.profile.name }} was, not where they are now.
     </p>
+    <p v-if="friend.status !== 'hidden' && friend.position?.outdated" class="note">
+      {{ friend.profile.name }} set this position a while ago and may have moved since.
+    </p>
+    <p v-if="friend.status !== 'hidden' && !friend.profile.simulated" class="claim">
+      As reported by {{ friend.profile.name }}’s device. The app cannot check it.
+    </p>
     <div v-if="friend.status !== 'hidden'" class="actions">
       <button class="route" @click="$emit('route')">➜ Route to {{ friend.profile.name }}</button>
       <button @click="$emit('show')">Show on map</button>
@@ -57,6 +63,10 @@ p {
 }
 .status {
   opacity: 0.85;
+}
+.claim {
+  font-size: var(--text-sm);
+  opacity: 0.65;
 }
 .near {
   opacity: 0.7;

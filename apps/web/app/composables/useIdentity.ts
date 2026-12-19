@@ -116,6 +116,8 @@ function setup() {
     identityId: computed(() => identityId.value),
     fingerprint: computed(() => fingerprintText.value),
     me: computed(() => me.value),
+    /** The keys on this device, for signing and decrypting here. They are never sent. */
+    keys: () => manager.load(),
     createError: computed(() => createError.value),
     retry: connect,
     recover,

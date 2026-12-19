@@ -13,8 +13,8 @@ import {
 
 /*
  * Friends connected through invitations (SPEC.md §10): the server's list checked against
- * the keys pinned on this device. No positions are exchanged with them yet: that needs the
- * end-to-end encryption, which waits for the review of docs/CRYPTOGRAPHY.md.
+ * the keys pinned on this device. Positions are exchanged with those verified on both
+ * sides, end to end encrypted (`useLocationFeed`).
  *
  * The sharing settings per friend are kept with the pinned keys and decided here; the
  * server's copy is only made to match (docs/CRYPTOGRAPHY.md, "Sharing settings live on the

@@ -2,12 +2,19 @@
 
 The design to review: identities and keys, sign-in, friend connections, and end-to-end encrypted positions and profiles (SPEC.md §9–§12). Server and web hardening that is not cryptography (rate limits, connection limits, security headers, release checks) is in [HARDENING.md](HARDENING.md).
 
-**Status: the built parts are independently reviewed; the end-to-end encryption is designed, not built.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). The code for location keys, envelopes and profiles does not exist yet. The project must not be described as audited or fully secure.
+**Status: the design is independently reviewed; the code for end-to-end encrypted positions is built and not yet reviewed.** SPEC.md §12 requires a review by someone other than the implementer before location sharing is enabled for real users. leisefuxX reviewed the built code at `e5959e3` (2026-12-19) and approved the design below for 40C3; the findings are worked in (see "Review log"). Since then the signing key became non-extractable (`4609edc`), the envelope signature moved inside the sealed part, and location keys and location envelopes were built. Nobody but their author has reviewed that code yet. Profiles and revocation are designed, not built. The project must not be described as audited or fully secure.
 
 ## How to review
 
-- **Built** (code and shared test vectors exist): identity creation, sign-in, invitations with commitments, safety numbers, strict Ed25519 checks. Code: `packages/crypto` (client), `packages/identity` (flows), `apps/server/src/auth.rs` and `friends.rs` (server); vectors in `packages/crypto/test-vectors/v1.json`, checked on both sides.
-- **Not built** (marked **(not built)**): location keys, location envelopes, profiles, revocation, app lock. These should be reviewed before they are written.
+- **Built, and reviewed at `e5959e3`:** identity creation, sign-in, invitations with commitments, safety numbers, strict Ed25519 checks. Code: `packages/crypto` (client), `packages/identity` (flows), `apps/server/src/auth.rs` and `friends.rs` (server); vectors in `packages/crypto/test-vectors/v1.json`, checked on both sides.
+- **Built since, not reviewed:**
+  - the non-extractable signing key (`4609edc`): `packages/identity/src/manager.ts`;
+  - HPKE, location keys and location envelopes: `packages/crypto/src/hpke.ts`, `location-key.ts` and `location.ts`;
+  - what the device does with them: `packages/identity/src/location-keys.ts` (own and friends' keys), `replay.ts` (the replay rule), `location-sharing.ts` (who gets what, the recipient's checks in order) and `location-feed.ts` (the session with the server);
+  - the app's side: `apps/web/app/composables/useLocationFeed.ts`, and `packages/positioning/src/wire.ts` for the units of the payload;
+  - the server: `apps/server/src/location_keys.rs` (certificates), and the relay's envelope checks in `hub.rs`;
+  - vectors `hpke`, `locationKey`, `location` and `locationNegative` in `v1.json`, checked by `packages/crypto/src/e2ee.test.ts` and by `apps/server/tests/vectors.rs`, which opens the envelope with another HPKE implementation (the `hpke` crate).
+- **Not built** (marked **(not built)**): profiles, revocation, app lock. These should be reviewed before they are written.
 - **Not for 40C3** (marked so): client state and device linking. One device per identity (decided 2026-12-19, following the independent review); the design stays for later.
 - The questions a review should answer are in "Review checklist" at the end. Remaining open questions are in "Open questions".
 
@@ -183,7 +190,7 @@ An invitation that leads to an already pinned identity keeps the pin and its ver
 
 The global switch, per-friend sharing, precision, "only while active" and retention are stored and decided on the sender's device. The server gets a copy to enforce as well, but a value from the server never widens sharing or raises precision; a differing server copy is overwritten with a warning. Until the device's value is loaded, sharing is off.
 
-### Location keys (not built)
+### Location keys
 
 Positions are encrypted to short-lived X25519 **location keys**, so that a stolen private key reveals only a limited period:
 
@@ -194,10 +201,18 @@ signature       = Ed25519-Sign(identitySigningKey, locationKeyCert)
 ```
 
 - A device creates a new location key every 12 hours (`notAfter` = creation + 13 h) and uploads the certificate. The private key never leaves the device: there are no linked devices and no client state to carry it.
-- Senders check the certificate with the pinned signing key and that `notAfter` is in the future, but no more than 13 hours and 5 minutes ahead (the lifetime plus clock differences), so that no certificate keeps a key in use for longer than planned. The server can withhold a certificate but not forge one.
-- The recipient deletes a private location key once `notAfter` plus the longest retention has passed.
+- Senders check the certificate with the pinned signing key and that `notAfter` is in the future, but no more than 13 hours and 5 minutes ahead (the lifetime plus clock differences), so that no certificate keeps a key in use for longer than planned. The server can withhold a certificate but not forge one. A location key that gives an all-zero X25519 agreement is refused, as an identity's encryption key is.
+- The recipient deletes a private location key once `notAfter` plus the longest retention (7 days) has passed.
 
-### Location envelope (not built)
+As built:
+
+- **On the device** the private location key is stored as a JWK in IndexedDB, like the identity's X25519 key and for the same reason ("Storage on the device"), and imported as non-extractable for use. The key is stored before its certificate is uploaded. A device whose clock was set back behind the creation of its newest key makes a new one: friends would refuse the old certificate as valid for too long.
+- **The server** takes a certificate with `PUT /location-keys`. It checks the signature with the identity's signing key, that `notAfter` is in the future and at most 13 h 5 min ahead, and that the key is not one of the low-order points. It keeps the unexpired certificates of an identity, at most 4 (a new one replaces the one that ends first), in PostgreSQL, and deletes them when they run out and with the identity. An identity may upload 4 new ones at once, then one an hour; the certificate it already has costs nothing, so the app uploads its current one after every sign-in and every reconnect.
+- **Friends get them** in the friend list (`GET /friends`) and, while connected, in a `locationKey` message when a new one is uploaded: only friends verified on both sides, whatever the sharing settings, so that the list of who gets a key does not tell a friend how they are set. The sender uses the valid certificate that ends last. A certificate counts for the signing key that was pinned when it was checked: after a key change nothing is encrypted to what the old key vouched for.
+- A friend without a valid certificate gets no envelope. A last known position reaches a friend only if it was encrypted while one of the friend's keys was valid, and can be opened for as long as the friend keeps that private key.
+- **What a certificate tells:** `notAfter` is the creation time plus 13 hours, so the server and verified friends learn roughly when the app was open to make a key, twice a day.
+
+### Location envelope
 
 One envelope per authorized recipient and update (no group keys, no shared ciphertext). "Authorized" and the precision come from the sender's device.
 
@@ -207,7 +222,7 @@ One envelope per authorized recipient and update (no group keys, no shared ciphe
              || accuracyCentimetres (4) || source (1: 0 manual, 1 steps, 2 real) || flags (1)
              || timestamp (8) || sequence (8) || sessionId (16)
    ```
-   `floorIndex` counts the levels of the venue model in its order. In `flags`, bit 0 says that the position was reduced to a room, area or grid cell; the other bits are zero.
+   `floorIndex` counts the levels of the venue model in its order. In `flags`, bit 0 says that the position was reduced to a room, area or grid cell, and bit 1 that the sender set it more than 30 minutes ago and may have moved since (`timestamp` is the time of sending, so it cannot tell); the other bits are zero.
 2. **Header**, 182 bytes: its fields travel in the clear for the server's checks; the recipient rebuilds the bytes from them and the pinned fingerprints.
    ```
    header = "event-map/location/v1" 0x00 || protocolVersion (8) || senderId (16) || recipientId (16)
@@ -221,7 +236,7 @@ One envelope per authorized recipient and update (no group keys, no shared ciphe
 
 For the server this changes the wire format, not its work. It knows the sender from the session and never verified an envelope signature. The `signature` field is gone, `keyId` is new, and the server refuses a `ciphertext` that does not have exactly the length of an envelope.
 
-`sessionId` is a random UUIDv4 the client draws once per app session and keeps across reconnects. It is announced in the first WebSocket message (`hello`), not the URL; the server binds it to the connection, refuses envelopes with another, and never assigns one. While sharing, the client sends at a fixed interval whether or not the user moved.
+`sessionId` is a random UUIDv4 the client draws once per app session and keeps across reconnects. It is announced in the first WebSocket message (`hello`), not the URL; the server binds it to the connection, refuses envelopes with another, and never assigns one. While sharing, the client sends every 2 seconds whether or not the user moved, and only while the app is on screen: when it is hidden, the connection is closed.
 
 The recipient, in this order:
 
@@ -241,15 +256,18 @@ The sender reduces a position before it encrypts it, for each recipient; a preci
 
 ### Replay protection
 
-- `sequence` starts at 1 per session and recipient and increases by one per update.
+- `sequence` starts at 1 per session and recipient and increases by one per update. One counter for all recipients would tell each friend how many others get the sender's position.
 - **Live:** `now − timestamp ≤ 15 s` and `timestamp − now ≤ 5 s`.
 - **Held last known position:** an older envelope is accepted only if `retainUntil ≥ now`, `retainUntil ≠ 0`, and it is newer than anything accepted from that sender. Live or held follows from the age, never from a flag the server sets.
-- The recipient keeps per sender, **in IndexedDB**: the newest accepted `timestamp` and `(sessionId, highest sequence)` of recent sessions. A known session needs a higher sequence. An unseen `sessionId` is accepted at whatever sequence it arrives with, since the recipient may have been offline when the session began or may get a held envelope first, and may be up to 5 s older than the newest accepted timestamp (clock corrections); from then on its sequence must rise. Requiring `sequence` 1 would add nothing, because the freshness checks are what stops replays, and would lose a whole session to one missed envelope.
+- The recipient keeps per sender, **in IndexedDB**: the newest accepted `timestamp` and `(sessionId, highest sequence)` of recent sessions. A known session needs a higher sequence. An unseen `sessionId` is accepted at whatever sequence it arrives with, since the recipient may have been offline when the session began or may get a held envelope first, and may be up to 5 s older than the newest accepted timestamp (clock corrections); from then on its sequence must rise. Requiring `sequence` 1 would add nothing, because the freshness checks are what stops replays, and would lose a whole session to one missed envelope. The 8 most recent sessions per sender are kept.
+- **Once more after a restart:** positions are not stored on the device, so an app that starts again has none to show. The newest accepted envelope of a sender (the same session and sequence) is therefore accepted one more time per start of the app, live or held by its age: this is how the server's held copy reaches an app that had already seen it. Not after the server reported that the sender stopped sharing, and not past `retainUntil`. It shows nothing the app had not accepted before.
+- The state is written every 2 seconds and when the app is hidden or closed. An app that crashes can lose the last 2 seconds of it: envelopes of that time, still within the 15 s, could then be accepted a second time.
+- The state of a friend is deleted when the user removes the friend on this device, and with the identity. A friend the server stops listing keeps their state: the server cannot make a device forget what it accepted.
 - The server applies the same freshness checks before relaying, and a rising sequence per recipient on each connection (built). Its sequence check does not survive a reconnect or span two connections of one session: only the authenticated sender could replay that way, and the recipients' rule above is what protects them. It answers a repeated sequence the same way whether or not the envelope is delivered, so the answer does not tell the sender whether the recipient lets them be seen.
 
 ### Validating received positions
 
-A friend's position is a claim by their device. The recipient accepts a payload only if it has exactly the payload length and `version` 1, `floorIndex` is a floor of the venue model and `x`, `y` are within its bounds plus a margin, `accuracyCentimetres` is between 1 m and 1 km, and `source` and `flags` have known values. The UI says that positions are reported by the friend's device.
+A friend's position is a claim by their device. The recipient accepts a payload only if it has exactly the payload length and `version` 1, `floorIndex` is a floor of the venue model and `x`, `y` are within its bounds plus a margin (the outlines of the model plus 250 m), `accuracyCentimetres` is between 1 m and 1 km, and `source` and `flags` have known values. The sender applies the same bounds and sends nothing from outside them. The UI says that positions are reported by the friend's device.
 
 ### Profile (not built)
 
@@ -367,15 +385,15 @@ Further limitations:
 
 A review should cover at least:
 
-1. The HPKE suite and modes, and the `info` and AAD bindings.
+1. The HPKE suite and modes, and the `info` and AAD bindings. In code since 2026-12-19: `hpke.ts`, `location.ts`.
 2. The encodings and context strings: no ambiguity, no cross-purpose signatures or hashes.
 3. Sign-in, challenge lifetime, sessions and CSRF.
 4. The invitation flows: neither the QR flow nor the safety number can be bypassed by a malicious server, and the commitments bind the bundle as strongly as the fingerprint.
-5. Replay and ordering on client and server.
+5. Replay and ordering on client and server. The client's rule is in code since 2026-12-19: `replay.ts`, with the order of the recipient's checks in `location-sharing.ts`.
 6. Extractable identity keys copied by device linking, and the commit-before-reveal linking flow (not for 40C3).
-7. Location keys, and the client-state merge (not for 40C3).
-8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove.
-9. That the built code matches this document (test vectors, negative tests).
+7. Location keys (in code since 2026-12-19: `location-key.ts`, `location-keys.ts`, `location_keys.rs`), and the client-state merge (not for 40C3).
+8. Signatures versus deniability: the signature inside the sealed part, and what a friend and the server can prove. In code since 2026-12-19: `sealLocation` and `openLocation` in `location.ts`.
+9. That the built code matches this document (test vectors, negative tests). For the code since `e5959e3`: the vectors `hpke`, `locationKey`, `location` and `locationNegative`.
 
 ## Review log
 

@@ -38,9 +38,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </header>
 
       <p class="status">
-        <strong>In this version:</strong> your position is never sent anywhere. Sharing it with
-        friends needs end-to-end encryption, which comes after an independent review of its design.
-        Points marked <em>planned</em> describe how it will work.
+        <strong>In this version:</strong> your position leaves this device only for friends you
+        verified, and only encrypted for them. The design of the encryption was reviewed by someone
+        other than its author; this code has not been reviewed yet.
       </p>
 
       <ul class="short">
@@ -61,6 +61,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <summary>What stays on this device</summary>
         <ul>
           <li>Your keys and ID. The private key never leaves the device.</li>
+          <li>
+            The keys your friends encrypt positions to. A new one every 12 hours; old ones are
+            deleted after 7 days.
+          </li>
+          <li>
+            Per friend, the number and time of the last position accepted from them, so that an old
+            one cannot be shown again. Not the position.
+          </li>
           <li>
             Your friends: their keys, the names you gave them and your sharing settings for them.
           </li>
@@ -89,10 +97,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             friendship.
           </li>
           <li>
-            In memory only, never on disk: sign-in sessions (up to 24 hours), invitations (5
-            minutes), whether you are connected.
+            Per person: the public half of the keys friends encrypt positions to, signed by your
+            key, until they run out after 13 hours. They show roughly when you had the app open.
           </li>
-          <li>Never: names, contact data, IP addresses, positions or location history.</li>
+          <li>
+            In memory only, never on disk: sign-in sessions (up to 24 hours), invitations (5
+            minutes), whether you are connected, and per friend your last position, encrypted, for
+            as long as you chose.
+          </li>
+          <li>
+            Never: names, contact data, IP addresses, positions it could read, or a location
+            history.
+          </li>
         </ul>
         <p>
           Your sharing settings are decided on this device. The server only gets a copy to enforce
@@ -114,9 +130,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             differs every time, so two of your invitations cannot be linked.
           </li>
           <li>
-            <em>Planned:</em> positions, encrypted on this device for each friend, with keys that
-            change every 12 hours. All the same size, sent at a steady rate while you share. The
-            server passes them on but cannot read them.
+            Positions, encrypted on this device for each friend, with keys that change every 12
+            hours. All the same size, sent at a steady rate while you share. The server passes them
+            on but cannot read them.
           </li>
         </ul>
       </details>
@@ -141,7 +157,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </details>
 
       <details>
-        <summary>When your location is shared <em>(planned)</em></summary>
+        <summary>When your location is shared</summary>
         <p>
           Only while the app is open in the foreground. When you switch apps or lock the phone,
           sharing stops; nothing runs in the background. Friends then see you as gone after about 15
@@ -150,7 +166,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </details>
 
       <details>
-        <summary>Last known position <em>(planned)</em></summary>
+        <summary>Last known position</summary>
         <p>
           So friends see where you were last after you close the app. Only friends who could see you
           live; kept for as long as you choose (your choice: {{ retentionText }}), at most until the
