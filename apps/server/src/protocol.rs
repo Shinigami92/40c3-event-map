@@ -3,9 +3,11 @@
 //! These types are the single source of truth for the protocol: `cargo test` generates the
 //! TypeScript types in `packages/protocol` from them (SPEC.md §4, shared contracts).
 //!
-//! The server never decrypts anything. `ciphertext` and `signature` of location envelopes
-//! are opaque strings to it; how they are produced is defined in `docs/CRYPTOGRAPHY.md`.
-//! The server verifies only the signatures of registration and sign-in (`auth`).
+//! The server never decrypts anything. The `ciphertext` of a location envelope is opaque to
+//! it; how it is produced is defined in `docs/CRYPTOGRAPHY.md`. The sender's signature is
+//! inside it, so the server holds no proof of who sent what to whom. The server verifies
+//! the signatures of registration and sign-in (`auth`) and of location-key certificates
+//! (`location_keys`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -30,9 +32,27 @@ pub struct EncryptedLocationEnvelope {
     /// End of the sender's last-known retention (ms since epoch), or null when it is off.
     #[ts(type = "number | null")]
     pub retain_until: Option<i64>,
-    /// Base64url, opaque to the server.
+    /// The recipient's location key the envelope is encrypted to. Opaque to the server.
+    pub key_id: Uuid,
+    /// Base64url of 161 bytes: the encapsulated key and the sealed payload and signature
+    /// (docs/CRYPTOGRAPHY.md, "Location envelope"). Opaque to the server.
     pub ciphertext: String,
-    /// Base64url, opaque to the server (not verified until the crypto design is reviewed).
+}
+
+/// A location key with its certificate (docs/CRYPTOGRAPHY.md, "Location keys"): the body of
+/// `PUT /location-keys`, and what friends get to encrypt to. Clients verify it against the
+/// signing key they pinned; the server can withhold a certificate but not forge one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct LocationKeyCertificate {
+    pub key_id: Uuid,
+    /// Senders stop using the key at this time (ms since epoch).
+    #[ts(type = "number")]
+    pub not_after: i64,
+    /// X25519 public key, 32 bytes, base64url.
+    pub public_key: String,
+    /// Ed25519 signature of the owner over the certificate, 64 bytes, base64url.
     pub signature: String,
 }
 
@@ -82,6 +102,12 @@ pub enum ServerMessage {
     /// The friend stopped sharing: forget their position.
     #[serde(rename_all = "camelCase")]
     SharingStopped { identity_id: Uuid },
+    /// A verified friend uploaded a new location key: encrypt to it from now on.
+    #[serde(rename_all = "camelCase")]
+    LocationKey {
+        identity_id: Uuid,
+        certificate: LocationKeyCertificate,
+    },
     /// A message or envelope of yours was refused. Authorization failures are never
     /// reported: they would tell the sender a recipient's private settings.
     #[serde(rename_all = "camelCase")]
@@ -267,6 +293,8 @@ pub struct FriendInfo {
     pub verified_by_them: bool,
     /// What the viewer allows for this friend.
     pub permissions: FriendPermissions,
+    /// The friend's current location keys; empty unless both sides verified each other.
+    pub location_keys: Vec<LocationKeyCertificate>,
 }
 
 // ------------------------------------------------------------------------ permissions

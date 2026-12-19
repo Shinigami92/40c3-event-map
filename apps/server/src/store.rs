@@ -1,4 +1,5 @@
-//! PostgreSQL persistence for identities and friendships (SPEC.md §14).
+//! PostgreSQL persistence for identities, friendships and location-key certificates
+//! (SPEC.md §14).
 //!
 //! Memory stays authoritative while the server runs, so a revocation takes effect at once
 //! even when the database is slow or down. Every change marks its record dirty in the hub;
@@ -16,7 +17,8 @@ use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 
 use crate::hub::{
-    FriendshipRecord, Hub, IdentityKeys, IdentityRecord, Permissions, Record, Snapshot, Tombstone,
+    FriendshipRecord, Hub, IdentityKeys, IdentityRecord, LocationKey, Permissions, Record,
+    Snapshot, Tombstone,
 };
 use crate::protocol::LocationPrecision;
 
@@ -83,12 +85,16 @@ fn precision_from(text: &str) -> LocationPrecision {
     }
 }
 
-fn key(row: &PgRow, column: &str) -> Result<[u8; 32], sqlx::Error> {
+fn bytes<const N: usize>(row: &PgRow, column: &str) -> Result<[u8; N], sqlx::Error> {
     let bytes: Vec<u8> = row.try_get(column)?;
     bytes.try_into().map_err(|_| sqlx::Error::ColumnDecode {
         index: column.to_owned(),
-        source: "expected 32 bytes".into(),
+        source: format!("expected {N} bytes").into(),
     })
+}
+
+fn key(row: &PgRow, column: &str) -> Result<[u8; 32], sqlx::Error> {
+    bytes(row, column)
 }
 
 fn permissions(row: &PgRow, side: &str) -> Result<Permissions, sqlx::Error> {
@@ -142,8 +148,9 @@ impl Store {
         }
     }
 
-    /// Deletes every identity and friendship (SPEC.md §15, "Event shutdown"). Returns the
-    /// numbers of identities and friendships deleted. The caller must hold the owner lock.
+    /// Deletes every identity and friendship (SPEC.md §15, "Event shutdown"); the location
+    /// keys go with their identities. Returns the numbers of identities and friendships
+    /// deleted. The caller must hold the owner lock.
     pub async fn delete_all(&self) -> Result<(u64, u64), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         let friendships = sqlx::query("DELETE FROM friendships")
@@ -213,10 +220,29 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        let location_keys = sqlx::query(
+            "SELECT identity_id, key_id, not_after, public_key, signature FROM location_keys",
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get("identity_id")?,
+                LocationKey {
+                    key_id: row.try_get("key_id")?,
+                    not_after: row.try_get("not_after")?,
+                    public_key: bytes(row, "public_key")?,
+                    signature: bytes(row, "signature")?,
+                },
+            ))
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(Snapshot {
             identities,
             friendships,
             tombstones,
+            location_keys,
         })
     }
 
@@ -283,8 +309,30 @@ async fn write_record(
             .execute(&mut **tx)
             .await?;
         }
+        Record::LocationKey(identity, location_key) => {
+            // A certificate never changes.
+            sqlx::query(
+                "INSERT INTO location_keys (identity_id, key_id, not_after, public_key, signature)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (identity_id, key_id) DO NOTHING",
+            )
+            .bind(identity)
+            .bind(location_key.key_id)
+            .bind(location_key.not_after)
+            .bind(location_key.public_key.as_slice())
+            .bind(location_key.signature.as_slice())
+            .execute(&mut **tx)
+            .await?;
+        }
+        Record::NoLocationKey(identity, key_id) => {
+            sqlx::query("DELETE FROM location_keys WHERE identity_id = $1 AND key_id = $2")
+                .bind(identity)
+                .bind(key_id)
+                .execute(&mut **tx)
+                .await?;
+        }
         Record::NoIdentity(id, tombstone) => {
-            // Its friendships are deleted with it (ON DELETE CASCADE).
+            // Its friendships and location keys are deleted with it (ON DELETE CASCADE).
             sqlx::query("DELETE FROM identities WHERE id = $1")
                 .bind(id)
                 .execute(&mut **tx)

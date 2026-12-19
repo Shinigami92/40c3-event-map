@@ -9,7 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
 use event_map_server::auth::{login_message, register_message, verify};
-use event_map_server::hub::IdentityKeys;
+use event_map_server::hub::{IdentityKeys, LocationKey};
+use event_map_server::location_keys::certificate_bytes;
 use event_map_server::{Config, Hub, SESSION_COOKIE};
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
@@ -952,4 +953,140 @@ async fn deleting_an_identity() {
     let body = json!({ "identityId": alice.id, "challengeId": challenge_id, "signature": b64(&signature.to_bytes()) });
     let login = call(&app, "POST", "/auth/login", Some(body), true).await;
     assert_eq!(login.status, StatusCode::UNAUTHORIZED);
+}
+
+/// A location-key certificate of `identity` as the app uploads it.
+fn certificate(identity: &Identity, not_after: i64) -> Value {
+    let mut key = LocationKey {
+        key_id: Uuid::new_v4(),
+        not_after,
+        public_key: rand::random(),
+        signature: [0; 64],
+    };
+    key.signature = identity
+        .key
+        .sign(&certificate_bytes(identity.id, &key))
+        .to_bytes();
+    json!({
+        "keyId": key.key_id,
+        "notAfter": key.not_after,
+        "publicKey": b64(&key.public_key),
+        "signature": b64(&key.signature),
+    })
+}
+
+fn in_hours(hours: i64) -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    i64::try_from(now.as_millis()).unwrap() + hours * 3_600_000
+}
+
+#[tokio::test]
+async fn location_keys_are_uploaded_and_handed_to_verified_friends() {
+    let (hub, app) = app();
+    let (alice, bob, carol) = (Identity::new(50), Identity::new(51), Identity::new(52));
+    let a = signed_in(&app, &alice).await;
+    let b = signed_in(&app, &bob).await;
+    let c = signed_in(&app, &carol).await;
+    assert!(hub.befriend(alice.id, bob.id, true));
+    assert!(hub.befriend(alice.id, carol.id, false));
+    let key = certificate(&alice, in_hours(13));
+    let put = |session: &'static str, body: Value| {
+        let app = app.clone();
+        async move { as_user(&app, session, "PUT", "/location-keys", Some(body)).await }
+    };
+    let (a, b, c): (&'static str, &'static str, &'static str) = (a.leak(), b.leak(), c.leak());
+
+    // Needs a session and the CSRF header.
+    let anonymous = call(&app, "PUT", "/location-keys", Some(key.clone()), true).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let cross_site = call_with(
+        &app,
+        "PUT",
+        "/location-keys",
+        Some(key.clone()),
+        false,
+        ORIGIN,
+        Some(a),
+    )
+    .await;
+    assert_eq!(cross_site.status, StatusCode::FORBIDDEN);
+
+    assert_eq!(put(a, key.clone()).await.status, StatusCode::NO_CONTENT);
+    // Again, as after every sign-in.
+    assert_eq!(put(a, key.clone()).await.status, StatusCode::NO_CONTENT);
+
+    // Bob and Alice verified each other: he gets exactly what she uploaded.
+    let friends = as_user(&app, b, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["locationKeys"], json!([key]));
+    // Carol and Alice did not.
+    let friends = as_user(&app, c, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["locationKeys"], json!([]));
+    // Alice has no key of Bob's yet.
+    let friends = as_user(&app, a, "GET", "/friends", None).await.body;
+    let bob_entry = friends
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["identity"]["identityId"] == json!(bob.id))
+        .unwrap();
+    assert_eq!(bob_entry["locationKeys"], json!([]));
+
+    // Malformed: a field of the wrong length, or one too many.
+    let mut short = certificate(&alice, in_hours(13));
+    short["publicKey"] = json!(b64(&[1; 31]));
+    assert_eq!(put(a, short).await.status, StatusCode::BAD_REQUEST);
+    let mut extra = certificate(&alice, in_hours(13));
+    extra["identityId"] = json!(bob.id);
+    assert_eq!(put(a, extra).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Someone else's certificate, a lifetime that is too long, a key ID used before.
+    let foreign = certificate(&bob, in_hours(13));
+    assert_eq!(
+        put(a, foreign).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let long = certificate(&bob, in_hours(14));
+    assert_eq!(put(b, long).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let mut reused = certificate(&carol, in_hours(13));
+    assert_eq!(put(c, reused.clone()).await.status, StatusCode::NO_CONTENT);
+    reused["notAfter"] = json!(in_hours(12));
+    assert_eq!(put(c, reused).await.status, StatusCode::CONFLICT);
+    // Only so many new ones per identity.
+    let mut last = StatusCode::NO_CONTENT;
+    for _ in 0..5 {
+        last = put(c, certificate(&carol, in_hours(13))).await.status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let friends = as_user(&app, b, "GET", "/friends", None).await.body;
+    assert_eq!(friends[0]["locationKeys"], json!([key]));
+}
+
+#[test]
+fn the_location_key_notice_carries_the_certificate() {
+    use event_map_server::protocol::{LocationKeyCertificate, ServerMessage};
+    let id = Uuid::new_v4();
+    let key_id = Uuid::new_v4();
+    let message = ServerMessage::LocationKey {
+        identity_id: id,
+        certificate: LocationKeyCertificate {
+            key_id,
+            not_after: 1_798_505_940_000,
+            public_key: "cHVibGlj".to_owned(),
+            signature: "c2ln".to_owned(),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&message).unwrap(),
+        json!({
+            "type": "locationKey",
+            "identityId": id,
+            "certificate": {
+                "keyId": key_id,
+                "notAfter": 1_798_505_940_000_i64,
+                "publicKey": "cHVibGlj",
+                "signature": "c2ln",
+            },
+        })
+    );
 }

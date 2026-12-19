@@ -4,9 +4,10 @@ import {
   fromBase64url,
   invitationCommitment,
   responseCommitment,
-  buffer,
+  sameBytes,
   sha256,
   strictPoint,
+  usableEncryptionKey,
   uuidBytes,
   type PublicIdentity,
 } from '@event-map/crypto';
@@ -54,31 +55,8 @@ export function decodeBundle(bundle: PublicIdentityBundle): PublicIdentity | nul
   }
 }
 
-/**
- * Whether the encryption key is one to encrypt to: Web Crypto imports it, and an agreement
- * with it gives no all-zero secret (RFC 7748 §6.1), which every low-order point gives.
- */
-export async function usableEncryptionKey(key: Uint8Array): Promise<boolean> {
-  try {
-    const own = await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
-    const theirs = await crypto.subtle.importKey('raw', buffer(key), { name: 'X25519' }, false, []);
-    const secret = new Uint8Array(
-      await crypto.subtle.deriveBits(
-        { name: 'X25519', public: theirs },
-        (own as CryptoKeyPair).privateKey,
-        256,
-      ),
-    );
-    return secret.some((byte) => byte !== 0);
-  } catch {
-    // Web Crypto refuses the all-zero result (Node, and as specified).
-    return false;
-  }
-}
-
-export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
+// One check for every key that anything is encrypted to (`packages/crypto`, `hpke.ts`).
+export { sameBytes, usableEncryptionKey };
 
 export function pinnedIdentity(pin: PinnedFriend): PublicIdentity {
   return {

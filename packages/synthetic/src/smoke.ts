@@ -1,16 +1,17 @@
 /**
  * Production smoke test (SPEC.md §8.7, §19): synthetic identities sign up, become friends,
- * exchange opaque envelopes through the relay, and are deleted again.
+ * exchange end-to-end encrypted envelopes through the relay, and are deleted again.
  *
  *   pnpm smoke https://map.example.org
  *   pnpm smoke http://localhost:3040 --api http://127.0.0.1:8080
  *
- * It needs no development features: it uses the same API as the app. Envelopes carry
- * random bytes, never positions. Exit code 0 when every check passed.
+ * It needs no development features: it uses the same API and the same encryption code as
+ * the app. The envelopes are sealed and opened as the app does it, but what they carry is
+ * no place at all (`SYNTHETIC_FIX`). Exit code 0 when every check passed.
  */
 import { parseArgs } from 'node:util';
 import type { FriendPermissions, ServerMessage } from '@event-map/protocol';
-import { nodeSocket, SyntheticPerson } from './client.ts';
+import { nodeSocket, SYNTHETIC_FIX, SyntheticPerson } from './client.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -56,6 +57,15 @@ const is =
   <K extends ServerMessage['type']>(type: K) =>
   (message: ServerMessage): message is Extract<ServerMessage, { type: K }> =>
     message.type === type;
+
+type LocationMessage = Extract<ServerMessage, { type: 'location' }>;
+/** A delivered envelope with this ciphertext. */
+const carries =
+  (ciphertext: string, held?: boolean) =>
+  (message: ServerMessage): message is LocationMessage =>
+    message.type === 'location' &&
+    message.envelope.ciphertext === ciphertext &&
+    (held === undefined || message.held === held);
 
 console.log(`App ${app.href}, API ${apiUrl}, origin ${origin}\n`);
 
@@ -146,34 +156,73 @@ try {
     expect(online, 'Bob did not see Alice online');
   });
 
-  let sent = '';
-  await check('relay delivers to the friend, and to nobody else', async () => {
-    const [toBob, toCarol] = [alice.envelope(bob.id, 60_000), alice.envelope(carol.id, 60_000)];
-    sent = toBob.ciphertext;
-    const since = carol.inbox.messages.length;
-    expect(alice.relay!.send({ type: 'location', envelopes: [toBob, toCarol] }), 'not connected');
-    const got = await bob.inbox.waitFor(
-      (m) => m.type === 'location' && m.envelope.ciphertext === sent,
-      TIMEOUT,
-    );
-    expect(got, 'Bob received nothing');
-    expect(!(got.type === 'location' && got.held), 'arrived as held');
-    const stray = await carol.inbox.waitFor((m) => m.type === 'location', 2_000, since);
-    expect(!stray, 'Carol, who is no friend, received an envelope');
-    const rejected = alice.inbox.messages.find((m) => m.type === 'rejected');
-    expect(!rejected, `rejected: ${JSON.stringify(rejected)}`);
-  });
+  const keys = await check(
+    'location keys reach the verified friend, checked against the pin',
+    async () => {
+      const since = alice.inbox.messages.length;
+      for (const person of people) await person.uploadLocationKey();
+      const notice = await alice.inbox.waitFor(
+        (m) => m.type === 'locationKey' && m.identityId === bob.id,
+        TIMEOUT,
+        since,
+      );
+      expect(notice, "Alice was not told of Bob's key");
+      for (const person of [alice, bob]) {
+        const other = person === alice ? bob : alice;
+        const usable = await person.loadFriendKeys();
+        expect(usable.length === 1 && usable[0] === other.id, `usable keys: ${usable.length}`);
+      }
+      expect((await carol.loadFriendKeys()).length === 0, 'Carol, who is no friend, got a key');
+    },
+  );
+  if (!keys) throw new Error('stop');
 
-  await check('a reconnect gets the held last known position', async () => {
+  let sent = '';
+  await check(
+    'an encrypted position reaches the friend, who opens it; nobody else gets it',
+    async () => {
+      const toBob = await alice.seal(bob.id, 60_000);
+      // Readdressed to someone who is no friend: the server must not pass it on.
+      const toCarol = { ...toBob, recipientId: carol.id };
+      sent = toBob.ciphertext;
+      const since = carol.inbox.messages.length;
+      expect(alice.relay!.send({ type: 'location', envelopes: [toBob, toCarol] }), 'not connected');
+      const got = await bob.inbox.waitFor(carries(sent), TIMEOUT);
+      expect(got, 'Bob received nothing');
+      expect(!got.held, 'arrived as held');
+      const opened = await bob.open(got.envelope);
+      expect(opened.ok, `Bob could not open it: ${opened.ok ? '' : opened.problem}`);
+      expect(
+        opened.senderId === alice.id &&
+          opened.payload.xMm === SYNTHETIC_FIX.xMm &&
+          opened.payload.accuracyCentimetres === SYNTHETIC_FIX.accuracyCentimetres &&
+          opened.payload.outdated,
+        'the payload is not what Alice sealed',
+      );
+      const again = await bob.open(got.envelope);
+      expect(!again.ok && again.problem === 'replayed', 'the same envelope was accepted twice');
+      const changed = await bob.open({
+        ...(await alice.seal(bob.id, null)),
+        retainUntil: Date.now(),
+      });
+      expect(!changed.ok && changed.problem === 'decrypt', 'a changed header was accepted');
+      const stray = await carol.inbox.waitFor((m) => m.type === 'location', 2_000, since);
+      expect(!stray, 'Carol, who is no friend, received an envelope');
+      const rejected = alice.inbox.messages.filter((m) => m.type === 'rejected');
+      // The one readdressed to Carol, and nothing else.
+      expect(rejected.length <= 1, `rejected: ${JSON.stringify(rejected)}`);
+    },
+  );
+
+  await check('a reconnect gets the held last known position, which still opens', async () => {
     bob.disconnect();
+    await bob.restart();
     const since = bob.inbox.messages.length;
     bob.connect();
-    const held = await bob.inbox.waitFor(
-      (m) => m.type === 'location' && m.held && m.envelope.ciphertext === sent,
-      TIMEOUT,
-      since,
-    );
+    const held = await bob.inbox.waitFor(carries(sent, true), TIMEOUT, since);
     expect(held, 'no held position after reconnecting');
+    const opened = await bob.open(held.envelope);
+    expect(opened.ok, `Bob could not open it: ${opened.ok ? '' : opened.problem}`);
   });
 
   await check('revoking sharing stops delivery at once', async () => {
@@ -192,13 +241,10 @@ try {
       since,
     );
     expect(stopped, 'Bob was not told');
-    const after = alice.envelope(bob.id, null);
+    // Alice's device would send him nothing now; the server must enforce it on its own.
+    const after = await alice.seal(bob.id, null);
     alice.relay!.send({ type: 'location', envelopes: [after] });
-    const leaked = await bob.inbox.waitFor(
-      (m) => m.type === 'location' && m.envelope.ciphertext === after.ciphertext,
-      2_000,
-      since,
-    );
+    const leaked = await bob.inbox.waitFor(carries(after.ciphertext), 2_000, since);
     expect(!leaked, 'delivered after revoking');
   });
 } catch (error) {

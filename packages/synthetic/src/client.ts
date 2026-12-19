@@ -1,26 +1,64 @@
-import { base64url, fingerprint, generateIdentity, publicIdentity } from '@event-map/crypto';
+import {
+  fingerprint,
+  generateIdentity,
+  publicIdentity,
+  type IdentityKeys,
+  type VenueFrame,
+} from '@event-map/crypto';
 import {
   AuthClient,
+  FriendLocationKeys,
   FriendsClient,
   InvitationFlow,
+  LocationReceiver,
+  LocationSender,
+  MemoryLocationKeyStore,
   MemoryPinStore,
+  MemoryReplayStore,
+  OwnLocationKeys,
+  ReplayGuard,
   parseLink,
+  pinnedIdentity,
+  type LocationFix,
+  type PinnedFriend,
+  type Received,
   type ScannedLink,
 } from '@event-map/identity';
 import {
-  PROTOCOL_VERSION,
   RelayClient,
   type EncryptedLocationEnvelope,
+  type FriendPermissions,
   type ServerMessage,
   type WebSocketLike,
 } from '@event-map/protocol';
 
 /*
  * Synthetic clients for the production smoke test and the load test (SPEC.md §8.7). They
- * use the app's own client code for signing in, invitations and the relay, from Node
- * instead of a browser: a cookie jar stands in for the browser's, and the Origin header is
- * set by hand. Their identities are synthetic and are deleted when a run ends.
+ * use the app's own client code for signing in, invitations, the relay and the end-to-end
+ * encryption, from Node instead of a browser: a cookie jar stands in for the browser's,
+ * and the Origin header is set by hand. Their identities are synthetic and are deleted
+ * when a run ends.
  */
+
+/** No place at all: the origin of the plan, marked approximate and outdated, at the worst
+ * accuracy a payload can state. */
+export const SYNTHETIC_FIX: LocationFix = {
+  floorIndex: 0,
+  xMm: 0,
+  yMm: 0,
+  accuracyCentimetres: 100_000,
+  source: 0,
+  approximate: true,
+  outdated: true,
+};
+const SYNTHETIC_FRAME: VenueFrame = { floors: 1, minXMm: 0, minYMm: 0, maxXMm: 0, maxYMm: 0 };
+/** Shares everything: what the server enforces is tested apart from what the device does. */
+const OPEN: FriendPermissions = {
+  shareMyLocation: true,
+  allowViewingTheirLocation: true,
+  shareOnlyWhileActive: false,
+  locationPrecision: 'precise',
+};
 
 /** A `fetch` with its own cookie jar and Origin, like one browser profile. */
 export function browserFetch(origin: string): typeof fetch & { cookies(): string } {
@@ -112,20 +150,53 @@ export class SyntheticPerson {
   #fetch: ReturnType<typeof browserFetch>;
   #flow: InvitationFlow;
   #relay: RelayClient | null = null;
+  readonly #keys: IdentityKeys;
+  readonly #pins: MemoryPinStore;
+  /** One app session: announced to the server and named in every envelope. */
+  readonly #sessionId = crypto.randomUUID();
+  readonly #own: OwnLocationKeys;
+  readonly #friendKeys = new FriendLocationKeys();
+  readonly #replayStore = new MemoryReplayStore();
+  readonly #sender: LocationSender;
+  #receiver: LocationReceiver;
+  #pinned = new Map<string, PinnedFriend>();
 
   private constructor(
     options: SyntheticOptions,
     fetchImpl: ReturnType<typeof browserFetch>,
     auth: AuthClient,
-    id: string,
+    keys: IdentityKeys,
     flow: InvitationFlow,
+    pins: MemoryPinStore,
   ) {
     this.#options = options;
     this.#fetch = fetchImpl;
     this.auth = auth;
-    this.id = id;
+    this.id = keys.identityId;
+    this.#keys = keys;
     this.#flow = flow;
+    this.#pins = pins;
     this.friends = new FriendsClient({ baseUrl: options.apiUrl, fetch: fetchImpl });
+    this.#own = new OwnLocationKeys(new MemoryLocationKeyStore(), keys);
+    this.#sender = new LocationSender({
+      identity: keys,
+      sessionId: this.#sessionId,
+      keys: this.#friendKeys,
+    });
+    this.#receiver = this.#newReceiver();
+  }
+
+  #newReceiver(): LocationReceiver {
+    return new LocationReceiver({
+      identity: this.#keys,
+      keys: this.#own,
+      replay: new ReplayGuard(this.#replayStore),
+      frame: SYNTHETIC_FRAME,
+      friend: (id) => {
+        const pin = this.#pinned.get(id);
+        return pin ? { pin, permissions: OPEN } : null;
+      },
+    });
   }
 
   /** Creates keys and registers them (the server's registration limits apply). */
@@ -140,13 +211,14 @@ export class SyntheticPerson {
     const result = await auth.register(keys);
     if (result !== 'ok') throw new Error(`registration: ${result}`);
     const identity = await publicIdentity(keys);
+    const pins = new MemoryPinStore();
     const flow = new InvitationFlow({
       client: new FriendsClient({ baseUrl: options.apiUrl, fetch: fetchImpl }),
-      pins: new MemoryPinStore(),
+      pins,
       me: { identity, fingerprint: await fingerprint(identity) },
       origin: options.origin,
     });
-    return new SyntheticPerson(options, fetchImpl, auth, keys.identityId, flow);
+    return new SyntheticPerson(options, fetchImpl, auth, keys, flow, pins);
   }
 
   /**
@@ -174,6 +246,7 @@ export class SyntheticPerson {
   connect(): RelayClient {
     const ws = this.#options.apiUrl.replace(/^http/, 'ws');
     this.#relay ??= new RelayClient({
+      sessionId: this.#sessionId,
       url: async () => `${ws}/ws`,
       createSocket: (url) => nodeSocket(url, this.#options.origin, this.#fetch.cookies()),
       onMessage: (message) => this.inbox.push(message),
@@ -186,25 +259,68 @@ export class SyntheticPerson {
     return this.#relay;
   }
 
+  /** Makes this identity's current location key and uploads its certificate. */
+  async uploadLocationKey(): Promise<void> {
+    const result = await this.friends.uploadLocationKey(await this.#own.current(Date.now()));
+    if (!result.ok) throw new Error(`location key: ${result.error}`);
+  }
+
   /**
-   * An envelope for `recipient` with random bytes as ciphertext: the relay never reads
-   * it, and these are no positions at all.
+   * Loads the friends and checks the location keys the server hands out against the keys
+   * pinned at the invitation. Returns the friends this identity can encrypt to.
    */
-  envelope(recipient: string, retainMs: number | null): EncryptedLocationEnvelope {
-    const session = this.#relay?.session;
-    if (!session) throw new Error('not connected');
+  async loadFriendKeys(): Promise<string[]> {
+    const list = await this.friends.friends();
+    if (!list.ok) throw new Error(`friend list: ${list.error}`);
+    this.#pinned = new Map((await this.#pins.all()).map((pin) => [pin.identityId, pin]));
     const now = Date.now();
-    return {
-      protocolVersion: PROTOCOL_VERSION,
-      senderId: this.id,
-      recipientId: recipient,
-      sessionId: session.sessionId,
-      sequence: this.#relay!.nextSequence(),
-      timestamp: now,
-      retainUntil: retainMs === null ? null : now + retainMs,
-      ciphertext: base64url(crypto.getRandomValues(new Uint8Array(96))),
-      signature: '',
-    };
+    const usable: string[] = [];
+    for (const info of list.value) {
+      const pin = this.#pinned.get(info.identity.identityId);
+      if (!pin?.verified) continue;
+      const friend = pinnedIdentity(pin);
+      for (const certificate of info.locationKeys) {
+        await this.#friendKeys.offer(friend, certificate, now);
+      }
+      if (this.#friendKeys.current(friend, now)) usable.push(friend.identityId);
+    }
+    return usable;
+  }
+
+  /**
+   * An envelope for a verified friend, sealed as the app seals a position: `SYNTHETIC_FIX`,
+   * which is no place at all.
+   */
+  async seal(recipient: string, retainMs: number | null): Promise<EncryptedLocationEnvelope> {
+    const pin = this.#pinned.get(recipient);
+    if (!pin) throw new Error('not a pinned friend: call loadFriendKeys first');
+    const now = Date.now();
+    const sealed = await this.#sender.seal(
+      {
+        friends: [{ pin, permissions: OPEN }],
+        precise: SYNTHETIC_FIX,
+        approximate: SYNTHETIC_FIX,
+        retainUntil: retainMs === null ? null : now + retainMs,
+      },
+      now,
+    );
+    const [envelope] = sealed.envelopes;
+    if (!envelope) throw new Error('no valid location key for the friend');
+    return envelope;
+  }
+
+  /** Opens an envelope with every check the app makes. */
+  open(envelope: EncryptedLocationEnvelope): Promise<Received> {
+    return this.#receiver.receive(envelope, Date.now());
+  }
+
+  /**
+   * As if the app was closed and opened again: what was accepted is remembered, positions
+   * are not.
+   */
+  async restart(): Promise<void> {
+    await this.#receiver.flush();
+    this.#receiver = this.#newReceiver();
   }
 
   disconnect(): void {

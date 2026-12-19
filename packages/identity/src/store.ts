@@ -1,5 +1,7 @@
 import type { IdentityKeys } from '@event-map/crypto';
 import type { FriendPermissions } from '@event-map/protocol';
+import type { LocationKeyStore, StoredLocationKey } from './location-keys.ts';
+import type { ReplayState, ReplayStore } from './replay.ts';
 
 /*
  * Where the identity and the pinned friend keys live on the device (SPEC.md §9, "Local key
@@ -81,6 +83,10 @@ export class MemoryPinStore implements PinStore {
 const DATABASE = 'event-map-identity';
 const IDENTITY = 'identity';
 const FRIENDS = 'friends';
+/** Own location keys, by key ID. */
+const LOCATION_KEYS = 'location-keys';
+/** Replay state, by the sender's identity ID. */
+const REPLAY = 'replay';
 const KEY = 'current';
 
 function request<T>(r: IDBRequest<T>): Promise<T> {
@@ -94,13 +100,17 @@ let database: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   database ??= new Promise((resolve, reject) => {
-    const opening = indexedDB.open(DATABASE, 2);
+    const opening = indexedDB.open(DATABASE, 3);
     opening.onupgradeneeded = () => {
       const db = opening.result;
       if (!db.objectStoreNames.contains(IDENTITY)) db.createObjectStore(IDENTITY);
       if (!db.objectStoreNames.contains(FRIENDS)) {
         db.createObjectStore(FRIENDS, { keyPath: 'identityId' });
       }
+      if (!db.objectStoreNames.contains(LOCATION_KEYS)) {
+        db.createObjectStore(LOCATION_KEYS, { keyPath: 'keyId' });
+      }
+      if (!db.objectStoreNames.contains(REPLAY)) db.createObjectStore(REPLAY);
     };
     opening.onsuccess = () => resolve(opening.result);
     opening.onerror = () => reject(opening.error);
@@ -161,6 +171,52 @@ export class IndexedDbIdentityStore implements IdentityStore {
   async clear(): Promise<void> {
     await request((await store(IDENTITY, 'readwrite')).delete(KEY));
     await request((await store(FRIENDS, 'readwrite')).clear());
+    await request((await store(LOCATION_KEYS, 'readwrite')).clear());
+    await request((await store(REPLAY, 'readwrite')).clear());
+  }
+}
+
+/** Own location keys in the browser, the private keys as JWK (see `StoredRecord`). */
+export class IndexedDbLocationKeyStore implements LocationKeyStore {
+  async all(): Promise<StoredLocationKey[]> {
+    return (await request(
+      (await store(LOCATION_KEYS, 'readonly')).getAll(),
+    )) as StoredLocationKey[];
+  }
+
+  async save(key: StoredLocationKey): Promise<void> {
+    await request((await store(LOCATION_KEYS, 'readwrite')).put(key));
+  }
+
+  async remove(keyId: string): Promise<void> {
+    await request((await store(LOCATION_KEYS, 'readwrite')).delete(keyId));
+  }
+
+  async clear(): Promise<void> {
+    await request((await store(LOCATION_KEYS, 'readwrite')).clear());
+  }
+}
+
+export class IndexedDbReplayStore implements ReplayStore {
+  async all(): Promise<[string, ReplayState][]> {
+    const replay = await store(REPLAY, 'readonly');
+    const [keys, values] = await Promise.all([
+      request(replay.getAllKeys()),
+      request(replay.getAll()),
+    ]);
+    return keys.map((key, index) => [String(key), values[index] as ReplayState]);
+  }
+
+  async save(senderId: string, state: ReplayState): Promise<void> {
+    await request((await store(REPLAY, 'readwrite')).put(state, senderId));
+  }
+
+  async remove(senderId: string): Promise<void> {
+    await request((await store(REPLAY, 'readwrite')).delete(senderId));
+  }
+
+  async clear(): Promise<void> {
+    await request((await store(REPLAY, 'readwrite')).clear());
   }
 }
 

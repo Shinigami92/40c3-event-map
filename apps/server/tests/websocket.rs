@@ -162,8 +162,8 @@ async fn relays_encrypted_location_between_friends() {
         "sequence": 1,
         "timestamp": now,
         "retainUntil": now + 3_600_000,
-        "ciphertext": "c2VjcmV0",
-        "signature": "c2ln",
+        "keyId": Uuid::nil(),
+        "ciphertext": "A".repeat(215),
     });
     let message = json!({ "type": "location", "envelopes": [envelope] });
     alice
@@ -349,8 +349,8 @@ async fn the_client_announces_its_session_first() {
                 "sequence": 1,
                 "timestamp": now,
                 "retainUntil": null,
-                "ciphertext": "c2VjcmV0",
-                "signature": "c2ln",
+                "keyId": Uuid::nil(),
+                "ciphertext": "A".repeat(215),
             }],
         })
         .to_string()

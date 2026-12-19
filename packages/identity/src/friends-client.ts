@@ -1,6 +1,7 @@
 import type {
   FriendInfo,
   FriendPermissions,
+  LocationKeyCertificate,
   SharingState,
   CreateInvitation,
   InvitationCreated,
@@ -109,6 +110,15 @@ export class FriendsClient {
 
   verify(friendId: string) {
     return this.#request<void>('POST', `/friends/${friendId}/verify`);
+  }
+
+  /**
+   * Stores a certificate of this identity's location key, for verified friends to encrypt
+   * to. Uploading one the server has changes nothing, so this is repeated after every
+   * sign-in (docs/CRYPTOGRAPHY.md, "Location keys").
+   */
+  uploadLocationKey(certificate: LocationKeyCertificate) {
+    return this.#request<void>('PUT', '/location-keys', certificate);
   }
 
   remove(friendId: string) {

@@ -26,6 +26,7 @@ const server = (id: string, permissions: FriendPermissions): FriendInfo => ({
   identity: { identityId: id, signingKey: `sign-${id}`, encryptionKey: `enc-${id}` },
   verifiedByMe: true,
   verifiedByThem: true,
+  locationKeys: [],
   permissions,
 });
 

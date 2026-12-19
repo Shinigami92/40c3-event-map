@@ -5,3 +5,7 @@ export * from './invite-links.ts';
 export * from './friends-client.ts';
 export * from './friendship.ts';
 export * from './sharing.ts';
+export * from './location-keys.ts';
+export * from './replay.ts';
+export * from './location-feed.ts';
+export * from './location-sharing.ts';

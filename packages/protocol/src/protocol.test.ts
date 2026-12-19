@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseServerMessage, type EncryptedLocationEnvelope } from './index.ts';
+import {
+  parseLocationKeyCertificate,
+  parseServerMessage,
+  type EncryptedLocationEnvelope,
+  type LocationKeyCertificate,
+} from './index.ts';
 
 const A = '0b6c3f0e-5f7a-4c1e-9a43-0c5d3e6f7a81';
 const B = '7d2e1a9b-3c4f-4e5d-8b6a-1f2e3d4c5b6a';
@@ -13,7 +18,14 @@ const envelope: EncryptedLocationEnvelope = {
   sequence: 3,
   timestamp: 1_798_000_000_000,
   retainUntil: null,
+  keyId: B,
   ciphertext: 'c2VjcmV0',
+};
+
+const certificate: LocationKeyCertificate = {
+  keyId: B,
+  notAfter: 1_798_046_800_000,
+  publicKey: 'cHVibGlj',
   signature: 'c2ln',
 };
 
@@ -30,6 +42,7 @@ describe('parseServerMessage', () => {
       { type: 'presence', identityId: A, online: true },
       { type: 'location', envelope, held: true },
       { type: 'sharingStopped', identityId: A },
+      { type: 'locationKey', identityId: A, certificate },
       { type: 'rejected', code: 'outOfOrder', sequence: 3 },
       { type: 'rejected', code: 'rateLimited', sequence: null },
     ];
@@ -49,6 +62,14 @@ describe('parseServerMessage', () => {
       { type: 'location', envelope: { ...envelope, ciphertext: '{}' }, held: false },
       { type: 'location', envelope: { ...envelope, sequence: -1 }, held: false },
       { type: 'location', envelope, held: 'yes' },
+      { type: 'location', envelope: { ...envelope, keyId: 'key' }, held: false },
+      // The signature travels inside the ciphertext: an envelope with one outside is not
+      // this protocol.
+      { type: 'location', envelope: { ...envelope, signature: 'c2ln' }, held: false },
+      { type: 'locationKey', identityId: A },
+      { type: 'locationKey', identityId: 'someone', certificate },
+      { type: 'locationKey', identityId: A, certificate, extra: 1 },
+      { type: 'locationKey', identityId: A, certificate: { ...certificate, notAfter: '1' } },
       // Session IDs come from the client; a welcome that hands one out is not the protocol.
       {
         type: 'welcome',
@@ -70,5 +91,24 @@ describe('parseServerMessage', () => {
       const text = typeof message === 'string' ? message : JSON.stringify(message);
       expect(parseServerMessage(text)).toBeNull();
     }
+  });
+});
+
+describe('parseLocationKeyCertificate', () => {
+  it('accepts a certificate and nothing else', () => {
+    expect(parseLocationKeyCertificate(certificate)).toEqual(certificate);
+    const bad: unknown[] = [
+      null,
+      'certificate',
+      [certificate],
+      { ...certificate, keyId: 'key' },
+      { ...certificate, notAfter: -1 },
+      { ...certificate, notAfter: 1.5 },
+      { ...certificate, publicKey: 'not base64url!' },
+      { ...certificate, signature: 7 },
+      { ...certificate, identityId: A },
+      { keyId: B, notAfter: 1, publicKey: 'cHVibGlj' },
+    ];
+    for (const value of bad) expect(parseLocationKeyCertificate(value)).toBeNull();
   });
 });

@@ -2,7 +2,9 @@
 //! (`pnpm db:up`, then `DATABASE_URL=postgres://event_map:event_map@127.0.0.1:5432/event_map`);
 //! each test works in its own schema, which it drops at the end.
 
-use event_map_server::hub::{self, IdentityKeys, Permissions};
+use ed25519_dalek::{Signer as _, SigningKey};
+use event_map_server::hub::{self, IdentityKeys, LocationKey, Permissions};
+use event_map_server::location_keys::certificate_bytes;
 use event_map_server::protocol::LocationPrecision;
 use event_map_server::store::{self, Store};
 use event_map_server::{Config, Hub};
@@ -86,6 +88,79 @@ fn register(hub: &Hub, seed: u8) -> Uuid {
     let id = Uuid::new_v4();
     hub.register_identity(id, keys(seed)).unwrap();
     id
+}
+
+/// A registered identity that can sign location-key certificates.
+fn signer(hub: &Hub, seed: u8) -> (Uuid, SigningKey) {
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let id = Uuid::new_v4();
+    let keys = IdentityKeys {
+        signing: key.verifying_key().to_bytes(),
+        encryption: [seed; 32],
+    };
+    hub.register_identity(id, keys).unwrap();
+    (id, key)
+}
+
+fn location_key(id: Uuid, key: &SigningKey, valid_for_ms: i64) -> LocationKey {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let mut location_key = LocationKey {
+        key_id: Uuid::new_v4(),
+        not_after: i64::try_from(now.as_millis()).unwrap() + valid_for_ms,
+        public_key: rand::random(),
+        signature: [0; 64],
+    };
+    location_key.signature = key.sign(&certificate_bytes(id, &location_key)).to_bytes();
+    location_key
+}
+
+#[tokio::test]
+async fn location_keys_survive_a_restart_and_go_when_expired_or_with_their_identity() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let (hub, store) = db.start().await;
+    let ((alice, alice_key), (bob, bob_key)) = (signer(&hub, 1), signer(&hub, 2));
+    hub.befriend(alice, bob, true);
+    let hour = 60 * 60 * 1000;
+    let first = location_key(alice, &alice_key, hour);
+    let short = location_key(alice, &alice_key, 300);
+    let bobs = location_key(bob, &bob_key, hour);
+    for (id, key) in [(alice, first), (alice, short), (bob, bobs)] {
+        hub.add_location_key(id, key).unwrap();
+    }
+    store::flush(&hub, &store).await.unwrap();
+    // Stored twice changes nothing.
+    hub.mark_dirty([hub::DirtyKey::LocationKey(alice, first.key_id)]);
+    store::flush(&hub, &store).await.unwrap();
+    let mut stored = store.load().await.unwrap().location_keys;
+    stored.sort_by_key(|&(_, key)| key.key_id);
+    let mut expected = vec![(alice, first), (alice, short), (bob, bobs)];
+    expected.sort_by_key(|&(_, key)| key.key_id);
+    assert_eq!(stored, expected);
+
+    // A restart: friends get the keys again.
+    let (hub, store) = db.start().await;
+    let alices_friend = &hub.friends(alice)[0];
+    assert_eq!(alices_friend.location_keys, vec![bobs]);
+
+    // The expired one is deleted by the sweep.
+    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+    hub.sweep();
+    store::flush(&hub, &store).await.unwrap();
+    let mut stored = store.load().await.unwrap().location_keys;
+    stored.sort_by_key(|&(_, key)| key.key_id);
+    let mut expected = vec![(alice, first), (bob, bobs)];
+    expected.sort_by_key(|&(_, key)| key.key_id);
+    assert_eq!(stored, expected);
+
+    // Deleting the identity deletes its keys.
+    assert!(hub.delete_identity(alice));
+    store::flush(&hub, &store).await.unwrap();
+    assert_eq!(store.load().await.unwrap().location_keys, vec![(bob, bobs)]);
+    db.drop_schema().await;
 }
 
 #[tokio::test]
@@ -256,11 +331,17 @@ async fn one_owner_at_a_time_and_delete_all() {
     register(&hub, 1);
     let (alice, bob) = (register(&hub, 2), register(&hub, 3));
     hub.befriend(alice, bob, true);
+    // A location key, which goes with its identity.
+    let (dave, dave_key) = signer(&hub, 5);
+    hub.add_location_key(dave, location_key(dave, &dave_key, 60_000))
+        .unwrap();
     // A tombstone, which goes too.
     let carol = register(&hub, 4);
     hub.delete_identity(carol);
     store::flush(&hub, &store).await.unwrap();
-    assert_eq!(store.load().await.unwrap().tombstones.len(), 1);
+    let before = store.load().await.unwrap();
+    assert_eq!(before.tombstones.len(), 1);
+    assert_eq!(before.location_keys.len(), 1);
     drop(owner);
     // Released when the owner goes away (its connection closes).
     let mut claimed = None;
@@ -272,7 +353,7 @@ async fn one_owner_at_a_time_and_delete_all() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(claimed.is_some());
-    assert_eq!(other.delete_all().await.unwrap(), (3, 1));
+    assert_eq!(other.delete_all().await.unwrap(), (4, 1));
     assert_eq!(other.load().await.unwrap(), Default::default());
     db.drop_schema().await;
 }

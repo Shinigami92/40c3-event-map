@@ -17,10 +17,11 @@ timestamp: number,
  */
 retainUntil: number | null, 
 /**
- * Base64url, opaque to the server.
+ * The recipient's location key the envelope is encrypted to. Opaque to the server.
  */
-ciphertext: string, 
+keyId: string, 
 /**
- * Base64url, opaque to the server (not verified until the crypto design is reviewed).
+ * Base64url of 161 bytes: the encapsulated key and the sealed payload and signature
+ * (docs/CRYPTOGRAPHY.md, "Location envelope"). Opaque to the server.
  */
-signature: string, };
+ciphertext: string, };

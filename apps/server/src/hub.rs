@@ -2,9 +2,10 @@
 //!
 //! Memory is authoritative while the server runs. Location data stays here only as
 //! ciphertext and is never logged (SPEC.md §12–15); a restart loses presence, held
-//! positions, sessions and invitations by design (§13). Identities and friendships (with
-//! verifications and permissions) are also written to PostgreSQL (`store`, §14): changes
-//! mark their record dirty, and the store's writer copies the current state.
+//! positions, sessions and invitations by design (§13). Identities, friendships (with
+//! verifications and permissions) and location-key certificates are also written to
+//! PostgreSQL (`store`, §14): changes mark their record dirty, and the store's writer
+//! copies the current state.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,6 +35,34 @@ pub enum DirtyKey {
     Identity(Uuid),
     /// The unordered pair, smaller ID first.
     Friendship(Uuid, Uuid),
+    /// The identity and the key ID.
+    LocationKey(Uuid, Uuid),
+}
+
+/// A location key with its certificate (docs/CRYPTOGRAPHY.md, "Location keys"): public, and
+/// signed by its identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocationKey {
+    pub key_id: Uuid,
+    /// Senders stop using the key at this time (ms since epoch).
+    pub not_after: i64,
+    /// X25519.
+    pub public_key: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+/// Why `Hub::add_location_key` refused a certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocationKeyError {
+    /// No such identity, or one without keys.
+    Unknown,
+    RateLimited,
+    /// `notAfter` has passed, or is further ahead than a certificate may reach.
+    Lifetime,
+    /// A key of low order, or not signed by the identity.
+    Invalid,
+    /// The key ID is in use for another certificate.
+    Conflict,
 }
 
 /// A calendar day (UTC) as days since 1970-01-01. Activity is kept per day, not to the
@@ -109,8 +138,13 @@ pub enum Record {
     Friendship(FriendshipRecord),
     /// The friendship ended: delete it.
     NoFriendship(Uuid, Uuid),
-    /// The identity was deleted; its friendships go with it, its tombstone stays.
+    /// The identity was deleted; its friendships and location keys go with it, its
+    /// tombstone stays.
     NoIdentity(Uuid, Option<Tombstone>),
+    /// A location key of the identity.
+    LocationKey(Uuid, LocationKey),
+    /// The location key (identity, key ID) expired or was replaced: delete it.
+    NoLocationKey(Uuid, Uuid),
 }
 
 /// Durable state loaded at startup.
@@ -119,6 +153,8 @@ pub struct Snapshot {
     pub identities: Vec<IdentityRecord>,
     pub friendships: Vec<FriendshipRecord>,
     pub tombstones: Vec<Tombstone>,
+    /// Each with its identity.
+    pub location_keys: Vec<(Uuid, LocationKey)>,
 }
 
 struct Persistence {
@@ -128,8 +164,6 @@ struct Persistence {
 
 /// One direction of a friendship, as set by its owner (SPEC.md §11).
 pub type Permissions = FriendPermissions;
-
-const MAX_SIGNATURE_BYTES: usize = 512;
 
 struct AuthSession {
     identity_id: Uuid,
@@ -230,6 +264,9 @@ pub struct FriendRecord {
     pub verified_by_them: bool,
     /// The viewer's settings for this friend.
     pub permissions: Permissions,
+    /// The friend's location keys that have not expired; empty unless both sides verified
+    /// each other.
+    pub location_keys: Vec<LocationKey>,
 }
 
 /// Crockford's base32 alphabet: no I, L, O or U, so codes are easy to read aloud and type.
@@ -290,6 +327,10 @@ struct IdentityState {
     active_on: Day,
     /// Messages over all its connections.
     bucket: Option<TokenBucket>,
+    /// Its location-key certificates (docs/CRYPTOGRAPHY.md, "Location keys").
+    location_keys: Vec<LocationKey>,
+    /// New location keys.
+    location_key_bucket: Option<TokenBucket>,
 }
 
 #[derive(Default)]
@@ -384,10 +425,27 @@ const DEV_PAYLOAD_PREFIX: &str = "eyJmb3JtYXQiOiJkZXYt";
 /// (docs/HARDENING.md, "Release checks").
 const REFUSES_DEV_PAYLOAD: bool = cfg!(not(feature = "dev-auth"));
 
+/// The `ciphertext` of every location envelope is 161 bytes (docs/CRYPTOGRAPHY.md,
+/// "Location envelope"): 215 characters of base64url.
+const ENVELOPE_CIPHERTEXT_CHARS: usize = 215;
+
 fn is_base64url(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether `ciphertext` has the form of a location envelope's: the server cannot tell more.
+/// Anything else would be a channel for other data through the relay. A `dev-auth` build
+/// also takes the development payload, of any length.
+fn is_envelope_ciphertext(ciphertext: &str) -> bool {
+    if !is_base64url(ciphertext) {
+        return false;
+    }
+    if ciphertext.starts_with(DEV_PAYLOAD_PREFIX) {
+        return !REFUSES_DEV_PAYLOAD;
+    }
+    ciphertext.len() == ENVELOPE_CIPHERTEXT_CHARS
 }
 
 impl Inner {
@@ -445,6 +503,22 @@ impl Inner {
                     a_permissions: permissions(a, b),
                     b_permissions: permissions(b, a),
                 }))
+            }
+            DirtyKey::LocationKey(id, key_id) => {
+                let Some(state) = self.identities.get(&id) else {
+                    // Deleted with its identity.
+                    return Some(Record::NoLocationKey(id, key_id));
+                };
+                state.keys?;
+                Some(
+                    state
+                        .location_keys
+                        .iter()
+                        .find(|key| key.key_id == key_id)
+                        .map_or(Record::NoLocationKey(id, key_id), |&key| {
+                            Record::LocationKey(id, key)
+                        }),
+                )
             }
         }
     }
@@ -547,6 +621,20 @@ impl Inner {
                 _ => None,
             })
             .filter(|&friend| self.may_see(identity, friend))
+            .collect()
+    }
+
+    /// Friends who verified the identity's key and whose key it verified: who gets its
+    /// location keys.
+    fn verified_friends_of(&self, identity: Uuid) -> Vec<Uuid> {
+        self.friendships
+            .iter()
+            .filter(|&(_, &verified)| verified)
+            .filter_map(|(&(a, b), _)| match identity {
+                id if id == a => Some(b),
+                id if id == b => Some(a),
+                _ => None,
+            })
             .collect()
     }
 
@@ -738,8 +826,15 @@ impl Hub {
                     last_seen: Instant::now(),
                     active_on: identity.active_on,
                     bucket: None,
+                    location_keys: Vec::new(),
+                    location_key_bucket: None,
                 },
             );
+        }
+        for (id, key) in snapshot.location_keys {
+            if let Some(state) = inner.identities.get_mut(&id) {
+                state.location_keys.push(key);
+            }
         }
         for tombstone in snapshot.tombstones {
             inner
@@ -772,14 +867,14 @@ impl Hub {
         (hub, notify)
     }
 
-    /// Takes the changed records, identities first (friendships refer to them).
+    /// Takes the changed records, identities first (the others refer to them).
     pub fn take_dirty(&self) -> Vec<(DirtyKey, Option<Record>)> {
         let mut inner = self.lock();
         let Some(persistence) = &mut inner.persistence else {
             return Vec::new();
         };
         let mut keys: Vec<DirtyKey> = persistence.dirty.drain().collect();
-        keys.sort_by_key(|key| matches!(key, DirtyKey::Friendship(..)));
+        keys.sort_by_key(|key| !matches!(key, DirtyKey::Identity(..)));
         keys.into_iter()
             .map(|key| (key, inner.record(key)))
             .collect()
@@ -882,6 +977,8 @@ impl Hub {
                 last_seen: Instant::now(),
                 active_on: today(),
                 bucket: None,
+                location_keys: Vec::new(),
+                location_key_bucket: None,
             },
         );
         inner.mark(DirtyKey::Identity(id));
@@ -1186,13 +1283,22 @@ impl Hub {
     /// An identity's friends with their keys (development identities without keys left out).
     pub fn friends(&self, identity: Uuid) -> Vec<FriendRecord> {
         let inner = self.lock();
+        let now_ms = now_ms();
         inner
             .friends_of(identity)
             .into_iter()
             .filter_map(|friend| {
+                let state = inner.identities.get(&friend)?;
+                let verified = inner.friendships.get(&pair(identity, friend)) == Some(&true);
                 Some(FriendRecord {
                     id: friend,
-                    keys: inner.identities.get(&friend)?.keys?,
+                    keys: state.keys?,
+                    location_keys: state
+                        .location_keys
+                        .iter()
+                        .filter(|key| verified && key.not_after > now_ms)
+                        .copied()
+                        .collect(),
                     verified_by_me: inner.verifications.contains(&(identity, friend)),
                     verified_by_them: inner.verifications.contains(&(friend, identity)),
                     permissions: inner
@@ -1203,6 +1309,75 @@ impl Hub {
                 })
             })
             .collect()
+    }
+
+    /// Stores a location-key certificate of the identity and hands it to its connected,
+    /// verified friends. A certificate that is stored already changes nothing and costs
+    /// nothing; a new one counts against the identity's limit and must be signed by the
+    /// identity, for a usable key, and end within the time a certificate may reach.
+    pub fn add_location_key(
+        &self,
+        identity: Uuid,
+        key: LocationKey,
+    ) -> Result<(), LocationKeyError> {
+        let config = &self.config;
+        let mut inner = self.lock();
+        let now = Instant::now();
+        let state = inner
+            .identities
+            .get_mut(&identity)
+            .ok_or(LocationKeyError::Unknown)?;
+        let signing_key = state.keys.ok_or(LocationKeyError::Unknown)?.signing;
+        if let Some(stored) = state.location_keys.iter().find(|k| k.key_id == key.key_id) {
+            return if *stored == key {
+                Ok(())
+            } else {
+                Err(LocationKeyError::Conflict)
+            };
+        }
+        if !state
+            .location_key_bucket
+            .get_or_insert_with(|| TokenBucket::full(config.location_key_burst, now))
+            .take(
+                config.location_key_rate_per_second,
+                config.location_key_burst,
+                now,
+            )
+        {
+            return Err(LocationKeyError::RateLimited);
+        }
+        let now_ms = now_ms();
+        if key.not_after <= now_ms
+            || key.not_after - now_ms > duration_ms(config.location_key_max_ahead)
+        {
+            return Err(LocationKeyError::Lifetime);
+        }
+        if !crate::location_keys::verify(identity, &signing_key, &key) {
+            return Err(LocationKeyError::Invalid);
+        }
+        let mut replaced = Vec::new();
+        while state.location_keys.len() >= config.max_location_keys.max(1) {
+            // The one that ends first: senders use the newest.
+            let Some(first) = (0..state.location_keys.len())
+                .min_by_key(|&index| state.location_keys[index].not_after)
+            else {
+                break;
+            };
+            replaced.push(state.location_keys.swap_remove(first).key_id);
+        }
+        state.location_keys.push(key);
+        for key_id in replaced {
+            inner.mark(DirtyKey::LocationKey(identity, key_id));
+        }
+        inner.mark(DirtyKey::LocationKey(identity, key.key_id));
+        let message = ServerMessage::LocationKey {
+            identity_id: identity,
+            certificate: crate::location_keys::to_wire(&key),
+        };
+        for friend in inner.verified_friends_of(identity) {
+            inner.send(friend, &message);
+        }
+        Ok(())
     }
 
     /// The verifier compared the safety number with the friend in person.
@@ -1505,14 +1680,9 @@ impl Hub {
                 Some(RejectCode::UnsupportedVersion)
             } else if envelope.sender_id != identity_id || envelope.session_id != session_id {
                 Some(RejectCode::WrongSender)
-            } else if envelope.ciphertext.len() > config.max_ciphertext_bytes
-                || envelope.signature.len() > MAX_SIGNATURE_BYTES
-            {
+            } else if envelope.ciphertext.len() > config.max_ciphertext_bytes {
                 Some(RejectCode::TooLarge)
-            } else if !is_base64url(&envelope.ciphertext)
-                || !is_base64url(&envelope.signature)
-                || (REFUSES_DEV_PAYLOAD && envelope.ciphertext.starts_with(DEV_PAYLOAD_PREFIX))
-            {
+            } else if !is_envelope_ciphertext(&envelope.ciphertext) {
                 Some(RejectCode::InvalidMessage)
             } else if now_ms.saturating_sub(envelope.timestamp)
                 > duration_ms(config.max_message_age)
@@ -1610,7 +1780,7 @@ impl Hub {
     // ------------------------------------------------------------ housekeeping
 
     /// Closes silent sessions, announces identities gone after the presence TTL, and
-    /// deletes expired held positions and authentication sessions.
+    /// deletes expired held positions, location keys and authentication sessions.
     pub fn sweep(&self) {
         let ttl = self.config.presence_ttl;
         let now = Instant::now();
@@ -1644,6 +1814,20 @@ impl Hub {
         inner
             .held
             .retain(|_, envelope| envelope.retain_until.is_some_and(|until| until >= now_ms));
+        // Nobody encrypts to an expired location key.
+        let mut expired = Vec::new();
+        for (&id, state) in &mut inner.identities {
+            state.location_keys.retain(|key| {
+                let valid = key.not_after > now_ms;
+                if !valid {
+                    expired.push(DirtyKey::LocationKey(id, key.key_id));
+                }
+                valid
+            });
+        }
+        for key in expired {
+            inner.mark(key);
+        }
         inner.auth.retain(|_, session| session.valid(now));
         inner.close_signed_out(now);
         inner
@@ -1701,6 +1885,11 @@ impl Hub {
             online: inner.identities.values().filter(|s| s.online).count(),
             friendships: inner.friendships.len(),
             held_positions: inner.held.len(),
+            location_keys: inner
+                .identities
+                .values()
+                .map(|state| state.location_keys.len())
+                .sum(),
             open_invitations: inner.invitations.len(),
             pending_writes: inner.persistence.as_ref().map_or(0, |p| p.dirty.len()),
         }
@@ -1716,6 +1905,7 @@ pub struct Status {
     pub online: usize,
     pub friendships: usize,
     pub held_positions: usize,
+    pub location_keys: usize,
     pub open_invitations: usize,
     /// Changes not yet written to the database.
     pub pending_writes: usize,
@@ -1724,6 +1914,8 @@ pub struct Status {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     use super::*;
     use crate::protocol::ServerMessage as S;
@@ -1777,8 +1969,8 @@ mod tests {
             sequence,
             timestamp: now_ms(),
             retain_until: Some(now_ms() + 60 * 60 * 1000),
-            ciphertext: "c2VjcmV0".to_owned(),
-            signature: "c2ln".to_owned(),
+            key_id: Uuid::nil(),
+            ciphertext: "A".repeat(ENVELOPE_CIPHERTEXT_CHARS),
         }
     }
 
@@ -1926,10 +2118,17 @@ mod tests {
         not_base64.ciphertext = "{\"x\":1}".to_owned();
         let mut large = envelope(&alice, bob.id, 7);
         large.ciphertext = "A".repeat(hub.config().max_ciphertext_bytes + 1);
+        // Not the length of an envelope: the relay carries nothing else.
+        let mut short = envelope(&alice, bob.id, 8);
+        short.ciphertext.pop();
+        let mut long = envelope(&alice, bob.id, 9);
+        long.ciphertext.push('A');
         let rejections = send(
             &hub,
             &alice,
-            vec![forged, stale, future, retention, version, not_base64, large],
+            vec![
+                forged, stale, future, retention, version, not_base64, large, short, long,
+            ],
         );
         assert_eq!(
             codes(&rejections),
@@ -1941,6 +2140,8 @@ mod tests {
                 RejectCode::UnsupportedVersion,
                 RejectCode::InvalidMessage,
                 RejectCode::TooLarge,
+                RejectCode::InvalidMessage,
+                RejectCode::InvalidMessage,
             ]
         );
         assert_eq!(hub.held_count(), 0);
@@ -1970,12 +2171,25 @@ mod tests {
         plaintext.ciphertext = URL_SAFE_NO_PAD.encode(
             br#"{"format":"dev-unencrypted-v1","levelId":"l0","point":[1,2],"accuracyMeters":3}"#,
         );
-        let rejections = send(&hub, &alice, vec![plaintext]);
+        // The same, padded to the length of an envelope.
+        let mut padded = envelope(&alice, bob.id, 2);
+        let json = format!(
+            r#"{{"format":"dev-unencrypted-v1","pad":"{}"}}"#,
+            "x".repeat(161 - 40)
+        );
+        padded.ciphertext = URL_SAFE_NO_PAD.encode(json);
+        assert_eq!(padded.ciphertext.len(), ENVELOPE_CIPHERTEXT_CHARS);
+        // One message each: an update has one envelope per recipient.
+        let mut rejections = send(&hub, &alice, vec![plaintext]);
+        rejections.extend(send(&hub, &alice, vec![padded]));
         if cfg!(feature = "dev-auth") {
             assert!(rejections.is_empty());
-            assert_eq!(bob.locations().len(), 1);
+            assert_eq!(bob.locations().len(), 2);
         } else {
-            assert_eq!(codes(&rejections), vec![RejectCode::InvalidMessage]);
+            assert_eq!(
+                codes(&rejections),
+                vec![RejectCode::InvalidMessage, RejectCode::InvalidMessage]
+            );
             assert!(bob.locations().is_empty());
         }
     }
@@ -2314,6 +2528,7 @@ mod tests {
             }],
             friendships: Vec::new(),
             tombstones: Vec::new(),
+            location_keys: Vec::new(),
         };
         let (hub, _) = Hub::with_snapshot(Config::default(), snapshot);
         let token = hub.issue_session(id).unwrap();
@@ -2559,6 +2774,7 @@ mod tests {
                 })
                 .collect(),
             tombstones: Vec::new(),
+            location_keys: Vec::new(),
         };
         let (restored, _) = Hub::with_snapshot(Config::default(), snapshot);
         assert_eq!(
@@ -2593,5 +2809,378 @@ mod tests {
         hub.revoke_session(&token);
         assert_eq!(hub.authenticate(&token), None);
         assert!(hub.issue_session(Uuid::new_v4()).is_none());
+    }
+
+    // ------------------------------------------------------------ location keys
+
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+
+    /// A registered identity with its signing key.
+    struct Owner {
+        id: Uuid,
+        key: SigningKey,
+    }
+
+    fn owner(hub: &Hub, seed: u8) -> Owner {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let id = Uuid::new_v4();
+        let keys = IdentityKeys {
+            signing: key.verifying_key().to_bytes(),
+            encryption: [seed; 32],
+        };
+        hub.register_identity(id, keys).unwrap();
+        Owner { id, key }
+    }
+
+    /// A certificate signed by `owner`, for the identity `id`.
+    fn certificate_for(
+        owner: &Owner,
+        id: Uuid,
+        not_after: i64,
+        public_key: [u8; 32],
+    ) -> LocationKey {
+        let mut key = LocationKey {
+            key_id: Uuid::new_v4(),
+            not_after,
+            public_key,
+            signature: [0; 64],
+        };
+        key.signature = owner
+            .key
+            .sign(&crate::location_keys::certificate_bytes(id, &key))
+            .to_bytes();
+        key
+    }
+
+    fn certificate(owner: &Owner, not_after: i64) -> LocationKey {
+        certificate_for(owner, owner.id, not_after, rand::random())
+    }
+
+    fn location_keys_of(hub: &Hub, viewer: Uuid, friend: Uuid) -> Vec<LocationKey> {
+        hub.friends(viewer)
+            .into_iter()
+            .find(|record| record.id == friend)
+            .expect("a friend")
+            .location_keys
+    }
+
+    fn certificates(messages: Vec<S>) -> Vec<(Uuid, Uuid)> {
+        messages
+            .into_iter()
+            .filter_map(|m| match m {
+                S::LocationKey {
+                    identity_id,
+                    certificate,
+                } => Some((identity_id, certificate.key_id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn location_keys_reach_verified_friends_only() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob, carol, mallory) = (
+            owner(&hub, 1),
+            owner(&hub, 2),
+            owner(&hub, 3),
+            owner(&hub, 4),
+        );
+        assert!(hub.befriend(alice.id, bob.id, true));
+        // Carol is a friend by link: nobody compared keys yet.
+        assert!(hub.befriend(alice.id, carol.id, false));
+        let (mut b, mut c, mut m) = (
+            connect(&hub, bob.id),
+            connect(&hub, carol.id),
+            connect(&hub, mallory.id),
+        );
+        for device in [&mut b, &mut c, &mut m] {
+            device.drain();
+        }
+
+        let key = certificate(&alice, now_ms() + 13 * HOUR_MS);
+        assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        assert_eq!(certificates(b.drain()), vec![(alice.id, key.key_id)]);
+        assert!(c.drain().is_empty());
+        assert!(m.drain().is_empty());
+        assert_eq!(location_keys_of(&hub, bob.id, alice.id), vec![key]);
+        assert!(location_keys_of(&hub, carol.id, alice.id).is_empty());
+
+        // Verified by one side only is not enough, in either direction.
+        assert!(hub.verify_friend(carol.id, alice.id));
+        assert!(location_keys_of(&hub, carol.id, alice.id).is_empty());
+        assert!(location_keys_of(&hub, alice.id, carol.id).is_empty());
+        assert!(hub.verify_friend(alice.id, carol.id));
+        assert_eq!(location_keys_of(&hub, carol.id, alice.id), vec![key]);
+        assert_eq!(hub.status().location_keys, 1);
+    }
+
+    #[tokio::test]
+    async fn a_location_key_must_be_signed_usable_and_short_lived() {
+        let hub = Hub::new(Config::default());
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        let soon = now_ms() + 13 * HOUR_MS;
+        let add = |key| hub.add_location_key(alice.id, key);
+
+        // Signed by someone else, or by Alice for another identity or with other content.
+        let by_bob = certificate_for(&bob, alice.id, soon, [7; 32]);
+        assert_eq!(add(by_bob), Err(LocationKeyError::Invalid));
+        let for_bob = certificate_for(&alice, bob.id, soon, [7; 32]);
+        assert_eq!(add(for_bob), Err(LocationKeyError::Invalid));
+        let mut extended = certificate(&alice, soon);
+        extended.not_after += 1;
+        assert_eq!(add(extended), Err(LocationKeyError::Invalid));
+        let mut other_key = certificate(&alice, soon);
+        other_key.public_key[0] ^= 1;
+        assert_eq!(add(other_key), Err(LocationKeyError::Invalid));
+        assert_eq!(hub.status().location_keys, 0);
+
+        // The limit counts refused uploads too: start again.
+        let hub = Hub::new(Config::default());
+        let alice = owner(&hub, 1);
+        let add = |key| hub.add_location_key(alice.id, key);
+        // A key of low order, signed correctly (order 8, with and without the top bit).
+        let mut low: [u8; 32] = [
+            0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f,
+            0xc4, 0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16,
+            0x5f, 0x49, 0xb8, 0x00,
+        ];
+        let low_order = certificate_for(&alice, alice.id, soon, low);
+        assert_eq!(add(low_order), Err(LocationKeyError::Invalid));
+        low[31] |= 0x80;
+        let low_order = certificate_for(&alice, alice.id, soon, low);
+        assert_eq!(add(low_order), Err(LocationKeyError::Invalid));
+        assert_eq!(hub.status().location_keys, 0);
+
+        // Expired, or valid for longer than a certificate may be.
+        let hub = Hub::new(Config::default());
+        let alice = owner(&hub, 1);
+        let add = |key| hub.add_location_key(alice.id, key);
+        let max = duration_ms(hub.config().location_key_max_ahead);
+        assert_eq!(max, 13 * HOUR_MS + 5 * 60 * 1000);
+        let expired = certificate(&alice, now_ms());
+        assert_eq!(add(expired), Err(LocationKeyError::Lifetime));
+        let too_long = certificate(&alice, now_ms() + max + 1000);
+        assert_eq!(add(too_long), Err(LocationKeyError::Lifetime));
+        let longest = certificate(&alice, now_ms() + max - 1000);
+        assert_eq!(add(longest), Ok(()));
+        assert_eq!(hub.status().location_keys, 1);
+
+        // Identities that do not exist, or have no keys.
+        let key = certificate(&alice, soon);
+        assert_eq!(
+            hub.add_location_key(Uuid::new_v4(), key),
+            Err(LocationKeyError::Unknown)
+        );
+        let development = hub.create_identity();
+        assert_eq!(
+            hub.add_location_key(development, key),
+            Err(LocationKeyError::Unknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn uploading_a_stored_location_key_again_changes_nothing() {
+        let (hub, notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let _ = notify;
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        let mut b = connect(&hub, bob.id);
+        let soon = now_ms() + 13 * HOUR_MS;
+        let key = certificate(&alice, soon);
+        assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        b.drain();
+        hub.take_dirty();
+
+        // After every sign-in, as often as it likes: no message, no write, no limit.
+        for _ in 0..20 {
+            assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        }
+        assert!(b.drain().is_empty());
+        assert_eq!(hub.dirty_count(), 0);
+
+        // The key ID stays with its certificate.
+        let mut reused = certificate(&alice, soon);
+        reused.key_id = key.key_id;
+        assert_eq!(
+            hub.add_location_key(alice.id, reused),
+            Err(LocationKeyError::Conflict)
+        );
+        assert_eq!(location_keys_of(&hub, bob.id, alice.id), vec![key]);
+
+        // New ones are limited per identity.
+        let burst = hub.config().location_key_burst;
+        assert!((burst - 4.0).abs() < f64::EPSILON);
+        for _ in 1..4 {
+            assert_eq!(
+                hub.add_location_key(alice.id, certificate(&alice, soon)),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            hub.add_location_key(alice.id, certificate(&alice, soon)),
+            Err(LocationKeyError::RateLimited)
+        );
+        // Bob's limit is his own.
+        assert_eq!(
+            hub.add_location_key(bob.id, certificate(&bob, soon)),
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_location_key_replaces_the_one_that_ends_first() {
+        let config = Config {
+            max_location_keys: 2,
+            ..Config::default()
+        };
+        let (hub, _notify) = Hub::with_snapshot(config, Snapshot::default());
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        let now = now_ms();
+        let first = certificate(&alice, now + 2 * HOUR_MS);
+        let second = certificate(&alice, now + HOUR_MS);
+        let third = certificate(&alice, now + 3 * HOUR_MS);
+        for key in [first, second] {
+            assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        }
+        hub.take_dirty();
+        assert_eq!(hub.add_location_key(alice.id, third), Ok(()));
+        let mut kept = location_keys_of(&hub, bob.id, alice.id);
+        kept.sort_by_key(|key| key.not_after);
+        assert_eq!(kept, vec![first, third]);
+        // The database follows: one deleted, one added.
+        let mut records: Vec<Record> = hub
+            .take_dirty()
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
+        records.sort_by_key(|record| matches!(record, Record::LocationKey(..)));
+        assert_eq!(
+            records,
+            vec![
+                Record::NoLocationKey(alice.id, second.key_id),
+                Record::LocationKey(alice.id, third)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_location_keys_are_deleted() {
+        let (hub, _notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let (alice, bob) = (owner(&hub, 1), owner(&hub, 2));
+        assert!(hub.befriend(alice.id, bob.id, true));
+        let short = certificate(&alice, now_ms() + 40);
+        let long = certificate(&alice, now_ms() + HOUR_MS);
+        for key in [short, long] {
+            assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        }
+        hub.take_dirty();
+        std::thread::sleep(Duration::from_millis(60));
+        // Not handed out from the moment it expired, even before the sweep.
+        assert_eq!(location_keys_of(&hub, bob.id, alice.id), vec![long]);
+        assert_eq!(hub.status().location_keys, 2);
+        hub.sweep();
+        assert_eq!(hub.status().location_keys, 1);
+        assert_eq!(
+            hub.take_dirty(),
+            vec![(
+                DirtyKey::LocationKey(alice.id, short.key_id),
+                Some(Record::NoLocationKey(alice.id, short.key_id))
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn location_keys_are_stored_after_their_identity_and_go_with_it() {
+        // In whatever order the changes are kept: the key's row refers to the identity's.
+        for seed in 0..16 {
+            let (hub, _notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+            let owner = owner(&hub, seed);
+            for _ in 0..3 {
+                let key = certificate(&owner, now_ms() + HOUR_MS);
+                assert_eq!(hub.add_location_key(owner.id, key), Ok(()));
+            }
+            let first = hub.take_dirty().into_iter().next();
+            assert!(matches!(first, Some((_, Some(Record::Identity(_))))));
+        }
+        let (hub, _notify) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let alice = owner(&hub, 1);
+        let key = certificate(&alice, now_ms() + HOUR_MS);
+        assert_eq!(hub.add_location_key(alice.id, key), Ok(()));
+        let records: Vec<Record> = hub
+            .take_dirty()
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
+        assert!(matches!(
+            records[..],
+            [Record::Identity(_), Record::LocationKey(id, stored)] if id == alice.id && stored == key
+        ));
+
+        assert!(hub.delete_identity(alice.id));
+        assert_eq!(hub.status().location_keys, 0);
+        // A write that was still pending for the key deletes instead of storing.
+        hub.mark_dirty([DirtyKey::LocationKey(alice.id, key.key_id)]);
+        let records: Vec<Record> = hub
+            .take_dirty()
+            .into_iter()
+            .filter_map(|(_, r)| r)
+            .collect();
+        assert!(matches!(
+            records[..],
+            [Record::NoIdentity(..), Record::NoLocationKey(id, key_id)]
+                if id == alice.id && key_id == key.key_id
+        ));
+    }
+
+    #[tokio::test]
+    async fn location_keys_survive_a_restart() {
+        let key = |seed: u8, not_after| LocationKey {
+            key_id: Uuid::new_v4(),
+            not_after,
+            public_key: [seed; 32],
+            signature: [seed; 64],
+        };
+        let (a, b, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let record = |id, seed| IdentityRecord {
+            id,
+            keys: IdentityKeys {
+                signing: [seed; 32],
+                encryption: [seed; 32],
+            },
+            sharing: true,
+            active_on: today(),
+        };
+        let (stored, expired, orphan) = (
+            key(1, now_ms() + HOUR_MS),
+            key(2, now_ms() - 1),
+            key(3, now_ms() + HOUR_MS),
+        );
+        let (first, second) = pair(a, b);
+        let snapshot = Snapshot {
+            identities: vec![record(a, 1), record(b, 2)],
+            friendships: vec![FriendshipRecord {
+                a: first,
+                b: second,
+                a_verified_b: true,
+                b_verified_a: true,
+                a_permissions: Permissions::DEFAULT,
+                b_permissions: Permissions::DEFAULT,
+            }],
+            tombstones: Vec::new(),
+            location_keys: vec![(a, stored), (a, expired), (gone, orphan)],
+        };
+        let (hub, _notify) = Hub::with_snapshot(Config::default(), snapshot);
+        assert_eq!(location_keys_of(&hub, b, a), vec![stored]);
+        // The expired one is deleted from the database by the first sweep.
+        hub.sweep();
+        assert_eq!(
+            hub.take_dirty(),
+            vec![(
+                DirtyKey::LocationKey(a, expired.key_id),
+                Some(Record::NoLocationKey(a, expired.key_id))
+            )]
+        );
     }
 }

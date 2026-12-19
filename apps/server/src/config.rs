@@ -92,6 +92,15 @@ pub struct Config {
     pub max_message_bytes: usize,
     pub max_envelopes_per_message: usize,
     pub max_ciphertext_bytes: usize,
+    /// Location-key certificates kept per identity; a new one replaces the one that ends
+    /// first.
+    pub max_location_keys: usize,
+    /// How far ahead a certificate's `notAfter` may be: the lifetime of a location key plus
+    /// clock differences (docs/CRYPTOGRAPHY.md, "Location keys").
+    pub location_key_max_ahead: Duration,
+    /// New location keys per second per identity, with bursts up to `location_key_burst`.
+    pub location_key_rate_per_second: f64,
+    pub location_key_burst: f64,
     /// Messages per second per connection, with bursts up to `rate_burst`.
     pub rate_per_second: f64,
     pub rate_burst: f64,
@@ -166,6 +175,13 @@ impl Default for Config {
             max_message_bytes: 64 * 1024,
             max_envelopes_per_message: 64,
             max_ciphertext_bytes: 4 * 1024,
+            // The current key, the one before it while it is still valid, and room for a
+            // device that lost its keys.
+            max_location_keys: 4,
+            location_key_max_ahead: Duration::from_secs(13 * 60 * 60 + 5 * 60),
+            // A device makes one every 12 hours.
+            location_key_rate_per_second: 1.0 / 3600.0,
+            location_key_burst: 4.0,
             rate_per_second: 10.0,
             rate_burst: 20.0,
             identity_rate_per_second: 20.0,

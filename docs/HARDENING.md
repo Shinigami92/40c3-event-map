@@ -16,7 +16,7 @@ The limits per address are generous, because many people share one address (mobi
 
 ## Live connections
 
-Bounded so that one identity cannot tie up the relay (`apps/server/src/hub.rs`): at most 6 open WebSocket connections per identity (a new one closes the one heard from longest ago), at most 6 more per identity that have not said `hello` yet (more get `429`), and 20,000 in all (more get `503`); messages per connection (10/s, bursts of 20) and per identity over all its connections (20/s, bursts of 40); at most 64 envelopes per location message, one per recipient. Each redeemed but unconfirmed invitation counts against a cap per identity, and both sides have 10 minutes to confirm.
+Bounded so that one identity cannot tie up the relay (`apps/server/src/hub.rs`): at most 6 open WebSocket connections per identity (a new one closes the one heard from longest ago), at most 6 more per identity that have not said `hello` yet (more get `429`), and 20,000 in all (more get `503`); messages per connection (10/s, bursts of 20) and per identity over all its connections (20/s, bursts of 40); at most 64 envelopes per location message, one per recipient. Each redeemed but unconfirmed invitation counts against a cap per identity, and both sides have 10 minutes to confirm. Location keys (`apps/server/src/location_keys.rs`): at most 4 unexpired certificates per identity, 4 uploads at once and then one an hour; the certificate the server already has costs nothing. A location envelope's ciphertext must have exactly its 215 characters, so the relay carries nothing else.
 
 ## Security headers
 

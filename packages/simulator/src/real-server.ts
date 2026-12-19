@@ -9,6 +9,8 @@ import {
   type WebSocketLike,
 } from '@event-map/protocol';
 import { decodeDevPayload, encodeDevPayload } from './dev-payload.ts';
+
+const NO_KEY = '00000000-0000-0000-0000-000000000000';
 import type { Friendship, OutgoingEvent, Simulation } from './simulation.ts';
 
 /*
@@ -250,7 +252,8 @@ export class RealServerBridge {
         point: position.point,
         accuracyMeters: position.accuracyMeters,
       }),
-      signature: '',
+      // No location key: the development payload is not encrypted to anyone.
+      keyId: NO_KEY,
     };
     if (client.send({ type: 'location', envelopes: [envelope] })) this.#stats.sent++;
   }
@@ -267,6 +270,8 @@ export class RealServerBridge {
     const emit = this.#options.onEvent;
     switch (message.type) {
       case 'welcome':
+      // Synthetic identities upload no location keys.
+      case 'locationKey':
         return;
       case 'rejected':
         return this.#count(message);

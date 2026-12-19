@@ -12,6 +12,7 @@ pub mod friends;
 pub mod hub;
 mod invitations;
 pub mod limits;
+pub mod location_keys;
 pub mod protocol;
 pub mod store;
 mod ws;
@@ -80,7 +81,8 @@ pub fn router_with_database(hub: Arc<Hub>, database: Option<PgPool>) -> Router {
         .route("/ready", get(ready))
         .route("/ws", get(ws::upgrade))
         .merge(auth::routes())
-        .merge(friends::routes());
+        .merge(friends::routes())
+        .merge(location_keys::routes());
     #[cfg(feature = "dev-auth")]
     let router = router.merge(dev::routes());
     router

@@ -10,13 +10,15 @@
  * against a local or staging server, never production: registering thousands of real
  * identities from one address would hit the rate limits, as it should. The server's own
  * work (WebSockets, authorization, relaying, held positions) is the same as in a release
- * build. Envelopes carry random bytes, never positions.
+ * build. Envelopes carry random bytes of an envelope's exact length, never positions: the
+ * relay cannot tell them from real ones, and the generator is not slowed down by encrypting.
+ * The smoke test is what exercises the encryption.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
-import { base64url } from '@event-map/crypto';
+import { base64url, LOCATION_CIPHERTEXT_BYTES } from '@event-map/crypto';
 import {
   PROTOCOL_VERSION,
   RelayClient,
@@ -213,7 +215,11 @@ function report(label: string) {
 
 // ------------------------------------------------------------------ clients
 
-const randomCiphertext = () => base64url(crypto.getRandomValues(new Uint8Array(96)));
+/** As long as a location envelope's ciphertext (docs/CRYPTOGRAPHY.md, "Location envelope"). */
+const randomCiphertext = () =>
+  base64url(crypto.getRandomValues(new Uint8Array(LOCATION_CIPHERTEXT_BYTES)));
+/** No location key: nobody opens these. */
+const NO_KEY = '00000000-0000-0000-0000-000000000000';
 
 function sendUpdate(client: Client) {
   const relay = client.relay!;
@@ -229,7 +235,7 @@ function sendUpdate(client: Client) {
     timestamp: now,
     retainUntil: now + 60 * 60_000,
     ciphertext: randomCiphertext(),
-    signature: '',
+    keyId: NO_KEY,
   }));
   if (relay.send({ type: 'location', envelopes })) {
     stats.updates++;

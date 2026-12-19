@@ -148,6 +148,7 @@ async fn status_loop(hub: Arc<Hub>) {
             identities = status.identities,
             friendships = status.friendships,
             held_positions = status.held_positions,
+            location_keys = status.location_keys,
             open_invitations = status.open_invitations,
             pending_writes = status.pending_writes,
             "status"

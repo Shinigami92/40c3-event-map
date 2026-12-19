@@ -199,6 +199,11 @@ async fn list(State(hub): State<Arc<Hub>>, jar: CookieJar) -> Response {
             verified_by_me: friend.verified_by_me,
             verified_by_them: friend.verified_by_them,
             permissions: friend.permissions,
+            location_keys: friend
+                .location_keys
+                .iter()
+                .map(crate::location_keys::to_wire)
+                .collect(),
         })
         .collect();
     Json(friends).into_response()

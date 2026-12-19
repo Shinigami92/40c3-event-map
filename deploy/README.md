@@ -48,7 +48,9 @@ cp .env.example .env    # RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS, POSTGRES_PASS
 docker compose pull && docker compose up -d
 ```
 
-The relay runs its database migrations on start. After the event (`docs/RUNBOOK.md`, "After the event"), close invitations, stop it and delete every identity, friendship and tombstone:
+The relay runs its database migrations on start. The version with end-to-end encrypted positions adds the table `location_keys` (migration 0004) and the route `PUT /location-keys`, and changes the format of location envelopes: deploy relay and web app of the same version together. It needs no new environment variable.
+
+After the event (`docs/RUNBOOK.md`, "After the event"), close invitations, stop it and delete every identity, friendship and tombstone:
 
 ```sh
 docker compose stop relay
@@ -77,7 +79,7 @@ Web host (`deploy/web/.env`): `WEB_DOMAIN`, `RELAY_UPSTREAM` (the relay host's U
 
 - `GET /api/health` answers `{"status":"ok"}` when the relay runs; `GET /api/ready` answers `{"status":"ready"}` when it also reaches the database, `503` otherwise. Neither says anything else.
 - The relay container's health check runs `event-map-server healthcheck`, which asks `/ready` (the image has no shell or curl); `docker compose ps` shows the result.
-- The relay logs JSON and, once a minute, a status line with totals only (connections, identities online, identities, friendships, held positions, open invitations, pending database writes). Docker keeps at most 5 × 10 MB of logs per container. Caddy logs no requests.
+- The relay logs JSON and, once a minute, a status line with totals only (connections, identities online, identities, friendships, location keys, held positions, open invitations, pending database writes). Docker keeps at most 5 × 10 MB of logs per container. Caddy logs no requests.
 - On `docker compose stop` the relay closes every WebSocket (clients reconnect with backoff) and writes what is left to the database; `stop_grace_period` gives it 30 s.
 
 What to watch and what to do when something goes wrong: `docs/RUNBOOK.md`.
@@ -87,7 +89,8 @@ What to watch and what to do when something goes wrong: `docs/RUNBOOK.md`.
 From any machine with this repository and Node:
 
 ```sh
-pnpm smoke https://map.example.org   # production, with synthetic identities it deletes again
+pnpm smoke https://map.example.org   # production, with synthetic identities it deletes again;
+                                     # two of them exchange an end-to-end encrypted message
 pnpm load-test                       # a local release build with dev-auth; see docs/RUNBOOK.md
 ```
 

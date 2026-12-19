@@ -1,4 +1,5 @@
 import type { EncryptedLocationEnvelope } from './generated/EncryptedLocationEnvelope.ts';
+import type { LocationKeyCertificate } from './generated/LocationKeyCertificate.ts';
 import type { RejectCode } from './generated/RejectCode.ts';
 import type { ServerMessage } from './generated/ServerMessage.ts';
 
@@ -48,15 +49,15 @@ function parseEnvelope(value: unknown): EncryptedLocationEnvelope | null {
       'sequence',
       'timestamp',
       'retainUntil',
+      'keyId',
       'ciphertext',
-      'signature',
     ])
   ) {
     return null;
   }
   const { protocolVersion, senderId, recipientId, sessionId, sequence, timestamp, retainUntil } =
     value;
-  const { ciphertext, signature } = value;
+  const { keyId, ciphertext } = value;
   if (
     !isUint(protocolVersion) ||
     !isUuid(senderId) ||
@@ -65,8 +66,8 @@ function parseEnvelope(value: unknown): EncryptedLocationEnvelope | null {
     !isUint(sequence) ||
     !isUint(timestamp) ||
     !(retainUntil === null || isUint(retainUntil)) ||
-    !isBase64url(ciphertext) ||
-    !isBase64url(signature)
+    !isUuid(keyId) ||
+    !isBase64url(ciphertext)
   ) {
     return null;
   }
@@ -78,9 +79,25 @@ function parseEnvelope(value: unknown): EncryptedLocationEnvelope | null {
     sequence,
     timestamp,
     retainUntil,
+    keyId,
     ciphertext,
-    signature,
   };
+}
+
+/**
+ * A location-key certificate as the server hands it out (in `GET /friends` and the
+ * `locationKey` message), or null. Only the form is checked here: whether it is the
+ * friend's is decided against the pinned signing key (`checkLocationKey`).
+ */
+export function parseLocationKeyCertificate(value: unknown): LocationKeyCertificate | null {
+  if (!isObject(value) || !hasKeys(value, ['keyId', 'notAfter', 'publicKey', 'signature'])) {
+    return null;
+  }
+  const { keyId, notAfter, publicKey, signature } = value;
+  if (!isUuid(keyId) || !isUint(notAfter) || !isBase64url(publicKey) || !isBase64url(signature)) {
+    return null;
+  }
+  return { keyId, notAfter, publicKey, signature };
 }
 
 /**
@@ -144,6 +161,15 @@ export function parseServerMessage(text: string): ServerMessage | null {
       const { identityId } = value;
       if (!hasKeys(value, ['type', 'identityId']) || !isUuid(identityId)) return null;
       return { type: 'sharingStopped', identityId };
+    }
+    case 'locationKey': {
+      const { identityId } = value;
+      const certificate = parseLocationKeyCertificate(value.certificate);
+      if (!hasKeys(value, ['type', 'identityId', 'certificate']) || !isUuid(identityId)) {
+        return null;
+      }
+      if (!certificate) return null;
+      return { type: 'locationKey', identityId, certificate };
     }
     case 'rejected': {
       const { code, sequence } = value;

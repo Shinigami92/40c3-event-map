@@ -3,10 +3,10 @@ import type { Point2D } from '@event-map/venue-model';
 /*
  * NOT ENCRYPTED. Development only.
  *
- * Until the reviewed crypto design exists (SPEC.md §9, docs/CRYPTOGRAPHY.md), simulated
- * attendees put their position into the envelope's `ciphertext` field as plain base64url
- * JSON, so that the real server path can be exercised (§8.3). The server cannot tell the
- * difference and does not care: it never reads the field.
+ * Simulated attendees put their position into the envelope's `ciphertext` field as plain
+ * base64url JSON, so that the simulator can exercise the real server path (SPEC.md §8.3)
+ * at any speed and with hundreds of attendees, without keys for each. The app's own feed
+ * encrypts end to end (docs/CRYPTOGRAPHY.md) and never reads this format.
  *
  * This file is part of the simulator, which production builds do not contain, and it is
  * only ever used with synthetic identities and synthetic positions against a local
