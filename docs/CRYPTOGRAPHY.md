@@ -269,22 +269,33 @@ The sender reduces a position before it encrypts it, for each recipient; a preci
 
 A friend's position is a claim by their device. The recipient accepts a payload only if it has exactly the payload length and `version` 1, `floorIndex` is a floor of the venue model and `x`, `y` are within its bounds plus a margin (the outlines of the model plus 250 m), `accuracyCentimetres` is between 1 m and 1 km, and `source` and `flags` have known values. The sender applies the same bounds and sends nothing from outside them. The UI says that positions are reported by the friend's device.
 
-### Profile (not built)
+### Profile
 
-Display name and avatar, with the envelope construction to each friend's location key and its own context and header. The signature is inside the sealed part here too: `Ed25519-Sign(senderSigningKey, profileHeader || profile)`, with `info = "event-map/profile/v1"` and `aad = profileHeader`.
+A display name and an avatar, both optional, for friends verified in person. A profile is built like a location envelope, to the friend's location key, with its own context and header:
 
 ```
+profile       = version (1) = 1 || avatar (2) || nameLength (1) || name (160, UTF-8, zero padded)
 profileHeader = "event-map/profile/v1" 0x00 || senderId (16) || recipientId (16) || profileVersion (8)
                 || keyId (16) || senderFingerprint (32) || recipientFingerprint (32)
 ```
 
-Sent only to friends verified in person. No freshness check; the recipient keeps the highest `profileVersion` seen, so the server cannot roll back a changed name. The server keeps the latest per pair and deletes it with the friendship.
+The signature is inside the sealed part here too: `signature = Ed25519-Sign(senderSigningKey, profileHeader || profile)`, HPKE Base mode with `info = "event-map/profile/v1"`, `aad = profileHeader` and `plaintext = profile || signature` (228 bytes). `ciphertext = enc (32) || sealed plaintext (244)`: 276 bytes for every profile, so the server cannot tell a long name from a short one, or a name from none.
 
-The recipient validates a profile as it does a position, before it stores or shows it:
+- **Version:** `profileVersion` is a counter on the sender's device, raised by one with every change. There is no freshness check. The recipient keeps the profile with the highest `profileVersion` it has seen and ignores every other, so the server cannot bring back a name that was changed.
+- **Taking a name back:** a profile with `nameLength = 0` says that the sender has no display name. It is sent like any other, so friends drop the old name.
+- **Sending:** `PUT /profiles` with one profile per friend. The app sends only to friends verified in both directions, and the server takes a profile only for those. The server tells each sender which `profileVersion` it holds for which friend, and the app sends again where that is not its current one: after a change, for a new friend, and after the server lost it (for the same version at most every 10 minutes).
+- **A lost counter:** the counter is kept with the profile on the device. If the device loses it and starts again at 1 while the server holds a higher version, the app continues one above that, so friends take the new profile. It believes the server up to 2^40, so a server that names a huge version cannot use the counter up. If the server has lost the profile too, friends keep the old name until the counter passes the version they have, or until they remove the friend and connect again.
+- **The server** keeps the latest profile per sender and recipient **in memory only**, like held positions, and never in the database: a restart loses them, and the senders' apps upload them again. It hands a profile to its recipient with the friend list and, while connected, as a `profile` message. It deletes it with the friendship and with either identity. It sees who has set a profile for whom and how often it changed, and nothing of its content.
+- **The recipient** checks that the profile is for itself, from a pinned friend it verified, to a location key it holds, and newer than the one it has. Then it decrypts with `aad = profileHeader`, verifies the signature with the pinned signing key, and validates the content. Only then it stores the profile with the pinned friend.
 
-- **Display name:** at most 40 characters after NFC normalization, and not empty. No control characters and none that change the text direction (U+061C, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069). Such a profile is rejected, not cleaned.
-- **Look-alikes:** a display name equal to another friend's display name or local name, compared after NFKC, case folding and dropping invisible characters, is shown with a warning that two friends carry this name. Letters of another script that merely look the same pass this check.
-- **Avatar:** a preset's number or the parameters of a generated avatar (SPEC.md §9), never image data, so nothing is decoded. Unknown values give the default avatar.
+The recipient validates a profile as it does a position, before it stores or shows it. A profile that fails is rejected, not cleaned:
+
+- **Form:** version 1; `nameLength` at most 160; the padding all zero; the name valid UTF-8.
+- **Display name:** at most 40 characters (Unicode code points), in NFC. No control characters, no line or paragraph separators, and none that change the text direction (U+061C, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069). No space at either end, and at least one character that is visible. Or no name at all.
+- **Look-alikes:** a display name equal to another friend's display name or local name, compared after NFKC, lower case and dropping invisible characters and spaces, is shown with a warning that two friends carry this name. Letters of another script that merely look the same pass this check.
+- **Avatar:** 0 for none, or the number of a preset symbol (1 to 16). Never image data, so nothing is decoded. An unknown number gives no avatar. The numbers and their symbols are listed in `packages/identity/src/profile-sharing.ts`.
+
+The name a user gave a friend on their own device comes first. The friend's display name is shown where the user gave none, and in the friend's details. A profile that did not open is not shown and not stored; the name the device had stays.
 
 ### Client state (not for 40C3)
 

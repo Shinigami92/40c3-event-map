@@ -31,3 +31,21 @@ export {
   type OpenFailure,
   type VenueFrame,
 } from './location.ts';
+export {
+  PROFILE_AVATARS,
+  PROFILE_CIPHERTEXT_BYTES,
+  PROFILE_CONTEXT,
+  PROFILE_HEADER_BYTES,
+  PROFILE_NAME_CHARACTERS,
+  PROFILE_PAYLOAD_BYTES,
+  decodeProfile,
+  encodeProfile,
+  nameSkeleton,
+  openProfile,
+  profileHeader,
+  sealProfile,
+  validDisplayName,
+  type Profile,
+  type ProfileFailure,
+  type ProfileHeader,
+} from './profile.ts';

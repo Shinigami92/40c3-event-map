@@ -3,6 +3,7 @@ import type { IdentityKeys } from './identity.ts';
 
 export { sealWithEphemeral } from './hpke.ts';
 export { sealLocationWithEphemeral } from './location.ts';
+export { sealProfileWithEphemeral } from './profile.ts';
 
 /*
  * Deterministic keys for test vectors only: private keys from fixed 32-byte seeds. Real
