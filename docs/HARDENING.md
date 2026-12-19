@@ -59,8 +59,11 @@ RFC 9180 §7.1.4 requires that an all-zero X25519 result is refused. The HPKE li
 | Chromium 151 (Playwright)       | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
 | Firefox 152 (Playwright)        | `importKey` already fails, all seven | reproduced            | yes, exports only the public key      |
 | WebKit 27.2 (Playwright, macOS) | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
+| Safari 27.2 on an iPhone        | `deriveBits` fails, all seven        | reproduced            | yes, exports only the public key      |
 
 The same points with the top bit set are not of low order (RFC 7748 masks the bit) and give a non-zero result. The client checks for the all-zero result itself, so an engine that hands it out changes nothing; a test replaces `deriveBits` with one that does.
+
+Storing the keys was measured on the same iPhone (2026-12-19), because Playwright's WebKit does not show what Safari on a phone does. An X25519 key put into IndexedDB as a `CryptoKey` comes back as `null`, in the same page load and after a reload, in every form tried: a non-extractable pair, an extractable pair, and the private key alone. The private key as a JWK comes back, imports as non-extractable and gives a 32-byte agreement. An Ed25519 pair with a non-extractable private key comes back as it was stored. This is why the identity's X25519 key and every location key are kept as a JWK, and the signing key is not (CRYPTOGRAPHY.md, "Storage on the device").
 
 ## Other threats
 
