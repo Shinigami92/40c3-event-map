@@ -11,6 +11,29 @@ phone ──HTTPS──▶ web host (Caddy)              ──HTTPS──▶ re
 
 The API stays on the app's origin under `/api`: the session cookie is `SameSite=Strict` and the Content-Security-Policy allows connections to `'self'` only.
 
+## 40C3: `main` is production
+
+For 40C3 the hosts behind https://40c3.event-map.antifa.pink deploy `main`, not releases: every commit on `main` whose checks all pass is live a few minutes later, typically 5–10. Nobody has to do anything for it. Pull requests, other branches and `v*` tags are not deployed; releases ("Releases") are for other deployments.
+
+The deployment runs outside this repository, on infrastructure of its own. For the newest commit on `main` it
+
+1. waits until all check runs of the commit have finished, and deploys nothing while one of them failed (it checks again every 15 minutes, so running the failed job again is enough);
+2. needs both images `sha-<commit>` in the registry, and verifies their provenance: built by `.github/workflows/images.yml` on `refs/heads/main` from exactly this commit;
+3. runs `docker compose up --wait` on both hosts, with `deploy/web` and `deploy/relay` from that commit and the images pinned by digest. Only changed containers are recreated, PostgreSQL keeps running, and `--wait` waits until the health checks pass.
+
+Only the newest commit counts: commits in between are skipped, and while the newest is red, the last green one stays live. Web and relay host update independently, up to about two minutes apart.
+
+What follows from that:
+
+- **`deploy/` goes live with the commit**, the compose files and the Caddyfiles included.
+- **A new required variable** (`${FOO:?…}`) has to be set on the hosts before the commit that needs it reaches `main`; otherwise `compose up` fails and the old containers keep running. The hosts set the variables in "Environment variables" below. A new variable with a default (`${FOO:-…}`) needs nothing.
+- **Keep the image workflow as it is**: the file name `images.yml`, the tag `sha-<full commit>` and the provenance attestation, which the verification depends on. The hosts are amd64.
+- **Keep the web image on the official `caddy` image**, with its Caddyfile at `/etc/caddy/Caddyfile`: the web host imports that file unchanged and only adds to it (a redirect from `www.`).
+- **Health checks have to mean it.** There is no automatic rollback: an image that passed CI but does not become healthy on a host leaves the service down until a newer commit arrives.
+- **For a minute or two, the new web app can run with the old relay**, or the other way round: keep changes to what app and relay send each other backward compatible, or deploy them in two steps. Migrations run when the relay starts.
+
+A bad commit is rolled back with a revert on `main`, which goes out like any other commit; to stop the deployment at once or pin an older commit, ask whoever runs the hosts (`docs/RUNBOOK.md`, "Rollback").
+
 ## Images
 
 GitHub Actions (`.github/workflows/images.yml`) builds both images on every push to `main` and for every release, and publishes them to the GitHub Container Registry:
@@ -20,25 +43,29 @@ GitHub Actions (`.github/workflows/images.yml`) builds both images on every push
 
 The base images (Node, Rust, distroless, Caddy, PostgreSQL) are pinned by digest, so a rebuild uses exactly the same ones; Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
-| Tag            | What it is                                                            |
-| -------------- | --------------------------------------------------------------------- |
-| `1.2.3`        | The release `v1.2.3` ("Releases"): what production runs.              |
-| `latest`       | The newest release, pre-releases left out.                            |
-| `main`         | The newest build of `main`. Not released: for a staging host at most. |
-| `sha-<commit>` | One build of `main`, for the last commit of each push.                |
+| Tag            | What it is                                                             |
+| -------------- | ---------------------------------------------------------------------- |
+| `1.2.3`        | The release `v1.2.3` ("Releases").                                     |
+| `latest`       | The newest release, pre-releases left out.                             |
+| `main`         | The newest build of `main`; it changes with every push.                |
+| `sha-<commit>` | One build of `main`, for the last commit of each push: what 40C3 runs. |
 
-Pin a deployment to a version with `IMAGE_TAG` in `.env`, so that what runs is what was released. Each image has a signed build provenance attestation; check it before deploying, here that the image was built by this repository's image workflow from the release tag:
+Pin a deployment with `IMAGE_TAG` in `.env`: to a version, so that what runs is what was released, or as at 40C3 to `sha-<commit>`. Each image has a signed build provenance attestation; check it before deploying, here that the image was built by this repository's image workflow from the release tag, or from a commit on `main`:
 
 ```sh
 gh attestation verify oci://ghcr.io/shinigami92/40c3-event-map-web:1.2.3 --repo Shinigami92/40c3-event-map \
   --signer-workflow Shinigami92/40c3-event-map/.github/workflows/images.yml --source-ref refs/tags/v1.2.3
+
+gh attestation verify oci://ghcr.io/shinigami92/40c3-event-map-web:sha-<commit> --repo Shinigami92/40c3-event-map \
+  --signer-workflow Shinigami92/40c3-event-map/.github/workflows/images.yml --source-ref refs/heads/main \
+  --source-digest <commit>
 ```
 
 `docker compose pull && docker compose up -d` deploys the published images; `docker compose up -d --build` builds them on the host instead.
 
 ## Releases
 
-What goes live is a release: a tag `v<major>.<minor>.<patch>` on `main`, such as `v1.2.3`. `v1.2.3-rc.1` (also `alpha`, `beta`) is a pre-release, to try on a staging host. The tag alone is the version; the `version` fields in `package.json` and `Cargo.toml` stay `0.0.0`.
+Outside 40C3 ("40C3: `main` is production"), what goes live is a release: a tag `v<major>.<minor>.<patch>` on `main`, such as `v1.2.3`. `v1.2.3-rc.1` (also `alpha`, `beta`) is a pre-release, to try on a staging host. The tag alone is the version; the `version` fields in `package.json` and `Cargo.toml` stay `0.0.0`.
 
 Relay and web app of one release belong together, so the number says what a deployment has to expect: raise the minor version when the release adds a database migration or changes what app and relay send each other (rolling back then needs `docs/RUNBOOK.md`, "Rollback"), the patch version otherwise.
 
@@ -102,15 +129,15 @@ docker compose run --rm relay delete-all-data --yes
 
 Relay host (`deploy/relay/.env`):
 
-| Variable                     | Meaning                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `RELAY_DOMAIN`               | This host's name; Caddy gets its certificate for it.                                  |
-| `WEB_DOMAIN`                 | The app's host name; the only origin the relay allows (`ALLOWED_ORIGINS`).            |
-| `WEB_PROXY_IPS`              | The web host's public addresses, space-separated; nobody else may connect.            |
-| `POSTGRES_PASSWORD`          | URL-safe; part of the relay's `DATABASE_URL`.                                         |
-| `DELETE_INACTIVE_AFTER_DAYS` | Identities not signed in for this many days are deleted (default 60, `0` keeps them). |
-| `INVITATIONS_CLOSED`         | `true` after the event: no new invitations; existing friendships keep working.        |
-| `IMAGE_TAG`                  | The release to run, such as `1.2.3` ("Releases"); `latest` without it.                |
+| Variable                     | Meaning                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `RELAY_DOMAIN`               | This host's name; Caddy gets its certificate for it.                                             |
+| `WEB_DOMAIN`                 | The app's host name; the only origin the relay allows (`ALLOWED_ORIGINS`).                       |
+| `WEB_PROXY_IPS`              | The web host's public addresses, space-separated; nobody else may connect.                       |
+| `POSTGRES_PASSWORD`          | URL-safe; part of the relay's `DATABASE_URL`.                                                    |
+| `DELETE_INACTIVE_AFTER_DAYS` | Identities not signed in for this many days are deleted (default 60, `0` keeps them).            |
+| `INVITATIONS_CLOSED`         | `true` after the event: no new invitations; existing friendships keep working.                   |
+| `IMAGE_TAG`                  | The images to run: a release such as `1.2.3`, or `sha-<commit>` ("Images"); `latest` without it. |
 
 The relay itself also reads `BIND_ADDR` (default `127.0.0.1:8080`; the image sets `0.0.0.0:8080`), `DATABASE_URL` (without it, memory only), `RUN_MIGRATIONS` (`false` when someone else applies them), `ALLOWED_ORIGINS` (comma-separated), `CLIENT_ADDRESS_HEADER` (the header the reverse proxy puts the client address in), `RUST_LOG` (log levels) and `LOG_FORMAT` (`json` for one JSON object per line). `deploy/relay/compose.yaml` sets them.
 

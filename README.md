@@ -120,7 +120,7 @@ A plain `cargo test` reports the PostgreSQL tests (`apps/server/tests/postgres.r
 
 ## Releases
 
-What runs in production is a release: a tag `v<major>.<minor>.<patch>` on `main`. Pushing one runs the checks, publishes both images as that version and then the GitHub release ([deploy/README.md](deploy/README.md), "Releases"):
+For 40C3, `main` is production: every commit on `main` whose checks pass is live at https://40c3.event-map.antifa.pink a few minutes later, and a revert rolls it back ([deploy/README.md](deploy/README.md), "40C3: `main` is production"). Elsewhere what runs in production is a release: a tag `v<major>.<minor>.<patch>` on `main`. Pushing one runs the checks, publishes both images as that version and then the GitHub release ([deploy/README.md](deploy/README.md), "Releases"):
 
 ```sh
 git tag v1.2.3 && git push origin v1.2.3

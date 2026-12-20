@@ -11,7 +11,7 @@ What to check and what to do while Event Map runs at the event (SPEC.md §19). T
 
 ## Before the event
 
-1. Deploy a release on both hosts, pinned to its version (`IMAGE_TAG=1.2.3`), and verify its attestation (`deploy/README.md`, "Images" and "Releases").
+1. Deploy on both hosts. At 40C3 that happens by itself for every commit on `main` whose checks pass (`deploy/README.md`, "40C3: `main` is production"); elsewhere deploy a release, pinned to its version (`IMAGE_TAG=1.2.3`), and verify its attestation (`deploy/README.md`, "Images" and "Releases").
 2. Run the release check against what is deployed (`docs/HARDENING.md`, "Release checks").
 3. Run the smoke test against production from a machine outside both hosts:
 
@@ -58,7 +58,7 @@ What to check and what to do while Event Map runs at the event (SPEC.md §19). T
 | Memory of the relay keeps growing                       | More connections or held positions than expected, or a leak.                                                                                                                                                                                                                                 | Compare `connections` and `held_positions` in the status line with `docker stats`. A restart frees memory and costs every friend's held positions; do it when `pending_writes` is 0.                                                                        |
 | Friends do not see each other                           | Positions are encrypted on the phones; the relay only passes them on. Usual causes: relay and web app of different versions; a phone's clock is wrong by more than a few seconds (its messages are refused as too old or from the future); the two have not both compared the safety number. | Run the smoke test: it sends an encrypted message between two synthetic friends. On the phone: Friends → Your identity shows what was sent, received and refused since the app was opened, with the reason.                                                 |
 | Someone lost their phone and asks for help              | The identity on it can be revoked only with the revocation code its owner saved; the server has no other proof of who owns an identity.                                                                                                                                                      | Point them to the app on any device: Friends → "Lost a phone? Revoke its identity". Without the code neither they nor you can revoke it; their friends remove them from their lists. Do not delete rows by hand: that would let the ID be registered again. |
-| A bad deployment                                        |                                                                                                                                                                                                                                                                                              | Roll back ("Rollback" below).                                                                                                                                                                                                                               |
+| A bad deployment                                        | A commit on `main` broke something its checks did not catch, or its image did not become healthy on a host (there is no automatic rollback).                                                                                                                                                 | Roll back ("Rollback" below).                                                                                                                                                                                                                               |
 | Certificates                                            | Caddy renews them by itself.                                                                                                                                                                                                                                                                 | `docker compose logs caddy` (relay host) or `web` (web host); ports 80 and 443 must stay open.                                                                                                                                                              |
 
 **Restarting the relay** (`docker compose restart relay`) is safe when `pending_writes` is 0: it closes every WebSocket cleanly, writes what is left (up to 10 s) and stops. Apps reconnect with backoff (1 s, 2 s, 4 s, … up to 30 s) and sign in again. Friends' last known positions are gone until the next update; that is by design (SPEC.md §13).
@@ -81,7 +81,9 @@ Restoring brings back the identities and friendships of the backup. Changes sinc
 
 ## Rollback
 
-Go back to the release before, on both hosts: check out its tag, set `IMAGE_TAG` in `.env` to its version and deploy it. The GitHub releases list them, newest first, with what each one changed.
+**At 40C3** (`deploy/README.md`, "40C3: `main` is production"): revert the bad commit on `main`. The revert goes out like any commit, 5–10 minutes after it is pushed, once its checks pass; while they run, the bad commit stays live. To stop deploying at once, or to get back faster, ask whoever runs the hosts: they can pause the deployment and pin an older commit by hand.
+
+**Elsewhere**, go back to the release before, on both hosts: check out its tag, set `IMAGE_TAG` in `.env` to its version and deploy it. The GitHub releases list them, newest first, with what each one changed.
 
 ```sh
 git checkout v1.2.2
@@ -89,7 +91,7 @@ git checkout v1.2.2
 docker compose pull && docker compose up -d
 ```
 
-Migrations only go forward. If the bad version added a migration, the older relay refuses to start against the newer schema; start it with `RUN_MIGRATIONS=false` in `.env` only if the migration's notes say the older code works with it, otherwise restore the last backup made before the deployment.
+Migrations only go forward, and neither a revert nor an older release undoes one. If the bad version added a migration, the older relay refuses to start against the newer schema. Start it with `RUN_MIGRATIONS: "false"` in the relay's `environment` in `deploy/relay/compose.yaml` (a line in `.env` does not reach the container) only if the migration's notes say the older code works with it, otherwise restore the last backup made before the deployment. At 40C3 that change goes into the revert commit itself, since the hosts take `compose.yaml` from the commit.
 
 Migration 0004 (`location_keys`, with the end-to-end encrypted positions): the older relay works with the table in place, so `RUN_MIGRATIONS=false` is enough. Roll the web app back with it: the older relay does not take the newer app's messages.
 
