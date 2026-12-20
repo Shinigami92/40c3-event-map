@@ -972,6 +972,18 @@ impl Hub {
             inner.permissions.insert((f.a, f.b), f.a_permissions);
             inner.permissions.insert((f.b, f.a), f.b_permissions);
         }
+        // A revoked ID never comes back. A relay without revocations (before migration 0005)
+        // could have registered it again, which an upgrade then loads as a live identity:
+        // delete it as a revocation would have (review of 2026-12-20, S9).
+        let revived: Vec<Uuid> = inner
+            .identities
+            .keys()
+            .copied()
+            .filter(|&id| inner.revocations.contains_key(&revoked_id_hash(id)))
+            .collect();
+        for id in revived {
+            inner.delete_identity(id);
+        }
         let hub = Self {
             config,
             inner: Mutex::new(inner),
@@ -1600,14 +1612,16 @@ impl Hub {
     ) -> Result<(), RevokeError> {
         let mut inner = self.lock();
         let id_hash = revoked_id_hash(id);
-        if let Some(kept) = inner.revocations.get(&id_hash) {
+        if let Some(&kept) = inner.revocations.get(&id_hash) {
             // The keys are gone with the identity: the signature kept says whose it was.
             let message = crate::auth::revoke_message(id, keys);
-            return if crate::auth::verify(&keys.signing, &message, kept) {
-                Ok(())
-            } else {
-                Err(RevokeError::Unknown)
-            };
+            if !crate::auth::verify(&keys.signing, &message, &kept) {
+                return Err(RevokeError::Unknown);
+            }
+            // Revoked means gone, with any key: should the ID be live all the same, revoking
+            // again deletes it (review of 2026-12-20, S9).
+            inner.delete_identity(id);
+            return Ok(());
         }
         match inner.identities.get(&id).map(|state| state.keys) {
             Some(registered) => {
@@ -2811,6 +2825,67 @@ mod tests {
         );
         assert_eq!(hub.revocations(&[alice]), vec![(alice, signature)]);
         assert!(hub.take_dirty().is_empty());
+    }
+
+    /// Review of 2026-12-20, S9: a revoked ID that is live all the same (registered again by
+    /// a relay without revocations) is deleted on load, and by revoking it again.
+    #[tokio::test]
+    async fn a_revoked_id_that_came_back_is_deleted() {
+        let (hub, _) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let (alice, keys, signature) = revocable(&hub, 1);
+        let (bob, _, _) = revocable(&hub, 2);
+        assert!(hub.befriend(alice, bob, true));
+        let records = |hub: &Hub| -> Vec<Record> {
+            hub.take_dirty()
+                .into_iter()
+                .filter_map(|(_, r)| r)
+                .collect()
+        };
+        let mut snapshot = Snapshot::default();
+        for record in records(&hub) {
+            match record {
+                Record::Identity(identity) => snapshot.identities.push(identity),
+                Record::Friendship(friendship) => snapshot.friendships.push(friendship),
+                _ => {}
+            }
+        }
+        assert_eq!(snapshot.identities.len(), 2);
+        assert_eq!(snapshot.friendships.len(), 1);
+        snapshot.revocations.push(Revocation {
+            id_hash: revoked_id_hash(alice),
+            signature,
+        });
+
+        let (loaded, _) = Hub::with_snapshot(Config::default(), snapshot);
+        assert_eq!(loaded.identity_keys(alice), None);
+        assert!(loaded.identity_keys(bob).is_some());
+        assert!(loaded.friends(bob).is_empty());
+        assert_eq!(
+            loaded.register_identity(alice, keys),
+            Err(RegisterError::Revoked)
+        );
+        // The database follows: the identity's row goes, with its friendships.
+        assert!(
+            records(&loaded)
+                .iter()
+                .any(|r| matches!(r, Record::NoIdentity(id, _) if *id == alice))
+        );
+
+        // Live in memory all the same: revoking again deletes it.
+        let (hub, _) = Hub::with_snapshot(Config::default(), Snapshot::default());
+        let (carol, keys, signature) = revocable(&hub, 3);
+        hub.lock()
+            .revocations
+            .insert(revoked_id_hash(carol), signature);
+        assert!(hub.identity_keys(carol).is_some());
+        let mut other = signature;
+        other[0] ^= 1;
+        assert_eq!(
+            hub.revoke_identity(carol, &keys, other),
+            Ok(()),
+            "the kept signature decides, not the one sent"
+        );
+        assert_eq!(hub.identity_keys(carol), None);
     }
 
     #[test]
