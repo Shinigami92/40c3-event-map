@@ -304,7 +304,7 @@ export class LocationFeed {
       case 'sharingStopped':
         if (!this.#friends.has(message.identityId)) break;
         // The server must not bring the last position back after this.
-        this.#replay.stopped(message.identityId);
+        await this.#replay.stopped(message.identityId);
         this.#options.onEvent({ kind: 'stopped', friendId: message.identityId });
         break;
       case 'locationKey': {

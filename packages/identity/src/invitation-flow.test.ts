@@ -311,4 +311,43 @@ describe('an invitation from a revoked friend', () => {
     await pins.save({ ...revoked, revoked: false });
     expect((await inviterJoined(bundle)).step).toBe('joined');
   });
+
+  const pinnedFriend = () => {
+    const bundle = encodePublicIdentity(friend);
+    return {
+      bundle,
+      pin: {
+        identityId: friend.identityId,
+        signingKey: bundle.signingKey,
+        encryptionKey: bundle.encryptionKey,
+        name: 'Ada',
+        verified: true,
+        addedAt: 0,
+      },
+    };
+  };
+
+  it('keeps a mark that came between joining and confirming (C9)', async () => {
+    const { bundle, pin } = pinnedFriend();
+    await pins.save(pin);
+    expect((await inviterJoined(bundle)).step).toBe('joined');
+    // The revocation notice is checked while the user looks at the dialog.
+    await pins.save({ ...pin, revoked: true });
+    server.calls = [];
+    expect(await flow.confirm('Ada')).toEqual({ step: 'failed', reason: 'revoked' });
+    expect(server.calls).toEqual([`cancel ${MINE}`]);
+    expect(await pins.all()).toEqual([{ ...pin, revoked: true }]);
+  });
+
+  it('keeps a mark that came while waiting for the friend (C9)', async () => {
+    const { bundle, pin } = pinnedFriend();
+    await pins.save(pin);
+    await inviterJoined(bundle);
+    expect((await flow.confirm('Ada')).step).toBe('waiting');
+    const marked = { ...(await pins.all())[0]!, revoked: true };
+    await pins.save(marked);
+    // Withdrawing would put back the pin from before the invitation, without the mark.
+    await flow.cancel();
+    expect(await pins.all()).toEqual([marked]);
+  });
 });

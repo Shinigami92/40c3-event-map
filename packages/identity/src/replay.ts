@@ -153,8 +153,14 @@ export class ReplayGuard {
     this.#dirty.add(senderId);
   }
 
-  /** The sender stopped sharing: its last position must not come back. */
-  stopped(senderId: string): void {
+  /**
+   * The sender stopped sharing: its last position must not come back. Waits for the stored
+   * state, so that a notice that is the first message after a start is not lost and the
+   * stored state does not then let the position come back once more (review of 2026-12-20,
+   * C10).
+   */
+  async stopped(senderId: string): Promise<void> {
+    await this.ready();
     const state = this.#states.get(senderId);
     if (!state?.redeliver) return;
     state.redeliver = false;

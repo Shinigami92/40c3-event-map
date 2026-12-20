@@ -179,6 +179,10 @@ function setup() {
       const pin = (await pins.all()).find((p) => p.identityId === entry.identityId);
       if (!pin) return false;
       await pins.save({ ...pin, permissions, permissionsSynced: false });
+      // In effect at once, before the server is asked: until then the location feed would
+      // go on sealing with the old settings, more precisely than now wanted, and the server
+      // cannot enforce precision (review of 2026-12-20, C7).
+      if (last) entries.value = reconcile(last, await pins.all(), Date.now());
       const result = await client.setPermissions(entry.identityId, permissions);
       if (result.ok) await pins.save({ ...pin, permissions, permissionsSynced: true });
       await load();
@@ -193,7 +197,11 @@ function setup() {
   function saveProfile(identityId: string, profile: FriendDisplay) {
     return serial(async () => {
       const pin = (await pins.all()).find((p) => p.identityId === identityId);
-      if (!pin?.verified || profile.version <= (pin.profile?.version ?? 0)) return false;
+      // Never on a revoked pin: the profile may have been opened just before the mark came
+      // (review of 2026-12-20, C9).
+      if (!pin?.verified || pin.revoked || profile.version <= (pin.profile?.version ?? 0)) {
+        return false;
+      }
       await pins.save({ ...pin, profile });
       // Shown at once, without asking the server again.
       if (last) entries.value = reconcile(last, await pins.all(), Date.now());
@@ -203,11 +211,16 @@ function setup() {
 
   function remove(entry: FriendEntry) {
     return serial(async () => {
-      if (entry.server) await client.remove(entry.identityId);
-      // A revoked friend leaves the list, but the mark stays: an invitation from that
-      // identity is refused for good.
-      if (entry.pin?.revoked) await pins.save(forgottenRevokedPin(entry.pin));
+      // The pin as it is stored now, not as the list showed it: a revocation notice may have
+      // marked it since (review of 2026-12-20, C9). A revoked friend leaves the list, but the
+      // mark stays: an invitation from that identity is refused for good.
+      const pin = (await pins.all()).find((p) => p.identityId === entry.identityId);
+      if (pin?.revoked) await pins.save(forgottenRevokedPin(pin));
       else await pins.remove(entry.identityId);
+      // Nothing more is sealed for the friend from here on, whatever the server answers
+      // (review of 2026-12-20, C7).
+      if (last) entries.value = reconcile(last, await pins.all(), Date.now());
+      if (entry.server) await client.remove(entry.identityId);
       await load();
     });
   }

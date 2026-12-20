@@ -487,6 +487,23 @@ export class InvitationFlow {
   async #confirm(name: string): Promise<FlowState> {
     const state = this.state;
     if (state.step !== 'joined') return state;
+    // The pin as it is stored now, not as it was when the invitation joined: a revocation
+    // notice may have marked it in between (review of 2026-12-20, C9).
+    const identity = state.peer.identity;
+    const stored = (await this.#pins.all()).find((p) => p.identityId === identity.identityId);
+    if (stored?.revoked) {
+      await this.#client.cancel(state.invitationId);
+      return this.#fail('revoked');
+    }
+    if (
+      stored &&
+      (stored.signingKey !== base64url(identity.signingKey) ||
+        stored.encryptionKey !== base64url(identity.encryptionKey))
+    ) {
+      await this.#client.cancel(state.invitationId);
+      return this.#fail('key-changed');
+    }
+    this.#previous = stored ?? null;
     const previous = this.#previous;
     this.#name = name.trim() || previous?.name || DEFAULT_FRIEND_NAME;
     const pin: PinnedFriend = previous
@@ -569,8 +586,13 @@ export class InvitationFlow {
     return this.#fail(reason);
   }
 
-  /** Undoes `confirm`'s pin: back to the friend's earlier pin, or none. */
+  /**
+   * Undoes `confirm`'s pin: back to the friend's earlier pin, or none. A revocation mark set
+   * meanwhile stays: it is permanent (review of 2026-12-20, C9).
+   */
   async #restore(identityId: string) {
+    const current = (await this.#pins.all()).find((p) => p.identityId === identityId);
+    if (current?.revoked) return;
     if (this.#previous?.identityId === identityId) await this.#pins.save(this.#previous);
     else await this.#pins.remove(identityId);
   }

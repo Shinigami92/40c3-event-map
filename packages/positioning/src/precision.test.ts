@@ -55,6 +55,19 @@ describe('approximate positions', () => {
     expect(approximate(at(11, 11)).point).toEqual(approximate(at(29, 29)).point);
   });
 
+  it("never passes on the sensor's accuracy, however it changes (C8)", () => {
+    const answers = [3, 25, 40, 250].flatMap((accuracyMeters) =>
+      [at(11, 11), at(29, 29), at(130, -12)].map((position) =>
+        approximate({ ...position, accuracyMeters }),
+      ),
+    );
+    const stage = Math.sqrt(400 / Math.PI);
+    const cell = (GRID_M * Math.SQRT2) / 2;
+    expect(answers.map((a) => a.accuracyMeters)).toEqual(
+      [3, 25, 40, 250].flatMap(() => [stage, stage, cell]),
+    );
+  });
+
   it('uses a coarse grid outside any region, on the same floor', () => {
     const outside = approximate(at(130, -12, 'L0'));
     expect(outside.point).toEqual([137.5, -12.5]);

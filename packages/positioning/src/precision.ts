@@ -12,7 +12,7 @@ import type { Position } from './position.ts';
  * sender's device, before encryption. The friend learns the room or area, not the spot.
  *
  * - Inside a room or area of at least MIN_REGION_M2: its centre, with an accuracy that covers
- *   the region. The smallest such region wins (a stage rather than the whole hall), but
+ *   the region and is never the sensor's (docs/CRYPTOGRAPHY.md, "Precision"). The smallest such region wins (a stage rather than the whole hall), but
  *   never one so small that its centre gives the spot away (a table, a booth).
  * - Elsewhere: the centre of a GRID_M square on the same floor.
  *
@@ -82,7 +82,10 @@ export function createApproximator(model: Pick<VenueModel, 'spaces' | 'areas'>):
     return {
       ...position,
       point,
-      accuracyMeters: Math.max(position.accuracyMeters, radius),
+      // The region's alone: the sensor's estimate changes from one update to the next (step
+      // counting widens it with every step), and would show movement inside the region
+      // (review of 2026-12-20, C8).
+      accuracyMeters: radius,
       approximate: true,
     };
   };
