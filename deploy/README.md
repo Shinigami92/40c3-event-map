@@ -137,9 +137,10 @@ Relay host (`deploy/relay/.env`):
 | `POSTGRES_PASSWORD`          | URL-safe; part of the relay's `DATABASE_URL`.                                                    |
 | `DELETE_INACTIVE_AFTER_DAYS` | Identities not signed in for this many days are deleted (default 60, `0` keeps them).            |
 | `INVITATIONS_CLOSED`         | `true` after the event: no new invitations; existing friendships keep working.                   |
+| `RUST_LOG`                   | Log levels (default `info`); `debug` while looking for a fault, then back.                       |
 | `IMAGE_TAG`                  | The images to run: a release such as `1.2.3`, or `sha-<commit>` ("Images"); `latest` without it. |
 
-The relay itself also reads `BIND_ADDR` (default `127.0.0.1:8080`; the image sets `0.0.0.0:8080`), `DATABASE_URL` (without it, memory only), `RUN_MIGRATIONS` (`false` when someone else applies them), `ALLOWED_ORIGINS` (comma-separated), `CLIENT_ADDRESS_HEADER` (the header the reverse proxy puts the client address in), `RUST_LOG` (log levels) and `LOG_FORMAT` (`json` for one JSON object per line). `deploy/relay/compose.yaml` sets them.
+The relay itself also reads `BIND_ADDR` (default `127.0.0.1:8080`; the image sets `0.0.0.0:8080`), `DATABASE_URL` (without it, memory only), `RUN_MIGRATIONS` (`false` when someone else applies them), `ALLOWED_ORIGINS` (comma-separated), `CLIENT_ADDRESS_HEADER` (the header the reverse proxy puts the client address in), `RUST_LOG` (log levels) and `LOG_FORMAT` (`json` for one JSON object per line). `deploy/relay/compose.yaml` sets them; `RUST_LOG` comes from `.env`.
 
 Web host (`deploy/web/.env`): `WEB_DOMAIN`, `RELAY_UPSTREAM` (the relay host's URL) and `IMAGE_TAG`. A changed version of the app sets `NUXT_PUBLIC_SOURCE_URL` when building, so that it links to its own source (README, "License").
 

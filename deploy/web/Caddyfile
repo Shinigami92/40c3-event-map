@@ -2,6 +2,12 @@
 # WEB_DOMAIN: this host's name. RELAY_UPSTREAM: the relay host, e.g. https://relay.example.org.
 # No access log: Caddy logs no requests unless told to (docs/PRIVACY.md, "Logs").
 
+{
+	# Nothing reloads the configuration at run time; without the admin API on :2019 there is
+	# nothing a request could reach there.
+	admin off
+}
+
 {$WEB_DOMAIN} {
 	encode zstd gzip
 
