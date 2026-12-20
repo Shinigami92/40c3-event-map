@@ -151,7 +151,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             /><span v-if="avatarSymbol(entry.avatar)" class="avatar" aria-hidden="true">{{
               avatarSymbol(entry.avatar)
             }}</span
-            >{{ entry.name }}
+            ><bdi>{{ entry.name }}</bdi>
             <span v-if="entry.sharedName" class="warn" title="Another friend has this name too"
               >⚠</span
             >
@@ -163,24 +163,25 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
         </button>
         <div v-if="open === entry.identityId" class="details">
           <p v-if="entry.displayName && entry.displayName !== entry.name" class="muted">
-            Calls themselves “{{ entry.displayName }}”.
+            Calls themselves “<bdi>{{ entry.displayName }}</bdi
+            >”.
           </p>
           <p v-if="entry.sharedName" class="warn">
             Another friend in your list has this name too. A name is only what a friend says about
             themselves: when in doubt, compare the key fingerprint below with them.
           </p>
           <p v-if="entry.status === 'revoked'" class="danger">
-            {{ entry.name }} revoked this identity, for example because their phone was lost or
-            stolen. Nothing is shared with it any more, and it can never be added again. To
+            <bdi>{{ entry.name }}</bdi> revoked this identity, for example because their phone was
+            lost or stolen. Nothing is shared with it any more, and it can never be added again. To
             reconnect, meet them and add their new identity.
           </p>
           <p v-else-if="entry.status === 'key-changed'" class="danger">
-            The server reports a different key for {{ entry.name }} than the one you checked. Do not
-            trust it: meet them and connect again.
+            The server reports a different key for <bdi>{{ entry.name }}</bdi> than the one you
+            checked. Do not trust it: meet them and connect again.
           </p>
           <p v-else-if="entry.status === 'ended'" class="muted">
-            The server knows no friendship with {{ entry.name }} any more: they removed it, or the
-            development server restarted. Invite them again.
+            The server knows no friendship with <bdi>{{ entry.name }}</bdi> any more: they removed
+            it, or the development server restarted. Invite them again.
           </p>
           <template v-else-if="details">
             <template v-if="entry.status === 'verified'">
@@ -197,12 +198,12 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               v-if="entry.status === 'unverified' || entry.status === 'awaiting-their-check'"
             >
               <p v-if="entry.status === 'awaiting-their-check'" class="ok">
-                ✓ You checked {{ entry.name }}’s keys. Now they check yours: they scan this code on
-                your phone.
+                ✓ You checked <bdi>{{ entry.name }}</bdi>’s keys. Now they check yours: they scan
+                this code on your phone.
               </p>
               <p v-else>
-                Check each other’s keys, in person: {{ entry.name }} scans this code on your phone,
-                and you scan the code on theirs.
+                Check each other’s keys, in person: <bdi>{{ entry.name }}</bdi> scans this code on
+                your phone, and you scan the code on theirs.
               </p>
               <QrScanner
                 v-if="scanning"
@@ -211,9 +212,12 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
                 @close="scanning = false"
               />
               <template v-else>
-                <QrCode :text="details.safetyCode" :label="`Your safety code for ${entry.name}`" />
+                <QrCode
+                  :text="details.safetyCode"
+                  :label="`Your safety code for ${isolate(entry.name)}`"
+                />
                 <p v-if="scanProblem" class="danger" role="alert">
-                  {{ scanProblems[scanProblem](entry.name) }}
+                  {{ scanProblems[scanProblem](isolate(entry.name)) }}
                 </p>
                 <button
                   v-if="entry.status === 'unverified'"
@@ -230,8 +234,8 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               <details class="numbers">
                 <summary>No camera? Compare the numbers</summary>
                 <p>
-                  Read this safety number with {{ entry.name }}, in person: all 12 groups. It must
-                  be the same on both devices.
+                  Read this safety number with <bdi>{{ entry.name }}</bdi>, in person: all 12
+                  groups. It must be the same on both devices.
                 </p>
                 <ol class="safety" aria-label="Safety number">
                   <li v-for="(group, i) in details.safetyNumber" :key="i">{{ group }}</li>
@@ -259,14 +263,16 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             class="permissions"
             :disabled="busy"
           >
-            <legend>Sharing with {{ entry.name }}</legend>
+            <legend>
+              Sharing with <bdi>{{ entry.name }}</bdi>
+            </legend>
             <label>
               <input
                 type="checkbox"
                 :checked="entry.permissions.shareMyLocation"
                 @change="update(entry, { shareMyLocation: checked($event) })"
               />
-              Share my location with {{ entry.name }}
+              Share my location with <bdi>{{ entry.name }}</bdi>
             </label>
             <label class="indent">
               Precision
@@ -294,7 +300,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
                 :checked="entry.permissions.allowViewingTheirLocation"
                 @change="update(entry, { allowViewingTheirLocation: checked($event) })"
               />
-              Show me where {{ entry.name }} is
+              Show me where <bdi>{{ entry.name }}</bdi> is
             </label>
             <p v-if="entry.pin?.permissionsSynced === false" class="warn small">
               Saved on this device. The server could not be reached; it is updated when it can be.
@@ -311,7 +317,7 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
           </button>
           <div v-else class="confirm">
             <p v-if="entry.server">
-              Remove {{ entry.name }}? You would have to meet again to reconnect.
+              Remove <bdi>{{ entry.name }}</bdi>? You would have to meet again to reconnect.
             </p>
             <button
               class="ui-button danger"

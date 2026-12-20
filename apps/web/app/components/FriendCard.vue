@@ -14,22 +14,35 @@ defineEmits<{ route: []; show: [] }>();
   <div class="friend">
     <h2>
       <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
-      {{ friend.profile.name }}
+      <bdi>{{ friend.profile.name }}</bdi>
+      <span
+        v-if="friend.profile.sharedName"
+        class="warn"
+        title="Another friend has this name too"
+        aria-label="Another friend has this name too"
+        >⚠</span
+      >
       <span v-if="friend.profile.simulated" class="sim">simulated</span>
     </h2>
+    <p v-if="friend.profile.sharedName" class="note">
+      Another friend in your list has this name too. Check under Friends who this is before you
+      trust the position.
+    </p>
     <p class="status">{{ friendStatusText(friend, { levelName, time }) }}</p>
     <p v-if="nearName && friend.status !== 'hidden'" class="near">Near {{ nearName }}</p>
     <p v-if="friend.status === 'last-known'" class="note">
-      This is where {{ friend.profile.name }} was, not where they are now.
+      This is where <bdi>{{ friend.profile.name }}</bdi> was, not where they are now.
     </p>
     <p v-if="friend.status !== 'hidden' && friend.position?.outdated" class="note">
-      {{ friend.profile.name }} set this position a while ago and may have moved since.
+      <bdi>{{ friend.profile.name }}</bdi> set this position a while ago and may have moved since.
     </p>
     <p v-if="friend.status !== 'hidden' && !friend.profile.simulated" class="claim">
-      As reported by {{ friend.profile.name }}’s device. The app cannot check it.
+      As reported by <bdi>{{ friend.profile.name }}</bdi>’s device. The app cannot check it.
     </p>
     <div v-if="friend.status !== 'hidden'" class="actions">
-      <button class="route" @click="$emit('route')">➜ Route to {{ friend.profile.name }}</button>
+      <button class="route" @click="$emit('route')">
+        ➜ Route to <bdi>{{ friend.profile.name }}</bdi>
+      </button>
       <button @click="$emit('show')">Show on map</button>
     </div>
   </div>
@@ -74,6 +87,10 @@ p {
 .note {
   font-size: var(--text-sm);
   color: var(--color-warn);
+}
+.warn {
+  color: var(--color-warn);
+  font-size: var(--text-base);
 }
 .actions {
   display: flex;

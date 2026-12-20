@@ -10,7 +10,7 @@ const sharing = useSharing();
 const friendships = useFriendships();
 
 const verified = computed(() => friendships.entries.value.some((e) => e.status === 'verified'));
-const names = computed(() => sharing.audience.value.map((e) => e.name).join(', '));
+const names = computed(() => sharing.audience.value.map((e) => isolate(e.name)).join(', '));
 const changedNames = computed(() => friendships.changedByServer.value);
 
 function dismissChanged() {
@@ -60,7 +60,7 @@ const retentions: { value: Retention; label: string }[] = [
         The server reported different sharing settings than the ones on this device<template
           v-if="changedNames.length"
         >
-          (for {{ changedNames.join(', ') }})</template
+          (for {{ changedNames.map(isolate).join(', ') }})</template
         >. The settings on this device were sent again: the server cannot make you share more.
       </p>
       <button class="ui-link" @click="dismissChanged">OK</button>

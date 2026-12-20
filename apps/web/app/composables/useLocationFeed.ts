@@ -111,6 +111,7 @@ export function useLocationFeed(options: {
               simulated: false,
               hiddenByMe: entry.permissions?.allowViewingTheirLocation === false,
               unverified: entry.status !== 'verified',
+              sharedName: entry.sharedName,
             },
           ]
         : [],

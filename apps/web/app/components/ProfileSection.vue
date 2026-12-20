@@ -39,7 +39,9 @@ function save() {
       <p v-if="profile.own.value.name || profile.own.value.avatar">
         <span class="muted">Friends see you as</span>
         {{ avatarSymbol(profile.own.value.avatar) }}
-        <strong>{{ profile.own.value.name || 'no name' }}</strong>
+        <strong
+          ><bdi>{{ profile.own.value.name || 'no name' }}</bdi></strong
+        >
       </p>
       <p v-else class="muted">You have no name for friends: they see the name they gave you.</p>
       <button class="ui-link" @click="edit">
@@ -48,7 +50,7 @@ function save() {
     </div>
     <form v-else @submit.prevent="save">
       <label for="own-name">Your name for friends (optional)</label>
-      <input id="own-name" v-model="name" autocomplete="off" placeholder="No name" />
+      <input id="own-name" v-model="name" dir="auto" autocomplete="off" placeholder="No name" />
       <p v-if="invalid" class="warn" role="alert">
         At most 40 characters, and no invisible or control characters.
       </p>

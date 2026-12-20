@@ -57,7 +57,14 @@ const sorted = computed(() =>
             <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
             <span class="text">
               <span class="name">
-                {{ friend.profile.name }}
+                <bdi>{{ friend.profile.name }}</bdi>
+                <span
+                  v-if="friend.profile.sharedName"
+                  class="warn"
+                  title="Another friend has this name too"
+                  aria-label="Another friend has this name too"
+                  >⚠</span
+                >
                 <span v-if="friend.profile.simulated" class="sim">simulated</span>
               </span>
               <span class="status">{{ friendStatusText(friend, { levelName, time }) }}</span>

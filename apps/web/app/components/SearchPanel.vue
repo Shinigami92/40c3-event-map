@@ -121,7 +121,7 @@ onMounted(() => input.value?.focus());
             <button class="row" :class="friend.status" @click="emit('friend', friend.profile.id)">
               <i class="swatch" :style="{ background: hexColor(friend.profile.color) }" />
               <span class="text">
-                <span class="name">{{ friend.profile.name }}</span>
+                <span class="name" dir="auto">{{ friend.profile.name }}</span>
                 <span class="detail">{{ friendStatusText(friend, { levelName, time }) }}</span>
               </span>
             </button>

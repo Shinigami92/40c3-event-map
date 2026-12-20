@@ -454,6 +454,7 @@ const friendMarkers = computed<FriendMarker[]>(() =>
   visibleFriends.value.map((f) => ({
     id: f.profile.id,
     name: f.profile.name,
+    sharedName: f.profile.sharedName ?? false,
     levelId: f.position!.levelId,
     point: f.position!.point,
     accuracyMeters: f.position!.accuracyMeters,
@@ -834,20 +835,20 @@ const routeTargetName = computed(() => {
   if (!target) return '';
   if (target.kind === 'location') return locations.value?.displayName(target.id) ?? '';
   const friend = routeFriend.value;
-  if (!friend) return routeFriendName.value;
+  if (!friend) return routeFriendName.value && isolate(routeFriendName.value);
   return friend.status === 'last-known'
-    ? `${friend.profile.name} (last known position)`
-    : friend.profile.name;
+    ? `${isolate(friend.profile.name)} (last known position)`
+    : isolate(friend.profile.name);
 });
 
 const routeUnavailable = computed(() => {
   const friend = routeFriend.value;
   if (routeTarget.value?.kind !== 'friend') return null;
   if (!friend) {
-    return `${routeFriendName.value || 'This friend'} is no longer in your friend list, so there is no position to route to.`;
+    return `${routeFriendName.value ? isolate(routeFriendName.value) : 'This friend'} is no longer in your friend list, so there is no position to route to.`;
   }
   return friend.status === 'hidden'
-    ? `${friend.profile.name}'s position is not shared with you right now.`
+    ? `${isolate(friend.profile.name)}'s position is not shared with you right now.`
     : null;
 });
 

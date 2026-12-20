@@ -136,6 +136,8 @@ export interface FriendMarker {
   id: string;
   /** Shown over the marker, if given. */
   name?: string;
+  /** Another friend carries this name too: shown with a warning. */
+  sharedName?: boolean;
   levelId: string;
   point: Point2D;
   accuracyMeters: number;

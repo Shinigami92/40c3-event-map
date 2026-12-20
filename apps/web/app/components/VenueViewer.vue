@@ -226,9 +226,13 @@ function setHeading(degrees: number | null) {
 
 /** Friends' names: this far above the floor (over the marker's head), in this size. */
 const FRIEND_LABEL = { lift: 4.2, fontSize: 12, padding: 5 };
+/** Before a name that another friend carries too, as in the friend list. */
+const SHARED_NAME_MARK = '⚠';
 interface FriendLabel {
   id: string;
   text: string;
+  /** Another friend carries this name too (C11 of the review of 2026-12-20). */
+  warn: boolean;
   x: number;
   y: number;
   fontSize: number;
@@ -257,13 +261,16 @@ function updateLabels() {
     if (Math.abs(at.z) > 1) continue; // behind the camera or beyond its range
     const x = ((at.x + 1) / 2) * width;
     const y = ((1 - at.y) / 2) * height;
-    const area = labelBox(friend.name, FRIEND_LABEL.fontSize, x, y, FRIEND_LABEL.padding);
+    const warn = friend.sharedName ?? false;
+    const shown = warn ? `${SHARED_NAME_MARK} ${friend.name}` : friend.name;
+    const area = labelBox(shown, FRIEND_LABEL.fontSize, x, y, FRIEND_LABEL.padding);
     if (area.right < 0 || area.left > width || area.bottom < 0 || area.top > height) continue;
     if (taken.some((other) => boxesOverlap(area, other))) continue;
     taken.push(area);
     names.push({
       id: friend.id,
       text: friend.name,
+      warn,
       x,
       y,
       fontSize: FRIEND_LABEL.fontSize,
@@ -846,7 +853,10 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
           fontSize: `${friend.fontSize}px`,
           borderColor: friend.color,
         }"
-        >{{ friend.text }}</span
+        ><span v-if="friend.warn" class="warn" title="Another friend has this name too">{{
+          SHARED_NAME_MARK
+        }}</span
+        ><bdi>{{ friend.text }}</bdi></span
       >
     </div>
   </div>
@@ -890,6 +900,10 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
 }
 .label.friend.last-known {
   opacity: 0.6;
+}
+.label.friend .warn {
+  color: var(--color-warn);
+  margin-right: 0.25em;
 }
 .canvas.placing {
   cursor: crosshair;

@@ -26,6 +26,11 @@ export interface FriendProfile {
    * arrives, neither presence nor positions, until it is.
    */
   unverified?: boolean;
+  /**
+   * Another friend carries this name too (`FriendEntry.sharedName`): a display name is the
+   * friend's own claim, so the name is shown with a warning wherever it appears.
+   */
+  sharedName?: boolean;
 }
 
 /** The feed's connection to the server, as this device sees it. */

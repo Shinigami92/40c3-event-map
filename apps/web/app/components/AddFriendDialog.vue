@@ -258,7 +258,8 @@ const failures: Record<FlowFailure, string> = {
           </div>
         </template>
         <p v-if="state.previousName" class="muted">
-          This is {{ state.previousName }} from your friend list, with the same key as before.
+          This is <bdi>{{ state.previousName }}</bdi> from your friend list, with the same key as
+          before.
         </p>
         <p :class="state.verified ? 'ok' : 'warn'">
           {{
@@ -276,6 +277,7 @@ const failures: Record<FlowFailure, string> = {
             <input
               id="friend-name"
               v-model="name"
+              dir="auto"
               maxlength="40"
               :placeholder="state.previousName ?? 'Name'"
             />
@@ -287,7 +289,9 @@ const failures: Record<FlowFailure, string> = {
       </template>
 
       <template v-else-if="state.step === 'done'">
-        <p class="ok">✓ {{ state.friend.name }} is now your friend.</p>
+        <p class="ok">
+          ✓ <bdi>{{ state.friend.name }}</bdi> is now your friend.
+        </p>
         <p v-if="!state.friend.verified" class="muted">
           Scan each other’s safety code in the friend list, in person. Until both of you did, no
           positions can be shared.
