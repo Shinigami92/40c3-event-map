@@ -234,14 +234,41 @@ export class LocationFeed {
     const friends = [...this.#friends.values()].filter((friend) => friend.active);
     const sealed = await this.#sender.seal({ friends, ...update }, this.#now());
     if (sealed.withoutKey.length) this.#options.onKeysWanted?.();
+    // Sealing awaits: the user may have removed a friend, or changed what they get, since.
+    // Only what the settings now still allow goes out (review of 2026-12-20, C11).
+    const sealedFor = new Map(friends.map((friend) => [friend.pin.identityId, friend]));
+    const current = sealed.envelopes.filter((envelope) =>
+      this.#mayStillSend(sealedFor.get(envelope.recipientId), envelope.retainUntil),
+    );
     let sent = 0;
-    for (let at = 0; at < sealed.envelopes.length; at += MAX_ENVELOPES_PER_MESSAGE) {
-      const envelopes = sealed.envelopes.slice(at, at + MAX_ENVELOPES_PER_MESSAGE);
+    for (let at = 0; at < current.length; at += MAX_ENVELOPES_PER_MESSAGE) {
+      const envelopes = current.slice(at, at + MAX_ENVELOPES_PER_MESSAGE);
       if (!this.#relay.send({ type: 'location', envelopes })) break;
       sent += envelopes.length;
     }
     this.stats.sent += sent;
     return { sent, withoutKey: sealed.withoutKey };
+  }
+
+  /**
+   * Whether an envelope sealed for `then` may still go to that friend: still active and
+   * verified with the same keys, still shared with, not more precise and not kept longer
+   * than this device now allows.
+   */
+  #mayStillSend(then: FeedFriend | undefined, retainUntil: number | null): boolean {
+    if (!then) return false;
+    const now = this.#active(then.pin.identityId);
+    const identity = now && verifiedIdentity(now.pin);
+    if (!now || !identity) return false;
+    const { permissions } = now;
+    return (
+      now.pin.signingKey === then.pin.signingKey &&
+      now.pin.encryptionKey === then.pin.encryptionKey &&
+      permissions.shareMyLocation &&
+      (permissions.locationPrecision === 'precise' ||
+        then.permissions.locationPrecision !== 'precise') &&
+      (retainUntil === null || !permissions.shareOnlyWhileActive)
+    );
   }
 
   /**

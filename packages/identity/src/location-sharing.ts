@@ -254,6 +254,17 @@ export class LocationReceiver {
     }
     if (!opened.ok) return fail(opened.failure);
     if (!inVenue(opened.payload, this.#frame)) return fail('out-of-venue');
+    // The checks above awaited: the user may have removed the friend, or a revocation may
+    // have come, since step 2. Ask again (review of 2026-12-20, C11).
+    const still = this.#friend(envelope.senderId);
+    if (
+      !still ||
+      !verifiedIdentity(still.pin) ||
+      !still.permissions.allowViewingTheirLocation ||
+      still.pin.signingKey !== friend.pin.signingKey
+    ) {
+      return fail('unknown-sender');
+    }
     // 7. Only now does the envelope count.
     this.#replay.record(sender.identityId, envelope);
     return {

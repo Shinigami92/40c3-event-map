@@ -696,6 +696,42 @@ describe('sending and receiving positions', () => {
     });
   });
 
+  it('accepts nothing from a friend removed, revoked or hidden while it was checked (C11)', async () => {
+    const [alice, bob] = await Promise.all([device(), device()]);
+    await befriend(alice, bob);
+    const [envelope] = await send(alice, T0);
+    const friend = bob.friends.get(alice.identity.identityId)!;
+    const afterwards: (SharingFriend | null)[] = [
+      null,
+      { ...friend, pin: { ...friend.pin, revoked: true } },
+      { ...friend, permissions: { ...friend.permissions, allowViewingTheirLocation: false } },
+      { ...friend, pin: await pin(bob.identity) },
+      friend,
+    ];
+    const results = [];
+    for (const later of afterwards) {
+      // The receiver asks once at step 2, and again after the checks that await.
+      let asked = 0;
+      const receiver = new LocationReceiver({
+        identity: bob.identity,
+        keys: bob.own,
+        replay: new ReplayGuard(new MemoryReplayStore()),
+        frame: FRAME,
+        friend: () => (asked++ === 0 ? friend : later),
+      });
+      const result = await receiver.receive(envelope!, T0);
+      expect(asked).toBe(2);
+      results.push(result.ok ? 'accepted' : result.problem);
+    }
+    expect(results).toEqual([
+      'unknown-sender',
+      'unknown-sender',
+      'unknown-sender',
+      'unknown-sender',
+      'accepted',
+    ]);
+  });
+
   it('accepts an envelope once, even when it arrives twice at the same moment', async () => {
     const [alice, bob] = await Promise.all([device(), device()]);
     await befriend(alice, bob);

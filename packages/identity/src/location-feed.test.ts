@@ -397,6 +397,53 @@ describe('a friend whose identity was revoked', () => {
   });
 });
 
+describe('a change to the friend list while an update is sealed (C11)', () => {
+  it('lets out only what the settings now allow', async () => {
+    const { alice, bob, update } = await pair();
+    const bobPin = await bob.pin();
+    const sendWhile = async (
+      afterwards: FeedFriend[],
+      what: { precise: LocationFix; approximate: LocationFix; retainUntil: number | null } = update,
+    ): Promise<number> => {
+      await alice.feed.setFriends([await friendOf(bob)]);
+      // Sealing awaits before anything goes out; the list changes meanwhile.
+      const sending = alice.feed.send(what);
+      const changing = alice.feed.setFriends(afterwards);
+      const [result] = await Promise.all([sending, changing]);
+      return result!.sent;
+    };
+    const changed = (over: Partial<FeedFriend['permissions']>) =>
+      friendOf(bob, { permissions: { ...DEFAULT_PERMISSIONS, ...over } });
+
+    expect(await sendWhile([await friendOf(bob)])).toBe(1);
+    expect(await sendWhile([])).toBe(0);
+    expect(await sendWhile([await friendOf(bob, { pin: { ...bobPin, revoked: true } })])).toBe(0);
+    expect(await sendWhile([await friendOf(bob, { active: false })])).toBe(0);
+    expect(await sendWhile([await changed({ shareMyLocation: false })])).toBe(0);
+    expect(await sendWhile([await changed({ locationPrecision: 'approximate' })])).toBe(0);
+    const retained = { ...update, retainUntil: T0 + HOUR };
+    expect(await sendWhile([await changed({ shareOnlyWhileActive: true })], retained)).toBe(0);
+    expect(await sendWhile([await changed({ shareOnlyWhileActive: true })])).toBe(1);
+    const other = (await device({ now: T0 })).pin();
+    expect(
+      await sendWhile([await friendOf(bob, { pin: { ...(await other), identityId: bob.id } })]),
+    ).toBe(0);
+  });
+
+  it('still sends an approximate position to a friend set to precise meanwhile', async () => {
+    const { alice, bob, update } = await pair();
+    const approximate = {
+      permissions: { ...DEFAULT_PERMISSIONS, locationPrecision: 'approximate' as const },
+    };
+    await alice.feed.setFriends([await friendOf(bob, approximate)]);
+    const sending = alice.feed.send(update);
+    const changing = alice.feed.setFriends([await friendOf(bob)]);
+    expect(await sending).toMatchObject({ sent: 1 });
+    await changing;
+    expect(alice.envelopes()).toHaveLength(1);
+  });
+});
+
 describe('profiles between two devices', () => {
   const ADA = { version: 1, name: 'Ada', avatar: 3 };
 
