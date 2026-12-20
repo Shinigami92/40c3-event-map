@@ -680,6 +680,20 @@ impl Inner {
         }
         self.mark_friendship(a, b);
         self.announce_changes(a, b, before);
+        // `announce_changes` told only a side that could see the other. Both sides hear that
+        // the friendship ended: it is what makes a friend's app load its friend list and ask
+        // about a revocation (docs/CRYPTOGRAPHY.md, "Revoking an identity"; review of
+        // 2026-12-20, S8). The friend list shows the end anyway.
+        for ((sender, recipient), was_visible) in [(a, b), (b, a)].into_iter().zip(before) {
+            if !was_visible {
+                self.send(
+                    recipient,
+                    &ServerMessage::SharingStopped {
+                        identity_id: sender,
+                    },
+                );
+            }
+        }
         true
     }
 
@@ -1925,8 +1939,18 @@ impl Hub {
                 continue;
             }
             let recipient = envelope.recipient_id;
-            // The sequence first, for every recipient: checked only for delivered envelopes,
-            // an `OutOfOrder` on a repeat would tell the sender that the recipient lets them
+            // Only friends get a place in the sequence map: for any other ID it would grow
+            // with every random recipient for as long as the connection lasts (review of
+            // 2026-12-20, S7). The sender knows its friends, so dropping the others here
+            // tells it nothing.
+            if !inner
+                .friendships
+                .contains_key(&pair(identity_id, recipient))
+            {
+                continue;
+            }
+            // The sequence first, for every friend: checked only for delivered envelopes,
+            // an `OutOfOrder` on a repeat would tell the sender that the friend lets them
             // be seen, which is never reported (review of 2026-12-19, S2).
             let Some(session) = inner
                 .identities
@@ -2436,22 +2460,49 @@ mod tests {
     }
 
     /// Review of 2026-12-19, S2: a repeated sequence gets the same answer whether or not the
-    /// envelope was delivered, so it does not tell whether the recipient lets them be seen.
+    /// envelope was delivered, so it does not tell whether a friend lets them be seen (the
+    /// delivered case is `rejects_replayed_and_reordered_sequences`).
     #[tokio::test]
     async fn sequence_answers_do_not_reveal_permissions() {
-        let (hub, alice, mut bob, mallory) = setup();
+        let (hub, alice, mut bob, _) = setup();
         let mut hidden = Permissions::DEFAULT;
         hidden.allow_viewing_their_location = false;
         assert!(hub.set_permissions(bob.id, alice.id, hidden));
-        for to in [bob.id, mallory.id] {
-            let first = envelope(&alice, to, 1);
-            assert!(send(&hub, &alice, vec![first.clone()]).is_empty());
-            assert_eq!(
-                codes(&send(&hub, &alice, vec![first])),
-                vec![RejectCode::OutOfOrder]
-            );
-        }
+        let first = envelope(&alice, bob.id, 1);
+        assert!(send(&hub, &alice, vec![first.clone()]).is_empty());
+        assert_eq!(
+            codes(&send(&hub, &alice, vec![first])),
+            vec![RejectCode::OutOfOrder]
+        );
         assert!(bob.locations().is_empty());
+    }
+
+    /// Review of 2026-12-20, S7: envelopes to IDs that are not friends are dropped before the
+    /// sequence check, so random recipients cannot make the connection's sequence map grow.
+    #[tokio::test]
+    async fn envelopes_to_strangers_leave_no_sequence_state() {
+        let (hub, alice, mut bob, mut mallory) = setup();
+        let strangers = (0..hub.config().max_envelopes_per_message)
+            .map(|_| envelope(&alice, Uuid::new_v4(), 1))
+            .collect();
+        assert!(send(&hub, &alice, strangers).is_empty());
+        let first = envelope(&alice, mallory.id, 1);
+        assert!(send(&hub, &alice, vec![first.clone()]).is_empty());
+        assert!(send(&hub, &alice, vec![first]).is_empty());
+        {
+            let inner = hub.lock();
+            let session = &inner.identities[&alice.id].sessions[&alice.connection];
+            assert!(session.sequences.is_empty());
+        }
+        assert!(mallory.locations().is_empty());
+        // A friend still gets the sequence check.
+        let to_bob = envelope(&alice, bob.id, 1);
+        assert!(send(&hub, &alice, vec![to_bob.clone()]).is_empty());
+        assert_eq!(
+            codes(&send(&hub, &alice, vec![to_bob])),
+            vec![RejectCode::OutOfOrder]
+        );
+        assert_eq!(bob.locations().len(), 1);
     }
 
     /// S6: a timestamp far in the past or future is stale, not an overflow.
@@ -2874,6 +2925,24 @@ mod tests {
         send(&hub, &alice, vec![envelope(&alice, bob.id, 2)]);
         assert!(bob.locations().is_empty());
         assert!(!hub.unfriend(bob.id, alice.id));
+    }
+
+    /// Review of 2026-12-20, S8: both sides hear that a friendship ended, also one that could
+    /// not see the other, so that its app loads the friend list and asks about a revocation.
+    #[tokio::test]
+    async fn an_ended_friendship_reaches_a_side_that_saw_nothing() {
+        let (hub, mut alice, mut bob, _) = setup();
+        hub.handle(alice.id, alice.connection, ClientMessage::StopSharing);
+        assert_eq!(bob.drain(), hidden(alice.id));
+        alice.drain();
+        assert!(hub.unfriend(alice.id, bob.id));
+        assert_eq!(
+            bob.drain(),
+            vec![S::SharingStopped {
+                identity_id: alice.id
+            }]
+        );
+        assert_eq!(alice.drain(), hidden(bob.id));
     }
 
     #[tokio::test]
