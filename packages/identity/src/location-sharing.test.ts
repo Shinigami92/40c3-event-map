@@ -390,7 +390,7 @@ describe('replay protection', () => {
     expect(restarted.check(SENDER, newest, T0 + 2_000)).toEqual({ ok: false, problem: 'replayed' });
 
     // The sender stopped sharing: the position does not come back after the next restart.
-    restarted.stopped(SENDER);
+    await restarted.stopped(SENDER);
     await restarted.flush();
     const afterStop = await restart();
     expect(afterStop.check(SENDER, newest, now)).toEqual({ ok: false, problem: 'outdated' });
@@ -411,12 +411,24 @@ describe('replay protection', () => {
       problem: 'replayed',
     });
     expect(restarted.check(SENDER, fields({ sequence: 6 }), T0).ok).toBe(true);
-    replay.stopped(SENDER);
+    await replay.stopped(SENDER);
     await replay.flush();
     expect((await store.all())[0]![1].redeliver).toBe(false);
     await replay.forget(SENDER);
     expect(await store.all()).toEqual([]);
     expect(replay.check(SENDER, fields({ sequence: 4 }), T0).ok).toBe(true);
+  });
+
+  it('keeps a "stopped sharing" that comes before the stored state is read (C10)', async () => {
+    const { store, replay } = await guard();
+    const newest = fields({ sequence: 5 });
+    replay.record(SENDER, newest);
+    await replay.flush();
+    const restarted = new ReplayGuard(store);
+    // The first message after the start, before anything was checked.
+    await restarted.stopped(SENDER);
+    await restarted.ready();
+    expect(restarted.check(SENDER, newest, T0 + 2_000)).toEqual({ ok: false, problem: 'replayed' });
   });
 
   it('remembers a limited number of sessions per sender', async () => {
@@ -751,7 +763,7 @@ describe('sending and receiving positions', () => {
       problem: 'expired',
     });
     // And once Alice stopped sharing, the server cannot bring it back.
-    restarted.replay.stopped(alice.identity.identityId);
+    await restarted.replay.stopped(alice.identity.identityId);
     await restarted.replay.flush();
     expect(await restart().receiver.receive(last!, later + 3_000)).toEqual({
       ok: false,
