@@ -1,6 +1,6 @@
 # Privacy
 
-What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. The app shows a shorter version under Friends → "What the server and friends can see". This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the design of the cryptography (`docs/CRYPTOGRAPHY.md`) was reviewed by an independent person in December 2026. The code that encrypts positions has not been reviewed by anyone but its author yet. Nothing here should be read as a promise that the app is secure or audited.
+What Event Map knows about you, where it keeps it, for how long, and what it cannot protect. The app shows a shorter version under Friends → "What the server and friends can see". This describes the app as it is built today and says so where a part is still planned. The design follows SPEC.md §9–15; the design of the cryptography (`docs/CRYPTOGRAPHY.md`) and the code that encrypts positions, profiles and revocations were reviewed by an independent person in December 2026, with the help of an AI assistant. That is not an audit. Nothing here should be read as a promise that the app is secure or audited.
 
 ## In short
 
@@ -14,16 +14,16 @@ What Event Map knows about you, where it keeps it, for how long, and what it can
 
 ## Status
 
-| Part                                                       | Status                                                    |
-| ---------------------------------------------------------- | --------------------------------------------------------- |
-| Map, routing, your own position, schedule                  | Built; all on your device                                 |
-| Identity, sign-in, friends by QR code, link or code        | Built                                                     |
-| Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server     |
-| Positions between friends (end-to-end encrypted)           | Built; the design is reviewed, the code not yet           |
-| Display name and avatar for friends (end-to-end encrypted) | Built; optional. The design is reviewed, the code not yet |
-| Revoking the identity of a lost phone                      | Built; the design is reviewed, the code not yet           |
-| Linked devices                                             | Not at 40C3: one device per identity                      |
-| Deployment                                                 | Not yet; this document will name the host when it exists  |
+| Part                                                       | Status                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------- |
+| Map, routing, your own position, schedule                  | Built; all on your device                                |
+| Identity, sign-in, friends by QR code, link or code        | Built                                                    |
+| Sharing settings per friend, global stop                   | Built; decided on your device, enforced by the server    |
+| Positions between friends (end-to-end encrypted)           | Built; design and code reviewed                          |
+| Display name and avatar for friends (end-to-end encrypted) | Built; optional. Design and code reviewed                |
+| Revoking the identity of a lost phone                      | Built; design and code reviewed                          |
+| Linked devices                                             | Not at 40C3: one device per identity                     |
+| Deployment                                                 | Not yet; this document will name the host when it exists |
 
 Sections below say "planned" for what describes the design rather than the running code.
 

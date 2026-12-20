@@ -39,8 +39,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
       <p class="status">
         <strong>In this version:</strong> your position leaves this device only for friends you
-        verified, and only encrypted for them. The design of the encryption was reviewed by someone
-        other than its author; this code has not been reviewed yet.
+        verified, and only encrypted for them. The encryption, its design and its code, was reviewed
+        by someone other than its author. That is not an audit.
       </p>
 
       <ul class="short">
