@@ -35,6 +35,18 @@ Generated with every build (`apps/web/security-headers`): the build writes them 
 - A server without `dev-auth` rejects envelopes whose ciphertext decodes to the development format (`{"format":"dev-…`). The end-to-end receive path never falls back to the development decoder.
 - Dependencies: pinned versions with lockfile integrity; review the diff of crypto-relevant packages (`@hpke/core`, `ed25519-dalek`) on every upgrade. Base images are pinned by digest (deploy/README.md).
 
+## Containers
+
+The Compose files (`deploy/*/compose.yaml`) give each container only what it needs:
+
+- No capabilities, except `NET_BIND_SERVICE` for the two Caddys; `no-new-privileges`; a read-only root filesystem, with a tmpfs where a process writes outside its volumes.
+- The relay runs as `nonroot` (distroless). PostgreSQL runs as `postgres` from the start, so that its entrypoint needs no capabilities to change user; Caddy runs as root without capabilities.
+- A process limit (`pids_limit`) on every container, so that a runaway process cannot exhaust the host.
+- The relay may open 65,536 files. Docker's default soft limit is 1024 and the relay does not raise it, so it would refuse connections at about a thousand WebSockets, far below its cap of 20,000 ("Live connections"). Caddy raises its own limit.
+- Caddy runs without its admin API (`admin off`); nothing reloads the configuration at run time.
+- PostgreSQL's network is internal: the database has no way out and only the relay reaches it.
+- Memory limits depend on the host and are left to the operator, for example in a `compose.override.yaml`.
+
 ## Ed25519 across engines
 
 Measured with the negative vectors in `packages/crypto/test-vectors/v1.json` (`ed25519Negative`, derived by `ed25519-negative.ts`) in December 2026. The client's own checks (CRYPTOGRAPHY.md, "Primitives") make every engine behave like the server.

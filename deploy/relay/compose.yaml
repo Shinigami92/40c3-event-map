@@ -1,6 +1,6 @@
 # The relay host: relay, PostgreSQL and a TLS front (deploy/README.md).
 # Variables from .env next to this file: RELAY_DOMAIN, WEB_DOMAIN, WEB_PROXY_IPS,
-# POSTGRES_PASSWORD, optionally DELETE_INACTIVE_AFTER_DAYS, INVITATIONS_CLOSED and IMAGE_TAG.
+# POSTGRES_PASSWORD, optionally DELETE_INACTIVE_AFTER_DAYS, INVITATIONS_CLOSED, RUST_LOG and IMAGE_TAG.
 name: event-map-relay
 
 # Docker keeps container logs without a limit unless told otherwise.
@@ -25,7 +25,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    # Runs as postgres from the start instead of root that steps down; the entrypoint then
+    # needs no capabilities. Writes go to the volume and the two tmpfs only.
+    user: postgres
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    read_only: true
+    # The socket directory belongs to postgres (UID 70 in the Alpine image), so that the
+    # entrypoint can set its mode without capabilities.
+    tmpfs: [/tmp, '/var/run/postgresql:uid=70,gid=70']
+    pids_limit: 512
     restart: unless-stopped
     logging: *logging
 
@@ -42,7 +51,7 @@ services:
       DELETE_INACTIVE_AFTER_DAYS: ${DELETE_INACTIVE_AFTER_DAYS:-60}
       # After the event: no new friendships (deploy/README.md, "After the event").
       INVITATIONS_CLOSED: ${INVITATIONS_CLOSED:-false}
-      RUST_LOG: info
+      RUST_LOG: ${RUST_LOG:-info}
       LOG_FORMAT: json
     depends_on:
       postgres:
@@ -61,6 +70,11 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
+    # Every WebSocket is an open file. Docker's default soft limit of 1024 would stop the relay
+    # at about a thousand connections, far below its own cap of 20,000 (docs/HARDENING.md).
+    ulimits:
+      nofile: 65536
+    pids_limit: 1024
     restart: unless-stopped
     logging: *logging
 
@@ -83,6 +97,7 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp]
+    pids_limit: 1024
     restart: unless-stopped
     logging: *logging
 

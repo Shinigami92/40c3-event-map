@@ -2,6 +2,9 @@
 # the client's address it sends in X-Forwarded-For is passed on, and nobody else can set it.
 # No access log: Caddy logs no requests unless told to (docs/PRIVACY.md, "Logs").
 {
+	# Nothing reloads the configuration at run time; without the admin API on :2019 there is
+	# nothing a request could reach there.
+	admin off
 	servers {
 		trusted_proxies static {$WEB_PROXY_IPS}
 	}
