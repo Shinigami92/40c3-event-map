@@ -79,6 +79,8 @@ const schedule = shallowRef<MappedSchedule | null>(null);
 const problems = ref<string[]>([]);
 const loadError = ref<string | null>(null);
 const scheduleError = ref<string | null>(null);
+/** A calm note instead of an error: the build has no schedule on purpose. */
+const scheduleNote = ref<string | null>(null);
 
 const levelId = ref<string | null>(null);
 const showBelow = ref(false);
@@ -1242,7 +1244,16 @@ onMounted(async () => {
     initClock(loaded);
     schedule.value = loaded;
   } catch (error) {
-    scheduleError.value = `No schedule (${String(error)}). Run \`pnpm schedule:build\`.`;
+    // Release builds ship without a schedule (deploy/README.md: no stated licence), so a 404
+    // there is expected and only noted; anything else is a real failure.
+    const missing = error instanceof Error && error.message === 'HTTP 404';
+    if (import.meta.dev) {
+      scheduleError.value = `No schedule (${String(error)}). Run \`pnpm schedule:build\`.`;
+    } else if (missing) {
+      scheduleNote.value = 'This version of the map has no talk schedule.';
+    } else {
+      scheduleError.value = `Could not load the schedule (${String(error)}).`;
+    }
     clock.goLive();
   }
   await nextTick();
@@ -1441,6 +1452,7 @@ onMounted(async () => {
           </nav>
         </Teleport>
         <p v-if="scheduleError" class="error small">{{ scheduleError }}</p>
+        <p v-else-if="scheduleNote" class="small">{{ scheduleNote }}</p>
       </header>
       <p
         v-if="installHint.shown.value && !sidePanelOpen && !routeTarget && !placing"
