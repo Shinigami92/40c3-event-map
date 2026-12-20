@@ -36,8 +36,13 @@ export interface Profile {
  * halves of a surrogate pair on their own.
  */
 const FORBIDDEN = /[\p{Cc}\p{Cs}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
-/** What does not show: spaces, format characters, variation selectors, combining marks. */
-const INVISIBLE = /[\p{Z}\p{Cf}\p{Mn}\p{Me}\uFE00-\uFE0F]/gu;
+/**
+ * What does not show: spaces, format characters, variation selectors, combining marks, and
+ * the letters and symbols that are blank by design: the Hangul fillers (U+115F, U+1160,
+ * U+3164, U+FFA0, all default ignorable) and the blank Braille pattern (U+2800), so that a
+ * name of nothing but those has nothing to see (review of 2026-12-20, C11).
+ */
+const INVISIBLE = /[\p{Z}\p{Cf}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\uFE00-\uFE0F\u2800]/gu;
 
 /**
  * Whether a display name may be sent and shown: at most 40 characters, in NFC, nothing that

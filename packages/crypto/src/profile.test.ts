@@ -259,6 +259,15 @@ describe('display names', () => {
     for (const invisible of [cp(0x200b), cp(0x2060) + cp(0x200b), cp(0xfe0f), cp(0x301)]) {
       expect(validDisplayName(invisible)).toBe(false);
     }
+    // Letters and symbols that are blank by design (review of 2026-12-20, C11): Hangul
+    // fillers and the blank Braille pattern. With something to see next to them, they pass.
+    for (const point of [0x115f, 0x1160, 0x3164, 0xffa0, 0x2800]) {
+      expect(validDisplayName(cp(point, point)), point.toString(16)).toBe(false);
+      expect(validDisplayName('Ada' + cp(point) + 'B'), point.toString(16)).toBe(true);
+    }
+    // Hangul syllables and a Braille letter show.
+    expect(validDisplayName(cp(0xd55c, 0xae00))).toBe(true);
+    expect(validDisplayName(cp(0x2801))).toBe(true);
     // No name at all is a choice, not a mistake.
     expect(validDisplayName('')).toBe(true);
   });
@@ -272,6 +281,8 @@ describe('display names', () => {
       // Fullwidth letters.
       cp(0xff21, 0xff44, 0xff41),
       'Ada' + cp(0xfe0f),
+      'Ada' + cp(0x3164),
+      cp(0x2800) + 'Ada',
     ];
     for (const name of same) expect(nameSkeleton(name), name).toBe('ada');
     // A Cyrillic letter that looks the same is another letter: this check does not catch it.
