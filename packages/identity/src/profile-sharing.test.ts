@@ -87,11 +87,12 @@ describe('profileRecipients', () => {
     // No profile set: nothing to raise.
     expect(caughtUp(NO_PROFILE, entries)).toBe(NO_PROFILE);
     // What a server may send in place of a version changes nothing.
-    for (const held of ['7', 7.5, -1, 2 ** 40 + 1, Number.MAX_SAFE_INTEGER, null, {}]) {
+    for (const held of ['7', 7.5, -1, 2 ** 40, Number.MAX_SAFE_INTEGER, null, {}]) {
       const junk = [entry('x', 'verified', held as never)];
       expect(caughtUp(own, junk), String(held)).toBe(own);
     }
-    expect(caughtUp(own, [entry('x', 'verified', 2 ** 40)]).version).toBe(2 ** 40 + 1);
+    // At most the highest version the server takes.
+    expect(caughtUp(own, [entry('x', 'verified', 2 ** 40 - 1)]).version).toBe(2 ** 40);
   });
 
   it('are nobody while no profile was ever set', () => {

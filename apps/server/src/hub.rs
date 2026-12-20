@@ -512,14 +512,16 @@ fn is_base64url(value: &str) -> bool {
 /// characters of base64url.
 const PROFILE_CIPHERTEXT_CHARS: usize = 368;
 
-/// The largest whole number a client can hold exactly (2^53 − 1).
-const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+/// The highest `profileVersion` taken: more changes than anyone makes. The app continues a
+/// lost counter only up to it (`MAX_BELIEVED_VERSION` in `profile-sharing.ts`), so a higher
+/// version held here would freeze its profile (review of 2026-12-20, S11).
+pub const MAX_PROFILE_VERSION: u64 = 1 << 40;
 
 /// Whether `profile` has the form of a profile: the server cannot tell more.
 pub fn is_profile(profile: &EncryptedProfile) -> bool {
     profile.ciphertext.len() == PROFILE_CIPHERTEXT_CHARS
         && is_base64url(&profile.ciphertext)
-        && profile.profile_version <= MAX_SAFE_INTEGER
+        && profile.profile_version <= MAX_PROFILE_VERSION
 }
 
 /// Whether `ciphertext` has the form of a location envelope's: the server cannot tell more.
@@ -3808,11 +3810,11 @@ mod tests {
             Err(ProfileError::Invalid)
         );
         assert_eq!(
-            with(|p| p.profile_version = 1 << 53),
+            with(|p| p.profile_version = MAX_PROFILE_VERSION + 1),
             Err(ProfileError::Invalid)
         );
         assert_eq!(hub.status().profiles, 0);
-        assert_eq!(with(|p| p.profile_version = (1 << 53) - 1), Ok(2));
+        assert_eq!(with(|p| p.profile_version = MAX_PROFILE_VERSION), Ok(2));
 
         assert_eq!(
             hub.set_profiles(Uuid::new_v4(), vec![(bob.id, profile(1))]),

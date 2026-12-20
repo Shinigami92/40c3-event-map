@@ -33,8 +33,10 @@ export interface OwnProfile {
 export const NO_PROFILE: OwnProfile = { version: 0, name: '', avatar: 0 };
 
 /**
- * The highest version the server is believed to hold (`caughtUp`): more changes than anyone
- * makes. A server that names a higher one cannot drive the counter to where it ends.
+ * The highest version the server takes (`MAX_PROFILE_VERSION` in `hub.rs`): more changes than
+ * anyone makes. `caughtUp` believes the server only below it, so that the version it continues
+ * with is one the server takes, and a server that names a higher one cannot drive the counter
+ * to where it ends (review of 2026-12-20, S11).
  */
 export const MAX_BELIEVED_VERSION = 2 ** 40;
 
@@ -146,7 +148,7 @@ export function caughtUp(own: OwnProfile, entries: readonly FriendEntry[]): OwnP
     if (
       typeof held === 'number' &&
       Number.isSafeInteger(held) &&
-      held <= MAX_BELIEVED_VERSION &&
+      held < MAX_BELIEVED_VERSION &&
       held > highest
     ) {
       highest = held;
