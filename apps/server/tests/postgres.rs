@@ -287,6 +287,66 @@ async fn a_deleted_id_comes_back_only_with_its_own_key_after_a_restart() {
     db.drop_schema().await;
 }
 
+/// A tombstone from before the key hash covered both keys (v1) accepts any encryption key.
+/// Deleting the ID again must replace it in the database, not only in memory (review of
+/// 2026-12-20, S10).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
+async fn deleting_an_id_again_replaces_its_old_tombstone() {
+    use sha2::{Digest as _, Sha256};
+    let db = TestDb::new().await;
+    // Creates the tables.
+    drop(db.start().await);
+    let bob = Uuid::new_v4();
+    let id_hash: [u8; 32] = Sha256::new()
+        .chain_update(b"event-map/tombstone-id/v1\0")
+        .chain_update(bob.as_bytes())
+        .finalize()
+        .into();
+    let v1: [u8; 32] = Sha256::new()
+        .chain_update(b"event-map/tombstone-key/v1\0")
+        .chain_update(bob.as_bytes())
+        .chain_update(keys(2).signing)
+        .finalize()
+        .into();
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(db.options.clone())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO deleted_identities (id_hash, key_hash) VALUES ($1, $2)")
+        .bind(id_hash.as_slice())
+        .bind(v1.as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let other_encryption = IdentityKeys {
+        encryption: [9; 32],
+        ..keys(2)
+    };
+
+    // The v1 tombstone lets the ID come back with its signing key, and deleting it again
+    // writes the tombstone that covers both keys.
+    let (hub, store) = db.start().await;
+    hub.register_identity(bob, keys(2)).unwrap();
+    store::flush(&hub, &store).await.unwrap();
+    assert!(hub.delete_identity(bob));
+    store::flush(&hub, &store).await.unwrap();
+    drop(hub);
+
+    let (hub, store) = db.start().await;
+    let snapshot = store.load().await.unwrap();
+    assert_eq!(snapshot.tombstones.len(), 1);
+    assert_eq!(
+        snapshot.tombstones[0].key_hash,
+        hub::Tombstone::new(bob, &keys(2)).key_hash
+    );
+    assert!(hub.register_identity(bob, other_encryption).is_err());
+    assert!(hub.register_identity(bob, keys(2)).is_ok());
+    db.drop_schema().await;
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL: set DATABASE_URL and pass --include-ignored"]
 async fn a_revoked_id_never_comes_back_after_a_restart() {

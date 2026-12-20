@@ -353,9 +353,13 @@ async fn write_record(
                 .execute(&mut **tx)
                 .await?;
             if let Some(tombstone) = tombstone {
+                // An ID deleted again has the same keys, or it could not have come back, but
+                // its old tombstone may hash only the signing key (v1). Keep the one that
+                // covers both, as memory does, so that the encryption key is checked after a
+                // restart too (review of 2026-12-20, S10).
                 sqlx::query(
                     "INSERT INTO deleted_identities (id_hash, key_hash) VALUES ($1, $2)
-                     ON CONFLICT (id_hash) DO NOTHING",
+                     ON CONFLICT (id_hash) DO UPDATE SET key_hash = EXCLUDED.key_hash",
                 )
                 .bind(tombstone.id_hash.as_slice())
                 .bind(tombstone.key_hash.as_slice())
