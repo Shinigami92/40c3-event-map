@@ -60,6 +60,11 @@ export const palette = {
 
 /** Vertical offsets (metres) that keep flat layers from z-fighting. */
 const LAYER = { floorThickness: 0.2, area: 0.02, ramp: 0.03, hole: 0.04, stair: 0.05 } as const;
+/**
+ * The same layers for the depth buffer, which cannot tell centimetres apart far from the
+ * camera: how many steps each is pushed back behind what lies or stands on it.
+ */
+const DEPTH_STEPS: Record<string, number> = { floors: 4, areas: 3, ramps: 2, holes: 1 };
 const POI_HEIGHT = 1.5;
 const POI_RADIUS = 0.6;
 const AREA_OPACITY = 0.55;
@@ -204,6 +209,8 @@ export interface VenueScene {
    * visible. Accuracy circles keep their real size.
    */
   setMarkerScale(scale: number): void;
+  /** A height (world y) that nothing drawn rises above, whichever floor is shown. */
+  topY(): number;
   /** Shows a route (drawn on each floor it uses), or removes it. */
   setRoute(route: RouteDisplay | null): void;
   /**
@@ -255,6 +262,22 @@ function createPinGeometry(): BufferGeometry {
   return mergeAndDispose([cone, head])!;
 }
 
+/**
+ * Columns reach the ceiling. Where that is the floor of another level, they end below its
+ * slab: a top in the same plane as that floor would flicker through it.
+ */
+function columnHeight(level: VenueLevel, levels: readonly VenueLevel[]): number {
+  const top = level.baseAltitude + level.defaultHeight;
+  const gap = 0.05;
+  for (const { kind, baseAltitude } of levels) {
+    const slab = baseAltitude - LAYER.floorThickness - gap;
+    if (kind === 'floor' && slab > level.baseAltitude && top > slab && top <= baseAltitude + gap) {
+      return slab - level.baseAltitude;
+    }
+  }
+  return level.defaultHeight;
+}
+
 export function buildVenueScene(model: VenueModel): VenueScene {
   const altitudeOrigin = Math.min(...model.levels.map((level) => level.baseAltitude));
   const root = new Group();
@@ -281,7 +304,15 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       materials.push(m);
       return m;
     };
-    const levelHeight = level.defaultHeight;
+    const pushBack = <M extends Material>(m: M, layer: string) => {
+      const steps = DEPTH_STEPS[layer];
+      if (steps) {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = steps * 0.1;
+        m.polygonOffsetUnits = steps * 2;
+      }
+      return m;
+    };
 
     // Plan space (x east, y north, z up) → world space (x east, y up, z south).
     const plan = new Group();
@@ -292,7 +323,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     const addMesh = (geometry: BufferGeometry | null, color: number, name: string) => {
       if (!geometry) return;
       geometries.push(geometry);
-      const mesh = new Mesh(geometry, material(new MeshLambertMaterial({ color })));
+      const mesh = new Mesh(geometry, pushBack(material(new MeshLambertMaterial({ color })), name));
       mesh.name = name;
       plan.add(mesh);
     };
@@ -340,7 +371,9 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     );
     addMesh(
       mergeAndDispose(
-        byLevel(model.columns, level.id).map((c) => extrudedPolygon(c.polygon, 0, levelHeight)),
+        byLevel(model.columns, level.id).map((c) =>
+          extrudedPolygon(c.polygon, 0, columnHeight(level, model.levels)),
+        ),
       ),
       palette.column,
       'columns',
@@ -368,6 +401,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       soon: material(new MeshLambertMaterial({ color: palette.areaSoon }), AREA_HIGHLIGHT_OPACITY),
       selected: material(new MeshLambertMaterial({ color: palette.selected }), 0.9),
     };
+    for (const m of Object.values(areaMaterials)) pushBack(m, 'areas');
     const areaMeshes = byLevel(model.areas, level.id).map((area) => {
       const geometry = flatPolygon(area.polygon, LAYER.area);
       geometries.push(geometry);
@@ -425,6 +459,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     root.updateMatrixWorld(true);
     return { id: floor.id, level: floor, members, group, bounds: new Box3().setFromObject(group) };
   });
+  const contentTop = Math.max(...displayLevels.map((display) => display.bounds.max.y));
   const labelsByLevel = new Map<string, VenueLabel[]>();
   for (const label of model.labels) {
     let list = labelsByLevel.get(label.levelId);
@@ -870,6 +905,14 @@ export function buildVenueScene(model: VenueModel): VenueScene {
         friend.group.updateMatrixWorld(true);
       }
     },
+
+    topY: () =>
+      contentTop +
+      Math.max(
+        PIN.hover + PIN.height + 2 * PIN.radius,
+        (FRIEND.height + FRIEND.radius) * markerScale,
+        (SELF.height + SELF.radius) * markerScale,
+      ),
 
     setOwnPosition(marker) {
       self.removeFromParent();

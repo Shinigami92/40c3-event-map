@@ -5,6 +5,7 @@ import {
   buildVenueScene,
   boxesOverlap,
   frameView,
+  nearestVisible,
   labelAt,
   labelBox,
   layoutLabels,
@@ -129,6 +130,10 @@ function requestRender() {
         ? MathUtils.clamp(followDistance / 40, 0.4, 2)
         : Math.min(6, Math.max(1, distance / 50)),
     );
+    if (venue) {
+      camera!.near = nearestVisible(camera!, venue.topY());
+      camera!.updateProjectionMatrix();
+    }
     renderer!.render(scene, camera!);
     updateLabels();
     emitHeading();

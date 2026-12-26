@@ -1,5 +1,5 @@
 import type { Polygon, VenueModel } from '@event-map/venue-model';
-import { Mesh, MeshLambertMaterial, Raycaster, Vector3 } from 'three';
+import { Box3, Mesh, MeshLambertMaterial, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildVenueScene, groupDisplayLevels, palette } from './venue-scene.ts';
 
@@ -126,6 +126,32 @@ describe('buildVenueScene', () => {
     expect([ground!.group.visible, first!.group.visible]).toEqual([true, true]);
     const floorMesh = ground!.group.getObjectByName('floors') as Mesh;
     expect((floorMesh.material as { opacity: number }).opacity).toBeLessThan(1);
+  });
+
+  it('ends columns below the floor above', () => {
+    const venue = model();
+    const [ground, , first] = venue.levels;
+    venue.columns = [{ id: 'column', levelId: 'L0', polygon: square(5, 5, 1) }];
+    const top = () => {
+      const columns = buildVenueScene(venue).displayLevels[0]!.group.getObjectByName('columns');
+      return new Box3().setFromObject(columns!).max.y;
+    };
+    const gap = first!.baseAltitude - ground!.baseAltitude;
+    ground!.defaultHeight = gap;
+    expect(top()).toBeLessThan(gap - 0.2);
+    ground!.defaultHeight = gap - 1;
+    expect(top()).toBeCloseTo(gap - 1);
+  });
+
+  it('knows a height nothing rises above, enlarged markers included', () => {
+    const scene = buildVenueScene(model());
+    scene.setFriends([
+      { id: 'a', levelId: 'L1', point: [10, 10], accuracyMeters: 5, color: 1, lastKnown: false },
+    ]);
+    for (const scale of [1, 6]) {
+      scene.setMarkerScale(scale);
+      expect(scene.topY()).toBeGreaterThanOrEqual(new Box3().setFromObject(scene.root).max.y);
+    }
   });
 
   it('picks areas and POIs on the active level only', () => {

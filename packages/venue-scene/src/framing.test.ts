@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { frameView, freeInsets, NO_INSETS, type ViewInsets } from './framing.ts';
+import { frameView, freeInsets, nearestVisible, NO_INSETS, type ViewInsets } from './framing.ts';
 
 describe('freeInsets', () => {
   const desktop = { width: 1440, height: 900 };
@@ -128,5 +128,48 @@ describe('frameView', () => {
     const camera = new PerspectiveCamera(50, 1, 0.5, 5000);
     const view = { width: 100, height: 100 };
     expect(frameView(camera, new Vector3(0, 0.1, -1), rectangle(1, 1), 0, { view })).toBeNull();
+  });
+});
+
+describe('nearestVisible', () => {
+  const TOP = 20;
+  const look = (height: number, tilt: number, aspect: number) => {
+    const camera = new PerspectiveCamera(50, aspect, 0.5, 5000);
+    camera.position.set(0, height, 0);
+    camera.lookAt(0, height - Math.cos(tilt), -Math.sin(tilt));
+    camera.updateMatrixWorld();
+    return camera;
+  };
+
+  it('never cuts off anything below the top', () => {
+    for (const aspect of [0.5, 1, 2.2]) {
+      for (const tilt of [0.01, 0.6, 1.2, 1.4]) {
+        const camera = look(500, tilt, aspect);
+        const near = nearestVisible(camera, TOP);
+        // Where the rays through the edges of the view meet the highest thing there is.
+        for (const x of [-1, 0, 1]) {
+          for (const y of [-1, 0, 1]) {
+            const ray = new Vector3(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+            if (ray.y >= 0) continue;
+            const hit = ray.multiplyScalar((TOP - 500) / ray.y);
+            const depth = hit.dot(camera.getWorldDirection(new Vector3()));
+            expect(depth).toBeGreaterThanOrEqual(near - 1e-6);
+          }
+        }
+      }
+    }
+  });
+
+  it('tells floor and areas apart from far away', () => {
+    const camera = look(1200, 0.6, 1.5);
+    const near = nearestVisible(camera, TOP);
+    const distance = 1500;
+    const resolution = distance ** 2 / (near * 2 ** 24);
+    expect(resolution).toBeLessThan(0.002);
+    expect(distance ** 2 / (0.5 * 2 ** 24)).toBeGreaterThan(0.2); // with the fixed near plane
+  });
+
+  it('stays in front of a camera among the things', () => {
+    expect(nearestVisible(look(10, 1.2, 1), TOP)).toBe(0.5);
   });
 });

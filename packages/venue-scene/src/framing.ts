@@ -16,6 +16,18 @@ export interface ViewInsets {
 
 export const NO_INSETS: ViewInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
+/**
+ * How far away (along the view direction) the nearest thing is that the camera can see, when
+ * nothing rises above the height `top`; at least `min`. As the near plane it keeps the depth
+ * buffer sharp: with a fixed one, floor and areas 2 cm apart fight for the same pixels as
+ * soon as the camera is a few hundred metres away.
+ */
+export function nearestVisible(camera: PerspectiveCamera, top: number, min = 0.5): number {
+  const t = Math.tan(MathUtils.degToRad(camera.getEffectiveFOV() / 2));
+  // A ray into a corner of the view is the longest per metre of depth, so it drops the most.
+  return Math.max(min, (camera.position.y - top) / Math.hypot(1, t, t * camera.aspect));
+}
+
 /** A rectangle like `DOMRect`, in the coordinates of the map view. */
 export interface CoveredRect {
   left: number;
