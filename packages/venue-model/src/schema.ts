@@ -59,6 +59,8 @@ export const spaceSchema = z.object({
   outside: z.boolean(),
   /** Absent when the source does not expose the geometry. */
   polygon: polygonSchema.optional(),
+  /** A representative point, for spaces whose outline the source does not expose. */
+  point: point2DSchema.optional(),
 });
 export type VenueSpace = z.infer<typeof spaceSchema>;
 
@@ -151,6 +153,18 @@ export const labelSchema = z.object({
 });
 export type VenueLabel = z.infer<typeof labelSchema>;
 
+/** Map content from another source, moved into the model's frame, with its own terms. */
+export const venueOverlaySchema = z.object({
+  kind: z.literal('c3nav'),
+  instance: z.url(),
+  fetchedAt: z.iso.datetime(),
+  /** Must be shown wherever the map is shown. */
+  attribution: z.string().min(1),
+  /** Who allowed the use of the data, when and for what. */
+  permission: z.string().min(1),
+});
+export type VenueOverlay = z.infer<typeof venueOverlaySchema>;
+
 export const venueSourceSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('c3nav'),
@@ -172,6 +186,8 @@ export const venueSourceSchema = z.discriminatedUnion('kind', [
     attribution: z.string().min(1),
     origin: z.object({ lat: z.number(), lon: z.number() }),
     notes: z.array(z.string()),
+    /** Other sources whose layers lie on top of the outlines. Absent when there are none. */
+    overlays: z.array(venueOverlaySchema).optional(),
   }),
 ]);
 export type VenueSource = z.infer<typeof venueSourceSchema>;

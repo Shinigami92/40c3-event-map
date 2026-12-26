@@ -133,7 +133,10 @@ export function buildLocationIndex(model: VenueModel): LocationIndex {
         polygon: location.polygon,
       };
     }
-    // Spaces without public geometry: use the features inside them.
+    // Spaces without public geometry: their representative point, else the features inside.
+    if (kind === 'space' && location.point) {
+      return { locationId: id, levelId: location.levelId, point: location.point };
+    }
     const points = [
       ...model.areas.filter((a) => a.spaceId === id).flatMap((a) => a.polygon[0]!),
       ...model.pois.filter((p) => p.spaceId === id).map((p) => p.position),

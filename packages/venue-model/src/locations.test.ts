@@ -77,6 +77,13 @@ describe('buildLocationIndex', () => {
     expect(index.anchor('s2')).toBeUndefined();
   });
 
+  it('anchors spaces without geometry at their representative point, if there is one', () => {
+    const spaces = model.spaces.map((space) => ({ ...space, point: [3, 4] as [number, number] }));
+    const withPoints = buildLocationIndex({ ...model, spaces });
+    expect(withPoints.anchor('s1')).toEqual({ locationId: 's1', levelId: 'L0', point: [3, 4] });
+    expect(withPoints.anchor('s2')).toMatchObject({ point: [3, 4] });
+  });
+
   it('names locations by name, then group, then slug, then ID', () => {
     expect(index.displayName('s1')).toBe('Hall Fuse');
     expect(index.displayName('a1')).toBe('Assembly');

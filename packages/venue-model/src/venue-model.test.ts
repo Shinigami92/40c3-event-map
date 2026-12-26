@@ -58,6 +58,29 @@ describe('validateVenueModel', () => {
     expect(validateVenueModel(minimalModel()).errors).toEqual([]);
   });
 
+  it('accepts an OSM model with and without overlays', () => {
+    const source = {
+      kind: 'osm' as const,
+      fetchedAt: '2026-12-26T12:00:00.000Z',
+      license: 'ODbL-1.0' as const,
+      attribution: '© OpenStreetMap contributors',
+      origin: { lat: 53.5, lon: 10 },
+      notes: [],
+    };
+    const overlay = {
+      kind: 'c3nav' as const,
+      instance: 'https://example.org',
+      fetchedAt: '2026-12-26T12:00:00.000Z',
+      attribution: 'Map content: c3nav',
+      permission: 'With permission.',
+    };
+    const parse = (value: VenueModel['source']) =>
+      validateVenueModel({ ...minimalModel(), source: value }).model.source;
+    expect(parse(source)).toEqual(source);
+    expect(parse({ ...source, overlays: [overlay] })).toEqual({ ...source, overlays: [overlay] });
+    expect(() => parse({ ...source, overlays: [{ ...overlay, permission: '' }] })).toThrow();
+  });
+
   it('reports references to unknown levels, spaces and alias targets', () => {
     const model = minimalModel();
     model.pois[0] = { ...model.pois[0]!, levelId: 'nope', spaceId: 'missing' };
