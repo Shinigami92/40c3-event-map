@@ -32,7 +32,7 @@ What follows from that:
 - **Health checks have to mean it.** There is no automatic rollback: an image that passed CI but does not become healthy on a host leaves the service down until a newer commit arrives.
 - **For a minute or two, the new web app can run with the old relay**, or the other way round: keep changes to what app and relay send each other backward compatible, or deploy them in two steps. Migrations run when the relay starts.
 
-**Refreshing the map:** the web image fetches c3nav's map each time it is built, so every push brings the current one. When nothing else changed, an empty commit is enough: `git commit --allow-empty -m "chore: refresh the map" && git push`. If c3nav or OpenStreetMap cannot be reached, the image build fails and the last version stays live; run it again later, or remove `c3nav` from `venueSource` in `events/40c3/event.json` to build without c3nav (`docs/VENUE-DATA.md`, "c3nav overlay").
+**Refreshing the map and the schedule:** the web image fetches c3nav's map and the talk schedule each time it is built, so every push brings the current ones; between pushes, changed talks do not reach the app. When nothing else changed, an empty commit is enough: `git commit --allow-empty -m "chore: refresh the map and the schedule" && git push`. If c3nav, OpenStreetMap or the schedule cannot be reached, the image build fails and the last version stays live; run it again later. To deploy without one of them, remove `c3nav` from `venueSource` (`docs/VENUE-DATA.md`, "c3nav overlay") or the whole `schedule` in `events/40c3/event.json`; without a schedule the app says so. The build log lists the rooms it could not place on the map.
 
 A bad commit is rolled back with a revert on `main`, which goes out like any other commit; to stop the deployment at once or pin an older commit, ask whoever runs the hosts (`docs/RUNBOOK.md`, "Rollback").
 
@@ -173,7 +173,7 @@ pnpm load-test                       # a local release build with dev-auth; see 
 | Hall drawings (`events/*/halls`)      | No               | Not published until permission is confirmed (`docs/VENUE-DATA.md`) |
 | c3nav's 40C3 map, guest-visible       | Yes              | The c3nav team allowed it, with attribution (`docs/VENUE-DATA.md`) |
 | c3nav's 39C3 map                      | No               | Development fixture; the permission does not cover it              |
-| Schedule                              | No               | No stated licence; the app runs without it and says so             |
+| 40C3 schedule                         | Yes              | Public feed; cleared for the app on 2026-12-26 (README, "Data")    |
 | Simulator, `dev-auth`                 | No               | Release checks in both image builds                                |
 
 ## Before going live

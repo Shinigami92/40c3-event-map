@@ -1248,8 +1248,8 @@ onMounted(async () => {
     initClock(loaded);
     schedule.value = loaded;
   } catch (error) {
-    // Release builds ship without a schedule (deploy/README.md: no stated licence), so a 404
-    // there is expected and only noted; anything else is a real failure.
+    // A build can leave the schedule out (deploy/README.md), so a 404 is only noted there;
+    // anything else is a real failure.
     const missing = error instanceof Error && error.message === 'HTTP 404';
     if (import.meta.dev) {
       scheduleError.value = `No schedule (${String(error)}). Run \`pnpm schedule:build\`.`;

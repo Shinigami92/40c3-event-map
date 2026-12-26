@@ -11,13 +11,17 @@ COPY . .
 RUN pnpm install --frozen-lockfile
 # The 40C3 map, fetched while building: hall outlines from OpenStreetMap (ODbL) and what c3nav
 # shows its guests, which the c3nav team allowed (docs/VENUE-DATA.md, "Permission"). The app
-# shows both attributions. Nothing else from public/generated goes in: no schedule (its content
-# has no stated licence), no hall drawings (.dockerignore).
+# shows both attributions. And the talk schedule, from the public feed venue:fetch downloads too
+# (deploy/README.md, "What the images contain"). Nothing else from public/generated goes in: no
+# hall drawings (.dockerignore).
+# A room whose reviewed place is gone from c3nav's map must not block a deployment
+# (--allow-unknown-locations); a missing schedule does, so the last version with one stays live.
 # The commit is named so that every commit fetches again, an empty one too: without it the
-# layer cache would keep an old map.
+# layer cache would keep an old map and schedule.
 ARG SOURCE_COMMIT=unknown
-RUN echo "map for commit $SOURCE_COMMIT" \
-  && pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3
+RUN echo "map and schedule for commit $SOURCE_COMMIT" \
+  && pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3 \
+  && pnpm schedule:build --event 40c3 --allow-unknown-locations
 ENV NUXT_PUBLIC_EVENT_ID=40c3
 # No simulator: EVENT_MAP_SIMULATOR stays unset. The release check fails the build if
 # development code got in anyway.

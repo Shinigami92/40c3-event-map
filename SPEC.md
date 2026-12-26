@@ -430,6 +430,8 @@ Manual override entries:
 
 Check the reuse terms for schedule content (abstracts, speaker names) before release. Always link to the official event pages.
 
+Implementation status: production shows the 40C3 schedule (Shinigami92 confirmed on 2026-12-26 that the app may use it; the feed is public). The web image fetches and normalizes it while it is built and serves it as a static file, so it is as current as the last push to `main` (`deploy/README.md`, "Refreshing the map and the schedule"). Fetching it periodically ("Fetching and privacy" above) is not built. Production builds always start with the live clock, before and after the event too.
+
 ### Routing
 
 Added after the first spec: when a location is selected, the app can show a walking route from the user's own position to it.

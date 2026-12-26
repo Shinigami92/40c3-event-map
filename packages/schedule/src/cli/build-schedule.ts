@@ -5,7 +5,9 @@
  *   pnpm schedule:build --event 39c3
  *
  * Needs `pnpm venue:fetch` and `pnpm venue:build` first. Fails on manual mapping entries
- * that point to unknown locations; unmapped rooms are only reported.
+ * that point to unknown locations; unmapped rooms are only reported. With
+ * `--allow-unknown-locations` (the web image) such entries are only reported too, and their
+ * rooms are placed as if they had none. Does nothing for an event without `schedule`.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -16,8 +18,17 @@ import { frabScheduleSchema } from '../frab.ts';
 import { roomMappingFileSchema, resolveRoomLocations } from '../room-mapping.ts';
 import { normalizeFrabSchedule, type MappedSchedule } from '../schedule.ts';
 
-const { values } = parseArgs({ options: { event: { type: 'string', default: '39c3' } } });
+const { values } = parseArgs({
+  options: {
+    event: { type: 'string', default: '39c3' },
+    'allow-unknown-locations': { type: 'boolean', default: false },
+  },
+});
 const config = await loadEventConfig(values.event!);
+if (!config.schedule) {
+  console.log(`${config.id} has no schedule in event.json, nothing to build.`);
+  process.exit(0);
+}
 const paths = cachePaths(config.id);
 
 const readJson = async (file: string, hint: string): Promise<unknown> => {
@@ -39,7 +50,7 @@ const { model, errors: modelErrors } = validateVenueModel(
 if (modelErrors.length > 0) throw new Error(`venue model has ${modelErrors.length} errors`);
 const locations = buildLocationIndex(model);
 
-const mappingFile = config.schedule?.roomMapping;
+const mappingFile = config.schedule.roomMapping;
 const manual = mappingFile
   ? roomMappingFileSchema.parse(
       await readJson(join(eventDir(config.id), mappingFile), 'Check `schedule.roomMapping`.'),
@@ -76,7 +87,7 @@ if (unmappedWithEvents.length > 0) {
 
 if (mapping.errors.length > 0) {
   for (const error of mapping.errors) console.error(`error: ${error}`);
-  process.exit(1);
+  if (!values['allow-unknown-locations']) process.exit(1);
 }
 
 const output: MappedSchedule = {
