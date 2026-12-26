@@ -74,7 +74,7 @@ The build also writes `apps/web/.output/security-headers.json`: the Content Secu
 
 ## Web app URL parameters
 
-- `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live during the event and otherwise starts on day 2 at 14:00. The schedule panel changes it ("Map shows … Change"); its day tabs list each day's talks and move a picked time along.
+- `?now=2025-12-28T14:00:00%2B01:00` sets the simulated clock. Without it, the clock is live; development builds start on day 2 at 14:00 outside the event. The schedule panel changes it ("Map shows … Change"); its day tabs list each day's talks and move a picked time along.
 - `?location=<id, slug or Hub UUID>` selects a location and switches to its floor, for example `?location=sos-e`.
 - `?event=<schedule event GUID>` opens an event and shows its location.
 - `?sim=<scenario>&seed=<n>&speed=<factor>&server=<model|real>` (development only) loads a simulator scenario, for example `?sim=connection-loss&seed=3&speed=5`.

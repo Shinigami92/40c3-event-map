@@ -1212,13 +1212,16 @@ async function loadJson(url: string): Promise<{ data: unknown; offlineSince: str
 /** Where the shown schedule came from (SPEC.md §6: version and last update are shown). */
 const scheduleOfflineSince = ref<string | null>(null);
 
-/** Picks the initial clock: `?now=` in the URL, live during the event, else day 2, 14:00. */
+/**
+ * Picks the initial clock: `?now=` in the URL, else live. Development builds start on day 2 at
+ * 14:00 outside the event, so that there is something on (the 39C3 fixture is over).
+ */
 function initClock(loaded: MappedSchedule) {
   const fromUrl = Date.parse(new URLSearchParams(window.location.search).get('now') ?? '');
   const start = Date.parse(loaded.days[0]?.start ?? '');
   const end = Date.parse(loaded.days.at(-1)?.end ?? '');
   if (!Number.isNaN(fromUrl)) clock.simulate(fromUrl);
-  else if (Date.now() >= start && Date.now() < end) clock.goLive();
+  else if (!import.meta.dev || (Date.now() >= start && Date.now() < end)) clock.goLive();
   else {
     const day = loaded.days[1] ?? loaded.days[0];
     if (day) clock.simulate(zonedTime(day.date, '14:00', loaded.timeZone));
