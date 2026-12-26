@@ -2,9 +2,11 @@ import { z } from 'zod';
 import {
   mapdataEndpoints,
   rawLocationSchema,
+  rawProjectionSchema,
   type MapdataEndpoint,
   type RawBundle,
   type RawLocation,
+  type RawProjection,
 } from './raw-schemas.ts';
 
 const USER_AGENT = 'event-map-venue-import/0.1';
@@ -87,6 +89,22 @@ export async function fetchLocations(options: FetchOptions): Promise<RawLocation
     options.timeoutMs ?? 120_000,
   );
   return z.array(rawLocationSchema).parse(json);
+}
+
+/** How the map lies on the globe, as far as the instance says. */
+export async function fetchProjection(options: FetchOptions): Promise<RawProjection> {
+  const url = new URL('/api/v2/map/projection/', options.baseUrl);
+  const json = await fetchJson(
+    url.toString(),
+    {
+      'X-API-Key': options.apiKey ?? 'anonymous',
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json',
+    },
+    options.retries ?? 3,
+    options.timeoutMs ?? 120_000,
+  );
+  return rawProjectionSchema.parse(json);
 }
 
 export async function fetchRawBundle(options: FetchOptions): Promise<RawBundle> {

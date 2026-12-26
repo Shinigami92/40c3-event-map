@@ -41,6 +41,8 @@ export const rawSpaceSchema = z.object({
   level: z.number(),
   outside: z.boolean(),
   geometry: anyGeometry,
+  /** Absent in caches fetched before the 40C3 overlay. */
+  groups: z.array(z.number()).optional(),
   ...titled,
 });
 
@@ -112,6 +114,8 @@ export const rawLocationSchema = z.object({
   effective_icon: z.string().nullish(),
   /** `[level ID, x, y]`. */
   point: z.tuple([z.number(), z.number(), z.number()]).nullish(),
+  /** `[[min x, min y], [max x, max y]]` in whole metres, also for restricted geometry. */
+  bounds: z.tuple([position, position]).nullish(),
   /** Short text for map labels, if different from the title. */
   label_override: z.string().nullish(),
   /** Set for locations that c3nav labels on its map. */
@@ -124,6 +128,16 @@ export const rawLocationSchema = z.object({
     .nullish(),
 });
 export type RawLocation = z.infer<typeof rawLocationSchema>;
+
+/** `/api/v2/map/projection/`: only `pipeline: null` when the map has no georeference. */
+export const rawProjectionSchema = z.object({
+  proj4: z.string().nullish(),
+  /** Easting and northing of the map's origin, in metres. */
+  zero_point: position.nullish(),
+  /** Row-major 4×4 matrix, from UTM (relative to `zero_point`) to the map's frame. */
+  rotation_matrix: z.array(z.number()).length(16).nullish(),
+});
+export type RawProjection = z.infer<typeof rawProjectionSchema>;
 
 export type RawBundle = {
   [K in MapdataEndpoint]: z.infer<(typeof mapdataEndpoints)[K]>[];

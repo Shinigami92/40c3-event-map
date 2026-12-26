@@ -1,0 +1,36 @@
+{
+  "description": "How c3nav's 40C3 map lies on the outline model (docs/VENUE-DATA.md, \"c3nav overlay\"). Names only: the data itself is fetched when the venue is built and never committed.",
+  "baseUrl": "https://40c3.c3nav.de",
+  "attribution": "Map content: c3nav",
+  "permission": "Confirmed by the c3nav team on 2026-12-26: this app may show and redistribute the data that c3nav gives its guests, with attribution.",
+  "levels": { "0": "eg", "1": "og" },
+  "spaces": {
+    "ha1": "hall-a1",
+    "ha2": "hall-a2",
+    "ha4": "hall-a4",
+    "hb1-0": "hall-b1",
+    "hb1-1": "hall-b1-og",
+    "hb2-0": "hall-b2",
+    "hb2-1": "hall-b2-og",
+    "hb3-0": "hall-b3",
+    "hb3-1": "hall-b3-og",
+    "hb4-0": "hall-b4",
+    "hb4": "hall-b4-og",
+    "hb7": "hall-b7",
+    "fe-0": "foyer-ost",
+    "s:371": "foyer-ost-og"
+  },
+  "floors": [
+    { "space": "hb1-1", "clip": true },
+    { "space": "hb2-1" },
+    { "space": "hb3-1" },
+    { "space": "hb4" },
+    { "space": "s:371" },
+    { "space": "hb1-hb2-1" },
+    { "space": "hb3-hb4-1" },
+    { "space": "fe-hb4-1" },
+    { "space": "luebeck-1" },
+    { "space": "s:677" },
+    { "space": "hb2-hb7" }
+  ]
+}

@@ -14,9 +14,9 @@ import type { RawLocation } from './raw-schemas.ts';
 /** Stops of one elevator lie within this distance of each other (metres). */
 const SAME_SHAFT_METERS = 1;
 
-/** "Main Elevator 1 (A01.1) (Level 0)" → "Main Elevator 1 (A01.1)". */
+/** "Main Elevator 1 (A01.1) (Level 0)" → "Main Elevator 1 (A01.1)", "B1 elevator Level 0" → "B1 elevator". */
 const withoutLevel = (title: string) =>
-  title.replace(/\s*\((Level|Ebene)\s[^)]*\)\s*$/i, '').trim();
+  title.replace(/\s*(\((Level|Ebene)\s[^)]*\)|\b(Level|Ebene)\s+-?\d+)\s*$/i, '').trim();
 
 /** The words all names start with ("Main Elevator 1 (A01)", "Main Elevator 1 (A01.1)"). */
 function commonName(names: string[]): string {
