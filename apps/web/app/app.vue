@@ -1790,14 +1790,19 @@ onMounted(async () => {
       </button>
       <button @click="stopFollowing">Exit</button>
     </div>
-    <a
-      v-if="model?.source.kind === 'osm'"
-      class="attribution"
-      href="https://www.openstreetmap.org/copyright"
-      target="_blank"
-      rel="noopener"
-      >{{ model.source.attribution }}</a
-    >
+    <div v-if="model?.source.kind === 'osm'" class="attribution">
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">{{
+        model.source.attribution
+      }}</a>
+      <a
+        v-for="overlay in model.source.overlays"
+        :key="overlay.instance"
+        :href="overlay.instance"
+        target="_blank"
+        rel="noopener"
+        >{{ overlay.attribution }}</a
+      >
+    </div>
     <WelcomeDialog
       v-if="welcome.open.value"
       :event-name="EVENT_ID.toUpperCase()"
@@ -2141,10 +2146,16 @@ body,
   margin: 0;
   max-width: 30rem;
 }
-/* Required by the OSM license wherever the map is shown. */
+/*
+ * Required by the OSM license, and agreed with the sources of the map content, wherever the
+ * map is shown. One line, so that `--bottom` leaves room for it on phones too.
+ */
 .attribution {
   position: absolute;
   right: 0.3rem;
+  display: flex;
+  gap: 0.6rem;
+  white-space: nowrap;
   bottom: calc(env(safe-area-inset-bottom) + var(--nav) + 0.2rem);
   z-index: 1;
   padding: 0.05rem 0.35rem;
@@ -2152,6 +2163,9 @@ body,
   background: color-mix(in srgb, var(--color-bg) 60%, transparent);
   color: color-mix(in srgb, var(--color-white) 75%, transparent);
   font-size: var(--text-2xs);
+}
+.attribution a {
+  color: inherit;
   text-decoration: none;
 }
 .levels {

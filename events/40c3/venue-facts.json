@@ -1,6 +1,6 @@
 {
   "description": "Hand-recorded facts for the 40C3 outline model (docs/VENUE-DATA.md, \"40C3 outline model\"). Outlines come from OpenStreetMap at build time (ODbL); names, levels and heights are facts from the Hamburg Messe hall list (hamburg-messe.de/locations/messegelaende/hallenuebersicht, checked 2026-12-15). Nothing here is traced from the venue's plans.",
-  "name": "Hamburg Messe (40C3, outline model)",
+  "name": "Hamburg Messe (40C3)",
   "origin": { "lat": 53.561, "lon": 9.977 },
   "levels": [
     {
@@ -155,9 +155,9 @@
     { "id": "entrance-sued", "name": "Eingang Süd", "osmNode": 312861023 }
   ],
   "missing": [
-    "Walls, doors, gates, stairs, escalators and elevators: not in any public source, so floors are not connected and routes can cross walls.",
+    "Walls, doors and gates: not in any public source, so routes can cross walls. Stairs, escalators and elevators: not in the outlines, only in c3nav.",
     "The upper-floor outlines of B1–B4 and Foyer Ost are their ground-floor footprints; the real upper floors are smaller.",
-    "Eingang Mitte (ground and upper floor), Foyer Süd, Foyer West, the hall crossings B1/B2, B3/B4 and B4/Foyer Ost, and the skywalk from B1's upper floor to the A halls have no outline in OSM.",
-    "Conference area A (lecture hall 5, \"Chicago\") is not placed."
+    "Eingang Mitte (ground and upper floor), Foyer Süd, Foyer West, the hall crossings B1/B2, B3/B4 and B4/Foyer Ost, and the skywalk from B1's upper floor to the A halls have no outline in OSM; with c3nav their floors are approximated.",
+    "Conference area A (lecture hall 5, \"Chicago\") has no outline in OSM; it is on the map with c3nav only."
   ]
 }

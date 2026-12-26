@@ -32,6 +32,8 @@ What follows from that:
 - **Health checks have to mean it.** There is no automatic rollback: an image that passed CI but does not become healthy on a host leaves the service down until a newer commit arrives.
 - **For a minute or two, the new web app can run with the old relay**, or the other way round: keep changes to what app and relay send each other backward compatible, or deploy them in two steps. Migrations run when the relay starts.
 
+**Refreshing the map:** the web image fetches c3nav's map each time it is built, so every push brings the current one. When nothing else changed, an empty commit is enough: `git commit --allow-empty -m "chore: refresh the map" && git push`. If c3nav or OpenStreetMap cannot be reached, the image build fails and the last version stays live; run it again later, or remove `c3nav` from `venueSource` in `events/40c3/event.json` to build without c3nav (`docs/VENUE-DATA.md`, "c3nav overlay").
+
 A bad commit is rolled back with a revert on `main`, which goes out like any other commit; to stop the deployment at once or pin an older commit, ask whoever runs the hosts (`docs/RUNBOOK.md`, "Rollback").
 
 ## Images
@@ -98,7 +100,7 @@ An automated deployment belongs in `release.yml`, as a job after `release`: it t
 
 ## Web host (`deploy/web`)
 
-The image builds the app from the checked-in repository (never from local data, see `.dockerignore`), fetches the 40C3 outline model from OpenStreetMap while building, runs the release check (no simulator) and serves the result with Caddy, which sends the security headers the build wrote and gets a certificate from Let's Encrypt.
+The image builds the app from the checked-in repository (never from local data, see `.dockerignore`), fetches the hall outlines from OpenStreetMap and the map content from c3nav while building, runs the release check (no simulator) and serves the result with Caddy, which sends the security headers the build wrote and gets a certificate from Let's Encrypt.
 
 ```sh
 cd deploy/web
@@ -169,7 +171,8 @@ pnpm load-test                       # a local release build with dev-auth; see 
 | ------------------------------------- | ---------------- | ------------------------------------------------------------------ |
 | 40C3 outline model from OpenStreetMap | Yes              | ODbL; the app shows the attribution                                |
 | Hall drawings (`events/*/halls`)      | No               | Not published until permission is confirmed (`docs/VENUE-DATA.md`) |
-| c3nav data                            | No               | No stated licence                                                  |
+| c3nav's 40C3 map, guest-visible       | Yes              | The c3nav team allowed it, with attribution (`docs/VENUE-DATA.md`) |
+| c3nav's 39C3 map                      | No               | Development fixture; the permission does not cover it              |
 | Schedule                              | No               | No stated licence; the app runs without it and says so             |
 | Simulator, `dev-auth`                 | No               | Release checks in both image builds                                |
 

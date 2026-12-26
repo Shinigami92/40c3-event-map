@@ -1,15 +1,17 @@
 /**
- * Downloads the OSM outlines named in the event's venue facts, and the schedule, into the
- * local cache.
+ * Downloads the OSM outlines named in the event's venue facts, the c3nav map laid over them
+ * (guest access) and the schedule into the local cache.
  *
  *   pnpm venue:fetch --event 40c3
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
+import { fetchProjection, fetchRawBundle } from '@event-map/c3nav-adapter';
+import { writeBundle } from '@event-map/c3nav-adapter/node';
 import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
 import { fetchOsmBundle } from '../osm.ts';
-import { loadFacts, osmFile } from './shared.ts';
+import { c3navDir, loadFacts, loadOverlay, osmFile } from './shared.ts';
 
 const { values } = parseArgs({ options: { event: { type: 'string', default: '40c3' } } });
 const config = await loadEventConfig(values.event!);
@@ -21,6 +23,16 @@ const bundle = await fetchOsmBundle(facts);
 await mkdir(paths.rawDir, { recursive: true });
 await writeFile(osmFile(paths.rawDir), JSON.stringify(bundle));
 console.log(`  ${bundle.ways.length} ways, ${bundle.nodes.length} nodes`);
+
+const overlay = await loadOverlay(config);
+if (overlay) {
+  console.log(`Fetching the c3nav map from ${overlay.baseUrl} …`);
+  const options = { baseUrl: overlay.baseUrl };
+  const [map, projection] = await Promise.all([fetchRawBundle(options), fetchProjection(options)]);
+  const meta = { instance: overlay.baseUrl, fetchedAt: new Date().toISOString() };
+  await writeBundle(c3navDir(paths.rawDir), map, meta, projection);
+  console.log(`  ${map.areas.length} areas, ${map.pois.length} points of interest`);
+}
 
 const scheduleUrl = config.schedule?.sources[0];
 if (scheduleUrl) {

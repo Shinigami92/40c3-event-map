@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { c3navOverlaySchema, type C3navOverlay } from '@event-map/c3nav-adapter';
 import type { EventConfig } from '@event-map/venue-model';
 import { eventDir } from '@event-map/venue-model/node';
 import { venueFactsSchema, type VenueFacts } from '../facts.ts';
@@ -13,6 +14,13 @@ export async function loadFacts(config: EventConfig): Promise<VenueFacts> {
   }
   const file = join(eventDir(config.id), config.venueSource.facts);
   return venueFactsSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+}
+
+/** What c3nav knows laid over the outlines (`venueSource.c3nav`), if the event wants that. */
+export async function loadOverlay(config: EventConfig): Promise<C3navOverlay | null> {
+  if (config.venueSource.kind !== 'osm' || !config.venueSource.c3nav) return null;
+  const file = join(eventDir(config.id), config.venueSource.c3nav);
+  return c3navOverlaySchema.parse(JSON.parse(await readFile(file, 'utf8')));
 }
 
 /** Hand-drawn hall details (`events/<id>/halls/*.json`), if there are any. */
@@ -32,3 +40,4 @@ export async function loadHallDetails(config: EventConfig): Promise<HallDetails[
 }
 
 export const osmFile = (rawDir: string) => join(rawDir, 'osm.json');
+export const c3navDir = (rawDir: string) => join(rawDir, 'c3nav');

@@ -1,21 +1,31 @@
 /**
- * Builds the venue model from cached OSM outlines and the event's venue facts, validates it,
- * and writes the model plus per-level SVG previews.
+ * Builds the venue model from cached OSM outlines, the event's venue facts and the cached
+ * c3nav map, validates it, and writes the model plus per-level SVG previews.
  *
  *   pnpm venue:build --event 40c3
+ *
+ * With a c3nav map the hand-drawn hall details stay out, which show the same columns, stairs
+ * and elevators again and are not in the released app; `--halls` adds them anyway.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { overlayC3nav } from '@event-map/c3nav-adapter';
+import { readBundle } from '@event-map/c3nav-adapter/node';
 import { renderLevelSvg, validateVenueModel } from '@event-map/venue-model';
 import { cachePaths, loadEventConfig } from '@event-map/venue-model/node';
 import { convertOsmVenue } from '../convert.ts';
 import { addHallDetails } from '../halls.ts';
 import { osmBundleSchema } from '../osm.ts';
 import { localProjection } from '../project.ts';
-import { loadFacts, loadHallDetails, osmFile } from './shared.ts';
+import { c3navDir, loadFacts, loadHallDetails, loadOverlay, osmFile } from './shared.ts';
 
-const { values } = parseArgs({ options: { event: { type: 'string', default: '40c3' } } });
+const { values } = parseArgs({
+  options: {
+    event: { type: 'string', default: '40c3' },
+    halls: { type: 'boolean', default: false },
+  },
+});
 const config = await loadEventConfig(values.event!);
 const facts = await loadFacts(config);
 const paths = cachePaths(config.id);
@@ -29,11 +39,14 @@ try {
   });
 }
 const osm = osmBundleSchema.parse(raw);
-const { model, warnings } = convertOsmVenue(facts, osm, {
+const outlines = convertOsmVenue(facts, osm, {
   venueId: config.venueId,
   ...(config.compass ? { compass: config.compass } : {}),
 });
-const halls = await loadHallDetails(config);
+let { model } = outlines;
+const { warnings } = outlines;
+const overlay = await loadOverlay(config);
+const halls = overlay && !values.halls ? [] : await loadHallDetails(config);
 if (halls.length > 0) {
   const { toLocal } = localProjection(facts.origin);
   const nodes = new Map(osm.nodes.map((node) => [node.id, node]));
@@ -44,6 +57,19 @@ if (halls.length > 0) {
     }),
   );
   console.log(`hall details: ${halls.map((hall) => hall.id).join(', ')}`);
+}
+if (overlay) {
+  const {
+    bundle,
+    meta,
+    projection,
+    warnings: stale,
+  } = await readBundle(c3navDir(paths.rawDir), config.id);
+  if (!projection) throw new Error('The cached c3nav map has no projection: fetch it again.');
+  const result = overlayC3nav(model, bundle, projection, meta, overlay);
+  model = result.model;
+  warnings.push(...stale, ...result.warnings);
+  console.log(`c3nav map of ${meta.fetchedAt} from ${meta.instance}`);
 }
 const { errors } = validateVenueModel(model);
 
@@ -71,6 +97,8 @@ console.table(
     level: level.shortLabel,
     floors: model.floors.filter((f) => f.levelId === level.id).length,
     spaces: model.spaces.filter((s) => s.levelId === level.id).length,
+    areas: model.areas.filter((a) => a.levelId === level.id).length,
+    stairs: model.stairs.filter((s) => s.levelId === level.id).length,
     pois: model.pois.filter((p) => p.levelId === level.id).length,
   })),
 );

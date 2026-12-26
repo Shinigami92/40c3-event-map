@@ -48,12 +48,13 @@ const ERRORS: Record<Exclude<RouteResult, { ok: true }>['reason'], string> = {
 
 const errorText = computed(() => {
   if (props.result.ok) return '';
-  if (props.result.reason !== 'unreachable' || !preferences.value.stepFree) {
-    return ERRORS[props.result.reason];
+  if (props.result.reason !== 'unreachable') return ERRORS[props.result.reason];
+  const { stepFree, elevators } = preferences.value;
+  // Some floors have no public stairs on the map, only elevators.
+  if (props.elevatorsKnown && !elevators) {
+    return `No ${stepFree ? 'step-free ' : ''}route found without elevators. Allowing elevators may help, but they can be locked.`;
   }
-  if (props.elevatorsKnown && !preferences.value.elevators) {
-    return 'No step-free route found without elevators. Allowing elevators may help, but they can be locked.';
-  }
+  if (!stepFree) return ERRORS.unreachable;
   return 'No step-free route found in the map data. Ask a helper on site.';
 });
 

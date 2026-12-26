@@ -1,6 +1,6 @@
 # Venue Data — 40C3 (Hamburg Messe)
 
-Status: research findings, 2026-12-15. Nothing here has been confirmed by the c3nav team yet.
+Status: research findings since 2026-12-15. The 40C3 map of c3nav is public since 2026-12-26, and the c3nav team has allowed the app to use its guest-visible data (see "Permission").
 
 ## Venue
 
@@ -25,7 +25,13 @@ Elevators are not always close to stairs and escalators. Only one wheelchair lif
 
 ### 40C3 instance
 
-- `https://40c3.c3nav.de/` returns **HTTP 401** with `WWW-Authenticate: Basic realm="c3nav 40c3"`. The map is still being built and is not public.
+Public since 2026-12-26 at `https://40c3.c3nav.de/`, with the same API and guest access as 39C3. The c3nav team was still adding details that day, so the data changes.
+
+- **Georeference:** `/api/v2/map/projection/` gives a PROJ pipeline: UTM zone 33N (GRS80), minus a zero point (166910, 5946510), turned by −40.94°. With the meridian convergence of Hamburg in that zone, the map's +y axis points to **36.9°** from true north. The hall outlines from OpenStreetMap, put through this pipeline, agree with the bounds of c3nav's halls within about 1 m at the outer edges compared.
+- **Levels:** 0 (0 m), 1 (7 m), 2 (10 m) and 3 (13 m), and in-between levels for stairs and escalators.
+- **Still restricted for guests:** the geometry of buildings (0 of 112), spaces (0 of 181) and doors (0 of 663). As in 39C3, there are no walls and no room outlines.
+- **Public:** 449 areas, 354 POIs, 2,519 obstacles, 343 line obstacles, 384 columns, 17 holes, 26 ramps and 557 stairs with geometry (counts of 2026-12-26). The location list has a representative point and whole-metre bounds for spaces too.
+- **Hub:** assemblies, projects and rooms carry their Hub UUIDs as redirects. Here this includes the official lecture halls, unlike in 39C3.
 - The official map page states that 40C3 will use c3nav, including Android Wi-Fi positioning. It says iOS has no Wi-Fi scanning API, so iPhone users get the web map or the PWA.
 
 ### API structure (verified on the public 39C3 instance, CCH venue)
@@ -76,6 +82,15 @@ Other observations:
 - Location geometry endpoints (`/map/locations/{id}/geometry/`) returned "no available server" on 39C3 after the event.
 - The public location list (`/api/v2/map/locations/`) gives every location a representative `point` (`[level, x, y]`) and integer `bounds`, **also for spaces whose geometry is restricted**. Elevator spaces carry the icon `elevator`, one space per floor ("Main Elevator 1 (A01.1) (Level 0)"). The adapter links stops at the same position into elevators (see "39C3 development fixture").
 - The c3nav source code is Apache-2.0. The **map data license is not stated**, so reuse needs permission from the c3nav team.
+
+### Permission
+
+On 2026-12-26 the c3nav team confirmed to Shinigami92 that this app may redistribute the guest-visible 40C3 data, with attribution. No other terms were given. What follows from that here:
+
+- The app credits c3nav next to OpenStreetMap wherever the map is shown, with a link to the c3nav map.
+- The data is fetched while the web image is built. It is not in the repository.
+- Only guest access is used. Data that c3nav restricts is not asked for and not reconstructed; the bounding boxes used as floors (below) are public.
+- The permission is about 40C3. The 39C3 data stays a local development fixture that must not be committed or deployed.
 
 ### Findings from the c3nav source code
 
@@ -173,14 +188,30 @@ Built now, without anyone's permission, from sources that allow it (`packages/os
 - **Facts recorded by hand** (`events/40c3/venue-facts.json`, our own work): hall names, which halls have an upper floor (B1–B4 and Foyer Ost), clear heights, entrances by OSM node. From the Hamburg Messe hall list (`/locations/messegelaende/hallenuebersicht`), never traced from the plans.
 - **Coordinates:** metres east and north of 53.561° N, 9.977° E (local tangent plane, `source.origin`), so the model can later be aligned with c3nav or the LGV city model.
 - **Levels:** ground floor at 0 m and upper floor at 7.5 m. The upper floor's altitude is an estimate: only the ground floors' clear height (5.9 m) is published.
-- **Spaces:** one per hall and level, with the slug `hall-a4` (ground floor) or `hall-b4-og` (upper floor), so schedule rooms can be mapped (`events/40c3/schedule-mapping.json`: access → A4, distribute and fork → B7, inspect → B4 upper floor; modify in conference area A is not placed).
+- **Spaces:** one per hall and level, with the slug `hall-a4` (ground floor) or `hall-b4-og` (upper floor), so schedule rooms can be mapped (`events/40c3/schedule-mapping.json`: since the c3nav overlay the mapping names c3nav's places, for example `access`; in the outlines alone, access is in A4, distribute and fork in B7, inspect on B4's upper floor).
 - **Floors** are the outlines and flagged synthetic. Outlines that touch form one walkable area, so routes can cross walls. The A halls are connected with each other, the B halls with each other; OSM has nothing that joins A and B (the real link is the skywalk from B1's upper floor).
 
-Missing, and listed in the model's notes: walls, doors, gates, stairs, escalators, elevators; the smaller real upper floors; Eingang Mitte, Foyer Süd, Foyer West, the hall crossings and the skywalk; conference area A. Most of this can come from c3nav once its 40C3 map is public, from the venue's plans with permission, or from observations on site.
+Missing in the outlines alone: walls, doors, gates, stairs, escalators, elevators; the smaller real upper floors; Eingang Mitte, Foyer Süd, Foyer West, the hall crossings and the skywalk; conference area A. Most of this now comes from the c3nav overlay; walls and doors do not.
+
+## c3nav overlay
+
+The 40C3 model is the outline model with c3nav's public content on top. `venueSource.c3nav` in `events/40c3/event.json` turns it on and names `events/40c3/c3nav-overlay.json`, which records by hand how the two maps fit together:
+
+- **Coordinates:** c3nav's coordinates are taken back through its published projection to WGS84 and then into the outline model's frame. The model stays north-up, and "Use my location" keeps working.
+- **Levels:** c3nav's level 0 is our `eg` and level 1 our `og`, with c3nav's altitudes. The other levels are appended to the model's list after these two. Friends' phones exchange a floor as its place in this list (`packages/positioning`, `wire.ts`), so a level must never be put between others; what is shown goes by the levels' `order`.
+- **Halls:** c3nav's halls that are also in the outline model become our halls, with our outline and c3nav's label. Every other space keeps only its representative point.
+- **Floors:** the hall outlines from OSM on the ground floor. Where nothing else exists, the public bounding boxes of some spaces listed by hand serve as floor (upper floors of the B halls, corridors, the skywalk). The rest are concave hulls around public features, as in the 39C3 fixture; a hull within 3 m of a hall is joined to it. Level 2 shows little more than a point per room, so its hull is coarser. All floors are approximations and flagged synthetic.
+- **Stairs and escalators:** c3nav draws escalators as ramps on in-between levels; they count as stairs. Fire escapes are left out, so that no route uses them.
+- **Elevators** are inferred from the location list as for 39C3 and are unconfirmed.
+- **Hall details** drawn by hand (below) are left out of a build with the overlay, because they would show the same columns and stairs twice. `pnpm venue:build --event 40c3 --halls` adds them.
+
+**Licences.** The hall outlines come only from OpenStreetMap and stay under ODbL; the content comes only from c3nav and is used by its team's permission. They are separate layers in one file, and the model's `source` lists each with its terms (`overlays`).
+
+**Keeping it current.** Every build of the web image fetches the data again. An empty commit on `main` is enough to refresh the map, because the image build takes the commit as a build argument and does not reuse the cached download. If c3nav cannot be reached, the image build fails and the last version stays live. To build without c3nav, remove `c3nav` from `venueSource` in `event.json`.
 
 ## Hall details
 
-Walls, gates, exits, columns, service blocks and points of interest of a hall, drawn by hand and simplified from the venue's plans (`events/<id>/halls/<drawing>.json`, schema in `packages/osm-adapter/src/halls.ts`). `pnpm venue:build` adds them to the outline model when the folder exists.
+Walls, gates, exits, columns, service blocks and points of interest of a hall, drawn by hand and simplified from the venue's plans (`events/<id>/halls/<drawing>.json`, schema in `packages/osm-adapter/src/halls.ts`). `pnpm venue:build` adds them to the outline model when the folder exists; with the c3nav overlay only when asked (`--halls`).
 
 - **Frame:** metres, x to the right and y up as on the plan sheet. Two points of it are tied to nodes of the halls' OSM outlines (`anchors`); the build turns and moves the drawing onto the map and refuses it if its scale differs from the outline's by more than 3 %.
 - **Walls** are straight segments with a width and height. Gates, doors and emergency exits are gaps in them, given as distances along the wall; each becomes a point of interest (`Gate`, `Door`, `Emergency exit`, `Passage` for openings to another hall or building). Routes can only pass walls through these gaps.
@@ -190,7 +221,7 @@ Walls, gates, exits, columns, service blocks and points of interest of a hall, d
 - **Stairs and elevators** connect two floors (`connections`). Stairs are drawn on an intermediate level between the floors, which the build adds, as routing expects; escalators count as stairs. Elevators from the plans are marked unconfirmed: whether visitors may use them is not known.
 - **A level of its own:** a drawing may add a level that sits on a floor, such as a mezzanine (`level`, with `floors` and `rooms`). It is shown with that floor, and routes to its rooms lead to the floor below them. Its altitude is estimated when the plan gives none.
 - **Not included:** the event's own layout (assemblies, stages), and anything the plans do not show.
-- **Not in the repository (for now):** the plans were shared with us privately for building our own models. Until publishing the drawn models is confirmed, `events/*/halls/` is ignored by git and exists only locally; builds without it produce the plain outline model. The plans themselves are never committed or deployed.
+- **Not in the repository (for now):** the plans were shared with us privately for building our own models. Until publishing the drawn models is confirmed, `events/*/halls/` is ignored by git and exists only locally; builds work without it. The plans themselves are never committed or deployed.
 
 Drawn so far:
 
@@ -213,7 +244,7 @@ Implemented in `packages/venue-model` (`venueToWorld`, `worldToVenue`).
 
 Compass headings and the "face north" button need to know where north is on the map. `compass` in `events/<id>/event.json` records it and is copied into the model:
 
-- `mapBearing`: the bearing of the map's +y axis, degrees clockwise from true north. 0 for OSM outlines. c3nav can publish a projection (`/api/v2/map/projection/`), but 39C3 has none (`{"pipeline": null}`), so it is measured: **53°** for 39C3, from the angle between the CCH outline in OpenStreetMap and the c3nav ground floor (best fit 50–52°) and from a walk around the CCH comparing GPS with positions set on the map (55°). Only this angle is taken from the comparison, no geometry.
+- `mapBearing`: the bearing of the map's +y axis, degrees clockwise from true north. 0 for OSM outlines. c3nav can publish a projection (`/api/v2/map/projection/`). 40C3 has one, which the overlay uses, so its model stays at 0. 39C3 has none (`{"pipeline": null}`), so it is measured: **53°** for 39C3, from the angle between the CCH outline in OpenStreetMap and the c3nav ground floor (best fit 50–52°) and from a walk around the CCH comparing GPS with positions set on the map (55°). Only this angle is taken from the comparison, no geometry.
 - `declination`: the magnetic declination at the venue, degrees east. Phones report headings from magnetic north; in Hamburg it is about 4° E.
 
 A compass heading becomes a map heading by adding the declination and subtracting `mapBearing` (`compassToMapHeading`). The map opens, resets and "faces north" with true north at the top, whichever way the source was drawn.
@@ -232,18 +263,15 @@ Use the fixture for developing the renderer, simulator and schedule mapping only
 
 ## Conclusions
 
-1. **A detailed 3D interior from public data is not possible today.** Walls, rooms and doors are restricted in c3nav, OSM and the LGV city model only have hall outlines, and the venue's own detailed plans forbid reuse without permission.
-2. **The c3nav team is the key dependency.** Ask them (Fediverse, public chat or their assembly) for:
+1. **Walls and rooms are not possible from public data.** They are restricted in c3nav (40C3 too), OSM and the LGV city model only have hall outlines, and the venue's own detailed plans forbid reuse without permission.
+2. **The c3nav team is the key source.** The 40C3 map is public, has a georeference and may be used ("Permission"). Still worth asking them (Fediverse, public chat or their assembly) for:
    - an OBJ export of 40C3 (`rendermap obj --permissions 0`), or read access to its base mapdata;
-   - the license and reuse terms for the data;
-   - when the 40C3 map becomes public;
-   - whether 40C3 will have a georeference (projection), for alignment with OSM;
    - the routing graph (`GraphNode`/`GraphEdge` in `mapdata/models/graph.py`, with waytypes such as stairs, escalators and elevators), so that routes can be computed on the device. It is not in the public mapdata API, and the public routing API is server-side, which would leak start and destination.
 3. **Ask Hamburg Messe und Congress** whether the hall plans may be used for a free, open-source event map (a static, simplified derivative: walls, doors, stairs, elevators). Their contact is in the plans' title block. Permission would allow a far better model than any public source.
-4. **Fallback that works without permission:** OSM hall outlines (or LGV LoD2 footprints) extruded to the published heights, levels added manually where they are known (B1–B4 have upper levels, conference area A), plus the public c3nav layers (POIs, areas, obstacles, stairs) once the 40C3 instance opens. The two sources have to be aligned with manual control points if c3nav provides no projection.
-5. **The adapter can be developed now** against the public 39C3 instance: same API and schema, different building. Switch to 40C3 once it is accessible.
+4. **Without c3nav** the outline model still works on its own: OSM hall outlines with hand-recorded levels and heights.
+5. **39C3 stays the development fixture:** same API and schema, different building.
 
 ## Not yet checked
 
 - The LGV LoD2 license, coordinate system and download URL (see Source 4).
-- Whether c3nav publishes the 40C3 map early enough before 27 December.
+- Whether the upper floors drawn from bounding boxes match the real ones closely enough: compare on site.

@@ -2,7 +2,7 @@
 
 A privacy-focused social 3D map for 40C3: explore the venue, see the schedule on the map, and share your location end-to-end encrypted with friends only. See [SPEC.md](SPEC.md).
 
-Status: early development. The 40C3 map is an outline model built from OpenStreetMap (`NUXT_PUBLIC_EVENT_ID=40c3`); development builds still default to a **39C3 fixture** (see [docs/VENUE-DATA.md](docs/VENUE-DATA.md)). Positions between friends are end-to-end encrypted; the cryptography is independently reviewed for 40C3, not audited.
+Status: early development. The 40C3 map is built from OpenStreetMap hall outlines and c3nav's public map content (`NUXT_PUBLIC_EVENT_ID=40c3`); development builds still default to a **39C3 fixture** (see [docs/VENUE-DATA.md](docs/VENUE-DATA.md)). Positions between friends are end-to-end encrypted; the cryptography is independently reviewed for 40C3, not audited.
 
 ## Layout
 
@@ -50,7 +50,7 @@ pnpm dev:web            # web app on http://localhost:3040
 cargo run -p event-map-server   # backend on 127.0.0.1:8080 (GET /health, /ws)
 ```
 
-The 40C3 venue (Hamburg Messe) has no public c3nav data yet. Its outline model is built from OpenStreetMap hall outlines and facts recorded by hand in `events/40c3/venue-facts.json` (see `docs/VENUE-DATA.md`, "40C3 outline model"): halls with names and levels, but no walls, doors, stairs or elevators. The same commands work with `--event 40c3`; start the app with `NUXT_PUBLIC_EVENT_ID=40c3 pnpm dev:web` to load it. The map then shows "© OpenStreetMap contributors", which the OSM license requires.
+The 40C3 venue (Hamburg Messe) combines two sources (see `docs/VENUE-DATA.md`): hall outlines from OpenStreetMap with facts recorded by hand in `events/40c3/venue-facts.json`, and on top the public content of [c3nav's 40C3 map](https://40c3.c3nav.de/): assemblies, stages, stairs, escalators, elevators and points of interest. It has no walls and doors. The same commands work with `--event 40c3`; start the app with `NUXT_PUBLIC_EVENT_ID=40c3 pnpm dev:web` to load it. The map then credits both sources, which must stay visible.
 
 Without `DATABASE_URL` the server keeps everything in memory and forgets identities and friendships when it stops. To keep them, start the local PostgreSQL (`compose.yaml`, port 5432 on localhost only, development credentials) and point the server at it:
 
@@ -148,6 +148,6 @@ The license covers the code. The data the app shows has its own terms, below.
 
 ## Data licensing
 
-The c3nav map data and schedule content have no stated license. Downloaded and generated data lives only in gitignored paths (`.cache/`, `apps/web/public/generated/`) and must never be committed or deployed publicly without permission. Building the web app currently copies `public/generated/` into the build output, so do not deploy a local build.
+The c3nav map data and schedule content have no stated license. For 40C3 the c3nav team has allowed this app to redistribute the guest-visible map data with attribution (docs/VENUE-DATA.md, "Permission"); the web image fetches it while it is built. That does not cover the 39C3 data or the schedule. Downloaded and generated data lives only in gitignored paths (`.cache/`, `apps/web/public/generated/`) and must never be committed, nor deployed publicly without permission. Building the web app currently copies `public/generated/` into the build output, so do not deploy a local build.
 
 The interface icons are from [Lucide](https://lucide.dev) (ISC license, © Lucide Contributors). `unplugin-icons` compiles them into the app at build time from `@iconify-json/lucide`; the app never loads icons from the Iconify servers.

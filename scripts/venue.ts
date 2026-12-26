@@ -15,7 +15,11 @@ if (command !== 'fetch' && command !== 'build') {
 }
 const { values } = parseArgs({
   args: rest,
-  options: { event: { type: 'string', default: '39c3' } },
+  options: {
+    event: { type: 'string', default: '39c3' },
+    // Build only: also use the hand-drawn hall details (docs/VENUE-DATA.md, "Hall details").
+    halls: { type: 'boolean', default: false },
+  },
 });
 const event = values.event!;
 if (!/^[a-z0-9-]+$/.test(event)) throw new Error(`invalid event id: ${event}`);
@@ -27,7 +31,10 @@ const adapter = config.venueSource.kind === 'osm' ? 'osm-adapter' : 'c3nav-adapt
 const script = command === 'fetch' ? 'fetch' : 'build-venue';
 const result = spawnSync(
   'pnpm',
-  ['--filter', `@event-map/${adapter}`, 'run', script, '--event', event],
+  [
+    ...['--filter', `@event-map/${adapter}`, 'run', script, '--event', event],
+    ...(values.halls ? ['--halls'] : []),
+  ],
   { stdio: 'inherit' },
 );
 process.exit(result.status ?? 1);

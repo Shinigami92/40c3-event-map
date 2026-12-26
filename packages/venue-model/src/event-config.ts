@@ -12,7 +12,15 @@ export const eventConfigSchema = z.object({
   venueSource: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('c3nav'), baseUrl: z.url() }),
     /** OSM outlines plus hand-recorded facts, in `events/<id>/<facts>`. */
-    z.object({ kind: z.literal('osm'), facts: z.string().regex(/^[a-z0-9-]+\.json$/) }),
+    z.object({
+      kind: z.literal('osm'),
+      facts: z.string().regex(/^[a-z0-9-]+\.json$/),
+      /** What c3nav knows laid over the outlines, as `events/<id>/<c3nav>` describes. */
+      c3nav: z
+        .string()
+        .regex(/^[a-z0-9-]+\.json$/)
+        .optional(),
+    }),
   ]),
   schedule: z
     .object({

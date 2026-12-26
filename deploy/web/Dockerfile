@@ -9,10 +9,15 @@ WORKDIR /app
 RUN npm install --global pnpm@12.29.0
 COPY . .
 RUN pnpm install --frozen-lockfile
-# The 40C3 outline model from OpenStreetMap (ODbL; the app shows the attribution), fetched
-# while building. Nothing else from public/generated goes in: no c3nav data, no schedule
-# (its content has no stated licence), no hall drawings (.dockerignore).
-RUN pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3
+# The 40C3 map, fetched while building: hall outlines from OpenStreetMap (ODbL) and what c3nav
+# shows its guests, which the c3nav team allowed (docs/VENUE-DATA.md, "Permission"). The app
+# shows both attributions. Nothing else from public/generated goes in: no schedule (its content
+# has no stated licence), no hall drawings (.dockerignore).
+# The commit is named so that every commit fetches again, an empty one too: without it the
+# layer cache would keep an old map.
+ARG SOURCE_COMMIT=unknown
+RUN echo "map for commit $SOURCE_COMMIT" \
+  && pnpm venue:fetch --event 40c3 && pnpm venue:build --event 40c3
 ENV NUXT_PUBLIC_EVENT_ID=40c3
 # No simulator: EVENT_MAP_SIMULATOR stays unset. The release check fails the build if
 # development code got in anyway.

@@ -94,6 +94,8 @@ jobs:
         with:
           context: .
           file: deploy/${{ matrix.image }}/Dockerfile
+          # The web image fetches the map again for every commit (deploy/web/Dockerfile).
+          build-args: ${{ matrix.image == 'web' && format('SOURCE_COMMIT={0}', github.sha) || '' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

@@ -277,7 +277,7 @@ Build an adapter or import pipeline that converts available source data into a g
 
 Keep source-specific import logic separate from the rendering engine.
 
-Implementation status: two importers write the same venue model. `packages/c3nav-adapter` reads c3nav (the 39C3 development fixture). `packages/osm-adapter` builds the 40C3 outline model from OpenStreetMap hall outlines and hand-recorded facts (`events/40c3/venue-facts.json`): halls with names and levels, no walls, doors, stairs or elevators (`docs/VENUE-DATA.md`, "40C3 outline model"). The venue's own floor plans forbid reuse without permission.
+Implementation status: two importers write the same venue model. `packages/c3nav-adapter` reads c3nav (the 39C3 development fixture). `packages/osm-adapter` builds the 40C3 outline model from OpenStreetMap hall outlines and hand-recorded facts (`events/40c3/venue-facts.json`), and puts the public content of c3nav's 40C3 map on top: areas, points of interest, obstacles, stairs, escalators, elevators, labels and Hub links (`docs/VENUE-DATA.md`, "40C3 outline model" and "c3nav overlay"). The c3nav team allowed this on 2026-12-26, with attribution. There are no walls and doors. The venue's own floor plans forbid reuse without permission.
 
 ### Generic venue representation
 
@@ -399,7 +399,7 @@ Resolve each schedule room in this order:
 3. **Assembly GUID** of the room → c3nav redirect slug → the assembly's location (less precise, but on the right spot).
 4. Otherwise the room is unmapped.
 
-Verified with 39C3 data: steps 2 and 3 placed about 80% of all events (room GUID 50%, assembly GUID 30%). The remaining 20% came from five rooms, all of which existed in c3nav under readable slugs (for example `stage-h`, `sos-e`, `sos-d`). Official stages are not imported from the Hub by c3nav, so they always need manual entries.
+Verified with 39C3 data: steps 2 and 3 placed about 80% of all events (room GUID 50%, assembly GUID 30%). The remaining 20% came from five rooms, all of which existed in c3nav under readable slugs (for example `stage-h`, `sos-e`, `sos-d`). At 39C3 official stages were not imported from the Hub, so they needed manual entries. On the 40C3 map their room GUIDs resolve too; the manual entries stay as a safeguard and name the c3nav slugs.
 
 Manual override entries:
 
@@ -460,7 +460,8 @@ Added after the first spec: when a location is selected, the app can show a walk
 #### Known limits with public data
 
 - No walls or doors: routes can cross walls. The UI labels such routes as approximate whenever the floors are synthetic.
-- Elevators are inferred from the public location list (elevator spaces at the same place on several floors) and are unconfirmed: the stop point is the middle of the car, not the door, and elevators may be locked or staff-operated (several were at 39C3). Escalators are not in the graph.
+- 40C3: level 3 (lecture hall "modify") is reached only by elevator in the public data (2026-12-26). A route that fails without elevators says that allowing them may help.
+- Elevators are inferred from the public location list (elevator spaces at the same place on several floors) and are unconfirmed: the stop point is the middle of the car, not the door, and elevators may be locked or staff-operated (several were at 39C3). At 40C3 escalators count as stairs, in both directions, because the data does not say which way they run; fire escapes are left out. In the 39C3 fixture escalators are not in the graph.
 - Steps within a floor are known only where the data draws stair lines; small steps and thresholds may be missing.
 - Areas that are closed at certain times (backstage, sleeping areas) are not known to the router.
 
@@ -541,7 +542,7 @@ Do not assume that GPS or browser geolocation will provide useful indoor positio
 #### Device location (implemented, on request)
 
 - While placing the own position, "Use my location" asks once the browser for the device's location (Geolocation API, through VueUse `useGeolocation`, high accuracy). It takes the most precise reading within about 15 seconds of the first one, stopping early at ±10 m, and shows the best accuracy so far while it waits (the first reading is often rough: in a field test ±21 m, then ±4 m after 10 s). It never uses a remembered reading.
-- The reading is turned into venue coordinates on the device, with the outline model's geographic origin; the c3nav model has none, so the button is not offered there. It goes on the floor shown, because the location service does not know floors.
+- The reading is turned into venue coordinates on the device, with the outline model's geographic origin; the 39C3 fixture has none, so the button is not offered there. It goes on the floor shown, because the location service does not know floors.
 - A reading is refused when it claims to be less precise than ±50 m (the largest accuracy a position set by hand can have) or lies more than 250 m from every floor; the user is told why and taps instead. Indoors, refusals are expected.
 - The position is labelled "from your phone's location" with its age and becomes "possibly outdated" after 30 minutes, like a manual one. Steps, Move and confirming work as for a manual position.
 - "Use phone location" on the position card (a switch; the card is marked "live" while on) keeps reading the location while the page is visible (never in the background), until switched off. Each reading passes the same checks; a refused one leaves the position where it is and the card says why. A reading replaces an earlier reading, but a position the user confirmed or that steps moved only when the reading is at least as precise, so steps take over where the location is poor and the location takes over again as steps drift. Placing the position by hand switches the updates off.

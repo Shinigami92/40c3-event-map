@@ -172,7 +172,7 @@ export function convertOsmVenue(
       origin: facts.origin,
       notes: [
         'Building outlines from OpenStreetMap (ODbL 1.0); names, levels and heights recorded by hand from public facts.',
-        'Floors are building outlines and flagged synthetic: there are no walls, doors, stairs or elevators.',
+        'The outlines have no walls, doors, stairs or elevators; floors made from them are flagged synthetic.',
         ...facts.levels.flatMap((level) => (level.note ? [`${level.name}: ${level.note}`] : [])),
         ...facts.missing,
       ],

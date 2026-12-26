@@ -304,6 +304,9 @@ importers:
 
   packages/osm-adapter:
     dependencies:
+      '@event-map/c3nav-adapter':
+        specifier: workspace:*
+        version: link:../c3nav-adapter
       '@event-map/venue-model':
         specifier: workspace:*
         version: link:../venue-model
