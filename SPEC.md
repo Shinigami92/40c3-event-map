@@ -446,7 +446,7 @@ Added after the first spec: when a location is selected, the app can show a walk
 - Until then the app builds a navigation grid from the venue model: walkable = floor area minus obstacles, columns, holes and line obstacles, in 0.5 m cells per floor.
 - Floors are connected where staircases are: stair lines on an intermediate level are clustered into staircases, and each connects the floor it sits on with the next floor up.
 - Elevators connect every two of their stops (one ride, no change in between). Riding costs the expected wait (45 s) plus 1.5 s per metre of altitude, weighed at walking speed.
-- A* (8 neighbours, no corner cutting) with line-of-sight smoothing. Start and destination snap to the nearest walkable cell within 15 m.
+- A* (8 neighbours, no corner cutting) with line-of-sight smoothing. Start and destination snap to the nearest walkable cell within 15 m. Closed-off pockets under 25 m² (gaps between tables, a booth without an opening in the data) do not count as floor, so nothing snaps into a place no route leaves.
 - Climbing costs extra (6 m equivalent per metre of altitude), so routes prefer staying on one floor.
 - The time estimate assumes 1.2 m/s plus 4 s per metre climbed.
 

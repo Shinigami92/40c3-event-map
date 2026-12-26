@@ -88,6 +88,8 @@ export interface NavGridOptions {
   elevatorSecondsPerMeter?: number;
   /** Walking speed used to weigh waiting time against distance (m/s). */
   walkingSpeed?: number;
+  /** Closed-off floor smaller than this is left out (square metres), see `clearPockets`. */
+  minPocketArea?: number;
 }
 
 const DEFAULTS: Required<NavGridOptions> = {
@@ -99,6 +101,7 @@ const DEFAULTS: Required<NavGridOptions> = {
   elevatorWaitSeconds: 45,
   elevatorSecondsPerMeter: 1.5,
   walkingSpeed: 1.2,
+  minPocketArea: 25,
 };
 
 /**
@@ -223,6 +226,37 @@ export function nearestWalkable(
   return best?.cell ?? null;
 }
 
+/**
+ * Clears closed-off pockets smaller than `minCells`: gaps between tables, a booth without an
+ * opening in the data. Nobody can walk out of them, so a place that snapped into one would be
+ * unreachable; without the pocket it snaps to the floor next to it. Cells count as connected
+ * by their edges, which is what routes without corner cutting need.
+ */
+export function clearPockets(mask: Uint8Array, width: number, minCells: number) {
+  const seen = new Uint8Array(mask.length);
+  const pocket: number[] = [];
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || seen[start]) continue;
+    seen[start] = 1;
+    pocket.length = 0;
+    pocket.push(start);
+    for (let i = 0; i < pocket.length; i++) {
+      const cell = pocket[i]!;
+      const col = cell % width;
+      if (col > 0) visit(cell - 1);
+      if (col < width - 1) visit(cell + 1);
+      if (cell >= width) visit(cell - width);
+      if (cell + width < mask.length) visit(cell + width);
+    }
+    if (pocket.length < minCells) for (const cell of pocket) mask[cell] = 0;
+  }
+  function visit(cell: number) {
+    if (!mask[cell] || seen[cell]) return;
+    seen[cell] = 1;
+    pocket.push(cell);
+  }
+}
+
 /** Groups stair lines into staircases (8-connected cells of `distance` size). */
 function clusterStairs(lines: readonly LineString[], distance: number): Point2D[][] {
   const cells = new Map<string, Point2D[]>();
@@ -310,6 +344,11 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
     }
     grid.stepFree = grid.walkable;
     grid.walkable = walkable;
+    clearPockets(grid.walkable, width, o.minPocketArea / (cs * cs));
+    // Not the step-free pockets: a small platform with steps around it has no step-free route.
+    for (let cell = 0; cell < walkable.length; cell++) {
+      if (!walkable[cell]) grid.stepFree[cell] = 0;
+    }
     levels.push(grid);
     offset += width * height;
   }

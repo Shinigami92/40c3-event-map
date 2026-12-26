@@ -1,6 +1,6 @@
 import type { Polygon, VenueModel } from '@event-map/venue-model';
 import { describe, expect, it } from 'vitest';
-import { buildNavGrid } from './nav-grid.ts';
+import { buildNavGrid, clearPockets } from './nav-grid.ts';
 import { buildLandmarks } from './landmarks.ts';
 import { findRoute, routeSteps } from './route.ts';
 
@@ -323,5 +323,46 @@ describe('step-free routes', () => {
       ok: false,
       reason: 'unreachable',
     });
+  });
+});
+
+describe('clearPockets', () => {
+  it('clears small closed-off floor and keeps the rest', () => {
+    const rows = ['1110100', '1110000', '0001000', '1100111', '1100111'];
+    const mask = Uint8Array.from(rows.join(''), Number);
+    clearPockets(mask, 7, 5);
+    const left = rows.map((_, y) => mask.slice(y * 7, y * 7 + 7).join(''));
+    // Cells that only touch at a corner do not connect; the block of four is too small.
+    expect(left).toEqual(['1110000', '1110000', '0000000', '0000111', '0000111']);
+  });
+
+  it('leads to the floor beside a booth without an opening', () => {
+    const booth = model();
+    const walls = rect(28, 6, 32, 10)[0]!;
+    booth.lineObstacles.push({
+      id: 'booth',
+      levelId: 'L0',
+      line: [...walls, walls[0]!],
+      width: 0.2,
+      altitude: 0,
+      height: 2,
+    });
+    const result = findRoute(
+      buildNavGrid(booth),
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L0', point: [30, 8] },
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('offers no step-free route to a small platform with steps around it', () => {
+    const stage = model();
+    const edge = rect(28, 6, 32, 10)[0]!;
+    stage.stairs.push({ id: 'stage', levelId: 'L0', line: [...edge, edge[0]!] });
+    const from = { levelId: 'L0', point: [25, 18] as [number, number] };
+    const to = { levelId: 'L0', point: [30, 8] as [number, number] };
+    const grid = buildNavGrid(stage);
+    expect(findRoute(grid, from, to).ok).toBe(true);
+    expect(findRoute(grid, from, to, { stepFree: true }).ok).toBe(false);
   });
 });
