@@ -2,23 +2,63 @@
   "rooms": {
     "1f2ddfbc-7e8c-5af7-b018-ccdac5b7f5c2": {
       "room": "access",
-      "location": "hall-a4",
+      "location": "access",
       "note": "Lecture hall 1, Hall A4 (events.ccc.de/congress/2026/infos/accessibility/)."
     },
     "b36c394a-f75a-5c20-9f04-790d25d8144e": {
       "room": "distribute",
-      "location": "hall-b7",
-      "note": "Lecture hall 2, Hall B7 (shared with fork; where in the hall is not known)."
+      "location": "distribute",
+      "note": "Lecture hall 2, Hall B7."
     },
     "fa2ed1b0-f982-59b5-88c5-34f18bfca97d": {
       "room": "fork",
-      "location": "hall-b7",
-      "note": "Lecture hall 3, Hall B7 (shared with distribute; where in the hall is not known)."
+      "location": "fork",
+      "note": "Lecture hall 3, Hall B7."
     },
     "ccbea4db-856e-5f8f-9b2a-3876a6614009": {
       "room": "inspect",
-      "location": "hall-b4-og",
+      "location": "inspect",
       "note": "Lecture hall 4, Hall B4 upper level."
+    },
+    "ce637ba3-bf74-5fab-b95f-b92a8b0c4903": {
+      "room": "modify",
+      "location": "modify",
+      "note": "Lecture hall 5, \"Chicago\", conference area A, level 3."
+    },
+    "d1837f95-b02b-572b-89a7-7c486fbf7b94": {
+      "room": "SoS Shanghai",
+      "location": "shanghai",
+      "note": "Same name on c3nav, Hall A4 level 2 as in the schedule."
+    },
+    "51ca6c4d-f56a-4927-b25c-d5da5ace6f63": {
+      "room": "SoS Workshop A1.a",
+      "location": "sos-a1-a",
+      "note": "Same name on c3nav, Hall A1."
+    },
+    "51ca6c4d-f56a-4927-b25c-d5da5ace6f64": {
+      "room": "SoS Lecture A1.b",
+      "location": "sos-a1-b",
+      "note": "Same name on c3nav, Hall A1."
+    },
+    "9e28b041-489e-47f5-97df-7dbf230199ed": {
+      "room": "NapLab",
+      "location": "naplab",
+      "note": "The NapLab assembly (same slug in the Hub and on c3nav), Hall B3 upper level."
+    },
+    "2e12d66a-aefa-48d6-9ead-e0c4d3cbca4d": {
+      "room": "B4/1_Workshop Space 1",
+      "location": "a:1034",
+      "note": "c3nav: \"call for art: Workshop Space 1\", corridor B4/Foyer East, level 1."
+    },
+    "a68dc5d7-f555-4a63-bdba-de9318105d67": {
+      "room": "B4/1_Workshop Space 2",
+      "location": "a:1033",
+      "note": "c3nav: \"call for art: Workshop Space 2\", corridor B4/Foyer East, level 1."
+    },
+    "3c5980ec-f69a-4895-a8be-c0efaa46c18a": {
+      "room": "B4/1_Workshop Space 2_round table",
+      "location": "a:1032",
+      "note": "c3nav: \"call for art: Workshop Roundtable\", corridor B4/Foyer East, level 1."
     }
   }
 }
