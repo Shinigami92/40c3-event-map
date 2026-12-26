@@ -11,7 +11,7 @@ RUN cargo build --release --locked -p event-map-server
 
 # The release check reads the binary; the final image is built from this stage, so it
 # cannot be skipped.
-FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS check
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS check
 COPY scripts/check-release.ts /check/check-release.ts
 COPY --from=build /app/target/release/event-map-server /check/event-map-server
 RUN node /check/check-release.ts --server /check/event-map-server
