@@ -1,7 +1,7 @@
 import type { Polygon, VenueModel } from '@event-map/venue-model';
 import { Mesh, MeshLambertMaterial, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { buildVenueScene, palette } from './venue-scene.ts';
+import { buildVenueScene, groupDisplayLevels, palette } from './venue-scene.ts';
 
 const square = (x: number, y: number, size: number): Polygon => [
   [
@@ -100,6 +100,12 @@ describe('buildVenueScene', () => {
       ['L0', ['L0', 'L01']],
       ['L1', ['L1']],
     ]);
+  });
+
+  it('sorts the floors by order, whatever the order of the list', () => {
+    const [ground, between, first] = model().levels;
+    const grouped = groupDisplayLevels([first!, ground!, between!]);
+    expect(grouped.map((members) => members.map((l) => l.id))).toEqual([['L0', 'L01'], ['L1']]);
   });
 
   it('places levels relative to the lowest altitude, with north towards -z', () => {

@@ -17,7 +17,11 @@ const MAX_ACCURACY_CM = 100_000;
 
 /** A position in the units of the payload. */
 export interface WireFix {
-  /** The level's place in the venue model's list of levels. */
+  /**
+   * The level's place in the venue model's list of levels. This makes the order of that list
+   * part of the format: phones with an older map are around for a while, so a new level is
+   * appended to the list, never put between others. How levels are shown goes by `order`.
+   */
   floorIndex: number;
   xMm: number;
   yMm: number;

@@ -185,7 +185,6 @@ export function addHallDetails(
         kind: 'intermediate',
         order: floor.order + 0.25,
       });
-      model.levels.sort((p, q) => p.order - q.order);
       if (note) model.source.notes.push(`${level.name}: ${note}`);
     }
     if (!model.levels.some((level) => level.id === hall.levelId)) {
@@ -414,7 +413,8 @@ function stairLevel(model: VenueModel, lower: VenueLevel, upper: VenueLevel): Ve
     onTopOf: lower.id,
     order: (lower.order + upper.order) / 2,
   };
+  // At the end, not in between: friends exchange a floor as its place in this list
+  // (packages/positioning, wire). What is shown goes by `order`.
   model.levels.push(level);
-  model.levels.sort((p, q) => p.order - q.order);
   return level;
 }

@@ -112,6 +112,21 @@ describe('positions on the wire', () => {
     expect(wire.toWire(position({ point: [0, Infinity] }), NOW)).toBeNull();
   });
 
+  it('keeps the numbers of the levels when a newer map appends some', () => {
+    const newer = createVenueWire({
+      ...model,
+      levels: [...model.levels, level('between', 0.5), level('tower', 3)],
+    });
+    for (const { id } of model.levels) {
+      const fix = wire.toWire(position({ levelId: id }), NOW)!;
+      expect(newer.toWire(position({ levelId: id }), NOW)).toEqual(fix);
+      expect(newer.fromWire(fix, NOW)?.levelId).toBe(id);
+    }
+    // A phone with the older map leaves out what it cannot place.
+    const added = newer.toWire(position({ levelId: 'tower' }), NOW)!;
+    expect(wire.fromWire(added, NOW)).toBeNull();
+  });
+
   it('shows no position on a floor the venue does not have', () => {
     const fix = wire.toWire(position(), NOW)!;
     expect(wire.fromWire({ ...fix, floorIndex: 3 }, NOW)).toBeNull();

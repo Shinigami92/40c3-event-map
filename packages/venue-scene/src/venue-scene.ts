@@ -214,8 +214,12 @@ export interface VenueScene {
   dispose(): void;
 }
 
+/**
+ * The floors from the lowest up, each followed by the intermediate levels on top of it. Goes by
+ * `order`: a model's list of levels need not be sorted (`packages/positioning`, wire.ts).
+ */
 export function groupDisplayLevels(levels: readonly VenueLevel[]): VenueLevel[][] {
-  const floors = levels.filter((level) => level.kind === 'floor');
+  const floors = levels.filter((level) => level.kind === 'floor').sort((a, b) => a.order - b.order);
   return floors.map((floor) => [
     floor,
     ...levels.filter((level) => level.kind === 'intermediate' && level.onTopOf === floor.id),

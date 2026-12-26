@@ -143,8 +143,8 @@ describe('addHallDetails', () => {
     ]);
     expect(m.levels.map((level) => [level.id, level.kind, level.onTopOf])).toEqual([
       ['eg', 'floor', undefined],
-      ['eg-og-stairs', 'intermediate', 'eg'],
       ['og', 'floor', undefined],
+      ['eg-og-stairs', 'intermediate', 'eg'],
     ]);
     expect(m.stairs).toEqual([
       {
