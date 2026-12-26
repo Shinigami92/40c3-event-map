@@ -83,7 +83,7 @@ const scheduleError = ref<string | null>(null);
 const scheduleNote = ref<string | null>(null);
 
 const levelId = ref<string | null>(null);
-const showBelow = ref(false);
+const showBelow = ref(true);
 const showLabels = ref(true);
 const selectedLocationId = ref<string | null>(null);
 const selectedEvent = shallowRef<ScheduleEvent | null>(null);
@@ -1582,7 +1582,7 @@ onMounted(async () => {
       <hr />
       <button
         :class="{ active: showBelow && hasLevelBelow }"
-        :aria-pressed="showBelow"
+        :aria-pressed="showBelow && hasLevelBelow"
         :disabled="!hasLevelBelow"
         :title="
           hasLevelBelow
