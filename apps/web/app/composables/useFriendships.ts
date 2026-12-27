@@ -77,8 +77,13 @@ function setup() {
   }
 
   async function load() {
-    if (identity.state.value !== 'signed-in') {
-      entries.value = reconcile([], await pins.all(), Date.now());
+    const state = identity.state.value;
+    if (state !== 'signed-in') {
+      // Signing in, or no network yet (a phone just unlocked): the friendships have not ended.
+      // As ended, friends would lose their last known positions, and the server cannot bring
+      // back one that this run of the app already accepted (`ReplayGuard`).
+      const known = state === 'loading' || state === 'offline' ? last : null;
+      entries.value = reconcile(known ?? [], await pins.all(), Date.now());
       return;
     }
     let result = await client.friends();
