@@ -303,8 +303,8 @@ watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
 /*
  * Walking moves the own marker (dead reckoning): each detected step goes one step length the
  * way the view looks, sliding along walls, on the same floor. The accuracy grows by 10 % of
- * the distance walked, because both step length and heading drift. After an escalator ride the
- * follow bar asks whether the floor changed (`useFloorChange`).
+ * the distance walked, because both step length and heading drift. After a ride on an escalator
+ * or in an elevator the bar asks whether the floor changed (`useFloorChange`).
  */
 const walkWithSteps = ref(true);
 const STEP_DRIFT = 0.1;
@@ -336,7 +336,7 @@ function onStep(step: Step) {
   own.walk(point, position.accuracyMeters + STEP_DRIFT * step.lengthMeters);
 }
 
-/** The user confirmed the floor after an escalator ride. */
+/** The user confirmed the floor after a ride. */
 function acceptFloorChange() {
   const change = floorChange.pending.value;
   if (!change) return;
@@ -1852,7 +1852,9 @@ onMounted(async () => {
     <div v-else-if="following" class="panel banner follow" role="status">
       <p v-if="floorChange.pending.value" class="floor-change">
         <span
-          >Did you just ride {{ floorChange.pending.value.direction }} to
+          >Did you just
+          {{ floorChange.pending.value.kind === 'elevator' ? 'take the elevator' : 'ride' }}
+          {{ floorChange.pending.value.direction }} to
           <strong>{{ levelName(floorChange.pending.value.toLevelId) }}</strong>?</span
         >
         <button class="yes" @click="acceptFloorChange">Yes</button>

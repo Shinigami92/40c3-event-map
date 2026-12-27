@@ -1,14 +1,16 @@
 import {
+  LiftDetector,
   RideDetector,
   StepDetector,
   upwardAcceleration,
+  type LiftRide,
   type Ride,
   type Step,
 } from '@event-map/positioning';
 
 /*
  * Counts the user's steps from the accelerometer (`devicemotion`), for moving the own marker
- * while walking, and notices escalator rides. Runs while the follow view is on and up to
+ * while walking, and notices rides on escalators and in elevators. Runs in walk mode and up to
  * `SENSOR_LINGER_MS` longer (see there); the samples are only used for this and are never
  * stored or sent.
  *
@@ -23,10 +25,14 @@ interface MotionEventConstructor {
 
 const NO_SENSOR_TIMEOUT_MS = 2000;
 
-export function useStepTracking(onStep: (step: Step) => void, onRide: (ride: Ride) => void) {
+export function useStepTracking(
+  onStep: (step: Step) => void,
+  onRide: (ride: Ride | LiftRide) => void,
+) {
   const status = ref<StepTrackingStatus>('off');
   const detector = new StepDetector();
   const rides = new RideDetector();
+  const lifts = new LiftDetector();
   let listening = false;
   let lingering: ReturnType<typeof setTimeout> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -41,12 +47,17 @@ export function useStepTracking(onStep: (step: Step) => void, onRide: (ride: Rid
     const on = status.value === 'active';
     for (const step of detector.update(event.timeStamp, Math.hypot(a.x, a.y, a.z))) {
       rides.step(step.timestamp);
+      lifts.step();
       if (on) onStep(step);
     }
     const l = event.acceleration;
     if (!l || l.x === null || l.y === null || l.z === null) return;
     const up = upwardAcceleration([l.x, l.y, l.z], [a.x, a.y, a.z]);
-    const ride = up === null ? null : rides.update(event.timeStamp, up);
+    if (up === null) return;
+    const lift = lifts.update(event.timeStamp, up);
+    // Getting in and out of an elevator that leaves at once would look like an escalator.
+    if (lift) rides.reset();
+    const ride = lift ?? rides.update(event.timeStamp, up);
     if (ride && on) onRide(ride);
   }
 
@@ -73,6 +84,7 @@ export function useStepTracking(onStep: (step: Step) => void, onRide: (ride: Rid
     }
     detector.reset();
     rides.reset();
+    lifts.reset();
     const request = (window.DeviceMotionEvent as unknown as MotionEventConstructor)
       .requestPermission;
     if (typeof request !== 'function') {

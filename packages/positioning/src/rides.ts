@@ -11,12 +11,14 @@
  *
  * Measured on 2026-12-26 on four rides in the halls of 40C3 (one phone, held in the hand,
  * standing): 0.12 to 0.27 m/s at both ends of every ride; 0.07 m/s or less whenever the user
- * stopped or started walking on a floor. Not detected: walking on an escalator, stairs, lifts.
+ * stopped or started walking on a floor. A fifth ride on 2026-12-27 was found as well. Not
+ * detected: walking on an escalator, stairs. Elevators have their own detector (`lifts.ts`).
  */
 
 export type Vector3 = readonly [x: number, y: number, z: number];
 
 export interface Ride {
+  kind: 'escalator';
   direction: 'up' | 'down';
   /** When the user got on and off (ms, the clock of the samples), to about a second. */
   startedAt: number;
@@ -142,6 +144,7 @@ export class RideDetector {
         this.#boarded = null;
         if (long > RIDE.maxMs) return null;
         return {
+          kind: 'escalator',
           direction: boarded.change > 0 ? 'up' : 'down',
           startedAt: boarded.at,
           endedAt: at,

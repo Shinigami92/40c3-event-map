@@ -93,7 +93,7 @@ async function run(id: string, action: 'send' | 'share' | 'remove') {
         </dd>
         <dt>Motion</dt>
         <dd>{{ sensors.motion }} · {{ live.steps }} steps</dd>
-        <dt>Escalators</dt>
+        <dt>Rides</dt>
         <dd>
           {{ live.rides }} detected<template v-if="live.lastRide">
             · last {{ live.lastRide }}</template

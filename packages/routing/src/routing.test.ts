@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildNavGrid, clearPockets } from './nav-grid.ts';
 import { buildLandmarks } from './landmarks.ts';
 import { findRoute, routeSteps } from './route.ts';
-import { matchRide } from './ride.ts';
+import { matchLift, matchRide } from './ride.ts';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
   [
@@ -424,5 +424,38 @@ describe('matchRide', () => {
     expect(matchRide(nav, 'L0', [39, 3], 'up', 10)).toBeNull();
     expect(matchRide(nav, 'L0', [12, 3], 'up', 90)).toBeNull();
     expect(matchRide(nav, 'nope', [12, 3], 'up', 10)).toBeNull();
+  });
+});
+
+describe('matchLift', () => {
+  const nav = buildNavGrid(model({ elevator: true }));
+  const { portals } = nav;
+  const stop = portals.find((portal) => portal.kind === 'elevator')!.point;
+  const height = (from: string, to: string) => {
+    const altitude = new Map(model().levels.map((l) => [l.id, l.baseAltitude]));
+    return Math.abs(altitude.get(to)! - altitude.get(from)!);
+  };
+
+  it('finds the floor by the height of the ride', () => {
+    for (const [from, to, direction] of [
+      ['L0', 'L1', 'up'],
+      ['L0', 'L2', 'up'],
+      ['L2', 'L1', 'down'],
+      ['L2', 'L0', 'down'],
+    ] as const) {
+      const measured = height(from, to) * 1.15;
+      expect(matchLift(nav, from, stop, direction, measured)).toMatchObject({
+        toLevelId: to,
+        exit: stop,
+      });
+    }
+  });
+
+  it('finds nothing without an elevator that goes that far, that way or near there', () => {
+    expect(matchLift(nav, 'L0', stop, 'down', 4)).toBeNull();
+    expect(matchLift(nav, 'L0', stop, 'up', 40)).toBeNull();
+    expect(matchLift(nav, 'L0', [stop[0] + 200, stop[1]], 'up', height('L0', 'L1'))).toBeNull();
+    expect(matchLift(nav, 'nope', stop, 'up', 4)).toBeNull();
+    expect(matchLift(buildNavGrid(model()), 'L0', stop, 'up', 4)).toBeNull();
   });
 });

@@ -54,8 +54,17 @@ export type FieldEvent = { t: number } & (
       lat: number | null;
       lon: number | null;
     }
-  /** An escalator ride the app's detector found (absent in older recordings); same clock as `t`. */
-  | { type: 'ride'; direction: 'up' | 'down'; startedAt: number; endedAt: number }
+  /** A ride the app's detectors found (absent in older recordings); same clock as `t`. */
+  | {
+      type: 'ride';
+      /** Absent in recordings from before elevators were detected: an escalator. */
+      kind?: 'escalator' | 'elevator';
+      direction: 'up' | 'down';
+      startedAt: number;
+      endedAt: number;
+      /** Elevators: the measured height (metres). */
+      height?: number;
+    }
   | { type: 'note'; text: string }
   | { type: 'visibility'; visible: boolean }
   | { type: 'online'; online: boolean }

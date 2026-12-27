@@ -4,6 +4,7 @@ export * from './friends.ts';
 export * from './heading.ts';
 export * from './steps.ts';
 export * from './rides.ts';
+export * from './lifts.ts';
 export * from './precision.ts';
 export * from './location.ts';
 export * from './wire.ts';

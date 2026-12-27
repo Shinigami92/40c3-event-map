@@ -1,5 +1,6 @@
 import {
   HeadingEstimator,
+  LiftDetector,
   RideDetector,
   StepDetector,
   upwardAcceleration,
@@ -87,7 +88,7 @@ function createRecorder() {
     orientationSamples: 0,
     motionSamples: 0,
     steps: 0,
-    lastRide: null as 'up' | 'down' | null,
+    lastRide: null as string | null,
     rides: 0,
     ownPositions: 0,
     notes: 0,
@@ -107,6 +108,7 @@ function createRecorder() {
   const estimator = new HeadingEstimator();
   const steps = new StepDetector();
   const rides = new RideDetector();
+  const lifts = new LiftDetector();
 
   const now = () => round(performance.now() - t0, 1);
   function record(event: FieldEvent) {
@@ -194,21 +196,27 @@ function createRecorder() {
     live.value.motionSamples += 1;
     for (const step of steps.update(event.timeStamp, magnitude)) {
       rides.step(step.timestamp);
+      lifts.step();
       live.value.steps += 1;
       record({ t: round(step.timestamp - t0, 1), type: 'step', lengthMeters: step.lengthMeters });
     }
     if (!l || l.x === null || l.y === null || l.z === null) return;
     const up = upwardAcceleration([l.x, l.y, l.z], [a.x, a.y, a.z]);
-    const ride = up === null ? null : rides.update(event.timeStamp, up);
+    if (up === null) return;
+    const lift = lifts.update(event.timeStamp, up);
+    if (lift) rides.reset();
+    const ride = lift ?? rides.update(event.timeStamp, up);
     if (!ride) return;
     live.value.rides += 1;
-    live.value.lastRide = ride.direction;
+    live.value.lastRide = `${ride.kind} ${ride.direction}`;
     record({
       t: now(),
       type: 'ride',
+      kind: ride.kind,
       direction: ride.direction,
       startedAt: round(ride.startedAt - t0, 1),
       endedAt: round(ride.endedAt - t0, 1),
+      ...(ride.kind === 'elevator' ? { height: round(ride.height, 1) } : {}),
     });
   }
 
@@ -274,6 +282,7 @@ function createRecorder() {
     estimator.reset();
     steps.reset();
     rides.reset();
+    lifts.reset();
     error.value = null;
     live.value = {
       fixes: 0,
