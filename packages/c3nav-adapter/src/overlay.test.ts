@@ -264,6 +264,7 @@ const overlay = (changes: Partial<C3navOverlay> = {}): C3navOverlay => ({
   levels: { '0': 'eg', '1': 'og' },
   spaces: { h0: 'hall', h1: 'hall-og' },
   floors: [{ space: 'h1', clip: false }],
+  escalatorsUp: { '30': 'east' },
   ...changes,
 });
 const build = (raw = bundle(), changes?: Partial<C3navOverlay>) =>
@@ -373,6 +374,10 @@ describe('overlayC3nav', () => {
     const [escalator] = model.stairs;
     expect(escalator!.levelId).toBe('c3nav:level:5');
     expect(escalator!.line.length).toBeGreaterThan(12);
+    // The slope is what is drawn, not the flat ramp.
+    expect(model.flights).toMatchObject([{ id: 'c3nav:ramp:30:flight', kind: 'escalator' }]);
+    expect(escalator!.flightId).toBe('c3nav:ramp:30:flight');
+    expect(model.ramps).toEqual([]);
     expect(model.elevators).toMatchObject([
       { name: 'Lift', stops: [{ levelId: 'eg' }, { levelId: 'og' }], confirmed: false },
     ]);

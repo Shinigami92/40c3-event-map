@@ -102,6 +102,49 @@ describe('buildVenueScene', () => {
     ]);
   });
 
+  it('draws escalators and stairs as slopes from floor to floor, on both floors', () => {
+    const flat = buildVenueScene(model());
+    const venue = model();
+    const flight = { levelId: 'L01', from: [20, 30], to: [36, 30], bottom: -1, top: 4 } as const;
+    venue.flights = [
+      { ...flight, id: 'e', kind: 'escalator', from: [20, 30], to: [36, 30], width: 2.8 },
+      {
+        ...flight,
+        id: 's',
+        kind: 'stairs',
+        from: [20, 35],
+        to: [26, 35],
+        width: 2,
+        steps: Array.from({ length: 21 }, (_, i) => i * 0.3),
+      },
+    ];
+    venue.stairs[0]!.flightId = 's';
+    const scene = buildVenueScene(venue);
+    const [ground, first] = scene.displayLevels;
+    scene.root.updateMatrixWorld(true);
+    // The first floor is 5 m up. Three handrails: at the sides and between the two lanes.
+    for (const floor of [ground!, first!]) {
+      for (const name of ['escalators', 'staircases']) {
+        const box = new Box3().setFromObject(floor.group.getObjectByName(name)!);
+        expect(box.min.y).toBeCloseTo(0);
+        expect(box.max.y).toBeCloseTo(5, 0);
+      }
+      const escalator = new Box3().setFromObject(floor.group.getObjectByName('escalators')!);
+      expect([escalator.min.x, escalator.max.x]).toEqual([20, 36].map((x) => expect.closeTo(x)));
+      expect([escalator.min.z, escalator.max.z]).toEqual(
+        [-31.4, -28.6].map((z) => expect.closeTo(z)),
+      );
+      const down = rayDownAt(21, 30.7);
+      const up = rayDownAt(35, 30.7);
+      const mesh = floor.group.getObjectByName('escalators')!;
+      expect(down.intersectObject(mesh)[0]!.point.y).toBeLessThan(0.5);
+      expect(up.intersectObject(mesh)[0]!.point.y).toBeGreaterThan(4.5);
+    }
+    // Where the floor is does not change, and the steps are not drawn again as lines.
+    expect(first!.bounds).toEqual(flat.displayLevels[1]!.bounds);
+    expect(ground!.group.getObjectByName('stairs')).toBeUndefined();
+  });
+
   it('sorts the floors by order, whatever the order of the list', () => {
     const [ground, between, first] = model().levels;
     const grouped = groupDisplayLevels([first!, ground!, between!]);

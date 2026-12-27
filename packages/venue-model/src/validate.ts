@@ -33,6 +33,7 @@ export function validateVenueModel(input: unknown): ValidationResult {
     holes: model.holes,
     ramps: model.ramps,
     stairs: model.stairs,
+    flights: model.flights ?? [],
     pois: model.pois,
   };
 

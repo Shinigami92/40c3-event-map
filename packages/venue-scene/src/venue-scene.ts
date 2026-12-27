@@ -2,6 +2,7 @@ import {
   pointInPolygon,
   type Point2D,
   type VenueArea,
+  type VenueFlight,
   type VenueLabel,
   type VenueLevel,
   type VenueModel,
@@ -35,6 +36,7 @@ import {
   extrudedLine,
   extrudedPolygon,
   flatPolygon,
+  flightGeometry,
   lineSegments,
   mergeAndDispose,
 } from './geometry.ts';
@@ -55,6 +57,7 @@ export const palette = {
   obstacle: 0x8a8f99,
   column: 0x5d626c,
   stair: 0xb03a2e,
+  step: 0xbdb29c,
   poi: 0x2fb36b,
 } as const;
 
@@ -242,6 +245,8 @@ interface AreaMaterials {
 
 interface LevelParts {
   plan: Group;
+  /** Escalators and staircases that end on this floor, from the one below. */
+  arrivals: Group;
   materials: Material[];
   areaMaterials: AreaMaterials;
   areaMeshes: Mesh[];
@@ -320,12 +325,34 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     plan.rotation.x = -Math.PI / 2;
     plan.position.y = level.baseAltitude - altitudeOrigin;
 
-    const addMesh = (geometry: BufferGeometry | null, color: number, name: string) => {
+    const addMesh = (
+      geometry: BufferGeometry | null,
+      color: number,
+      name: string,
+      parent: Group = plan,
+    ) => {
       if (!geometry) return;
       geometries.push(geometry);
       const mesh = new Mesh(geometry, pushBack(material(new MeshLambertMaterial({ color })), name));
       mesh.name = name;
-      plan.add(mesh);
+      parent.add(mesh);
+    };
+    /** Escalators and staircases, `lift` metres above where their own level has them. */
+    const addFlights = (flights: readonly VenueFlight[], lift: number, parent: Group) => {
+      const built = flights.map((flight) => ({
+        kind: flight.kind,
+        ...flightGeometry({
+          ...flight,
+          bottom: flight.bottom + lift,
+          top: flight.top + lift,
+        }),
+      }));
+      const bodies = (kind: VenueFlight['kind']) =>
+        mergeAndDispose(built.filter((f) => f.kind === kind).map((f) => f.body));
+      addMesh(bodies('escalator'), palette.ramp, 'escalators', parent);
+      addMesh(bodies('stairs'), palette.step, 'staircases', parent);
+      const handrails = mergeAndDispose(built.flatMap((f) => f.handrails));
+      addMesh(handrails, palette.obstacle, 'handrails', parent);
     };
 
     addMesh(
@@ -379,7 +406,22 @@ export function buildVenueScene(model: VenueModel): VenueScene {
       'columns',
     );
 
-    const stairs = byLevel(model.stairs, level.id);
+    addFlights(byLevel(model.flights ?? [], level.id), 0, plan);
+    // The floor they lead up to shows them too: the one below is hidden or faint then.
+    const arrivals = new Group();
+    arrivals.name = 'arrivals';
+    if (level.kind === 'floor') {
+      for (const from of model.levels) {
+        const lift = from.baseAltitude - level.baseAltitude;
+        const up = byLevel(model.flights ?? [], from.id).filter(
+          (flight) => Math.abs(flight.top + lift) < 0.05,
+        );
+        if (up.length > 0) addFlights(up, lift, arrivals);
+      }
+    }
+
+    // Steps that no flight draws: lines on the floor.
+    const stairs = byLevel(model.stairs, level.id).filter((stair) => !stair.flightId);
     if (stairs.length > 0) {
       const geometry = lineSegments(
         stairs.map((s) => s.line),
@@ -435,6 +477,7 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     const pinMaterial = material(new MeshLambertMaterial({ color: 0xffffff }));
     return {
       plan,
+      arrivals,
       materials,
       areaMaterials,
       areaMeshes,
@@ -457,7 +500,13 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     }
     root.add(group);
     root.updateMatrixWorld(true);
-    return { id: floor.id, level: floor, members, group, bounds: new Box3().setFromObject(group) };
+    const bounds = new Box3().setFromObject(group);
+    // Not part of the bounds, which say where the floor is: they reach down to the one below.
+    for (const level of members) {
+      const { plan, arrivals } = parts.get(level.id)!;
+      if (arrivals.children.length > 0) plan.add(arrivals);
+    }
+    return { id: floor.id, level: floor, members, group, bounds };
   });
   const contentTop = Math.max(...displayLevels.map((display) => display.bounds.max.y));
   const labelsByLevel = new Map<string, VenueLabel[]>();

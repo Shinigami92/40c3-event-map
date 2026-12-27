@@ -32,5 +32,6 @@
     { "space": "luebeck-1" },
     { "space": "s:677" },
     { "space": "hb2-hb7" }
-  ]
+  ],
+  "escalatorsUp": { "51": "west" }
 }

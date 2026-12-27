@@ -12,6 +12,7 @@ import {
 } from '@event-map/venue-model';
 import { z } from 'zod';
 import { convertC3navBundle, isPlaceholderTitle } from './convert.ts';
+import { buildFlights, rampAxis, rampLineId } from './flights.ts';
 import { c3navToWgs84 } from './projection.ts';
 import type { RawBundle, RawBundleMeta, RawProjection } from './raw-schemas.ts';
 import {
@@ -47,6 +48,11 @@ export const c3navOverlaySchema = z.object({
    * is the whole building's; `clip` cuts it to that outline where a corner is missing.
    */
   floors: z.array(z.object({ space: slug, clip: z.boolean().default(false) })),
+  /**
+   * c3nav ramp (its ID) → where that escalator goes up to, for those the openings in the floor
+   * above do not tell (`flights.ts`; the build warns about them).
+   */
+  escalatorsUp: z.record(z.string(), z.enum(['north', 'east', 'south', 'west'])).optional(),
 });
 export type C3navOverlay = z.infer<typeof c3navOverlaySchema>;
 
@@ -104,24 +110,8 @@ export function clipToConvex(ring: readonly Point2D[], convex: readonly Point2D[
  * edge, with a point every metre, so that routing sees one staircase and not two ends.
  */
 export function rampLine(ring: readonly Point2D[]): Point2D[] {
-  let along: Point2D = [1, 0];
-  let longest = 0;
-  ring.forEach((a, i) => {
-    const b = ring[(i + 1) % ring.length]!;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (length <= longest) return;
-    longest = length;
-    along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-  });
-  const range = (values: number[]) => [Math.min(...values), Math.max(...values)] as const;
-  const [from, to] = range(ring.map(([x, y]) => x * along[0] + y * along[1]));
-  const [left, right] = range(ring.map(([x, y]) => y * along[0] - x * along[1]));
-  const across = (left + right) / 2;
-  const at = (t: number): Point2D => [
-    t * along[0] - across * along[1],
-    t * along[1] + across * along[0],
-  ];
-  return samplePolyline([at(from), at(to)], 1).map(([x, y]) => [round(x), round(y)]);
+  const { a, b } = rampAxis(ring);
+  return samplePolyline([a, b], 1).map(([x, y]) => [round(x), round(y)]);
 }
 
 const around = ([x, y]: Point2D, margin: number): Point2D[] => [
@@ -319,7 +309,11 @@ export function overlayC3nav(
   // Escalators are ramps between two floors. Routes take them like stairs.
   for (const ramp of ramps) {
     if (isFloor.has(ramp.levelId)) continue;
-    stairs.push({ id: `${ramp.id}:line`, levelId: ramp.levelId, line: rampLine(ramp.polygon[0]!) });
+    stairs.push({
+      id: rampLineId(ramp.id),
+      levelId: ramp.levelId,
+      line: rampLine(ramp.polygon[0]!),
+    });
   }
 
   // Floors: the model's, bounding boxes where the overlay says so, then outlines around
@@ -404,12 +398,46 @@ export function overlayC3nav(
       });
     });
   }
+  // Escalators and the stairs beside them become slopes. What is left on the levels between
+  // floors keeps an outline to stand on.
+  const slopes = buildFlights({
+    levels,
+    floors,
+    holes,
+    ramps,
+    stairs,
+    obstacles,
+    up: Object.fromEntries(
+      Object.entries(overlay.escalatorsUp ?? {}).map(([id, up]) => [`c3nav:ramp:${id}`, up]),
+    ),
+  });
+  warnings.push(...slopes.warnings);
+  const flightLevels = new Set(slopes.flights.map((flight) => flight.levelId));
+  const left = <T extends { id: string }>(items: T[]) =>
+    items.filter((item) => !slopes.replaced.has(item.id));
   for (const floor of added.floors) {
     const levelId = levelOf(floor.levelId);
-    if (!isFloor.has(levelId)) {
+    if (!isFloor.has(levelId) && !flightLevels.has(levelId)) {
       floors.push({ ...floor, levelId, polygon: placeRings(floor.polygon) });
     }
   }
+  for (const levelId of flightLevels) {
+    const on = <T extends { levelId: string }>(items: T[]) =>
+      items.filter((item) => item.levelId === levelId);
+    const paths = [
+      ...on([...areas, ...left(obstacles), ...columns, ...left(ramps)]).map((f) => f.polygon[0]!),
+      ...on([...stairs, ...lineObstacles])
+        .filter((f) => !slopes.flightOfStair.has(f.id))
+        .map((f) => f.line),
+    ];
+    synthesizeFloors(paths, defaultSyntheticFloorOptions).forEach((polygon, index) => {
+      floors.push({ id: `c3nav:floor:${levelId}:${index}`, levelId, polygon, synthetic: true });
+    });
+  }
+  const stairsDrawn = stairs.map((stair) => {
+    const flightId = slopes.flightOfStair.get(stair.id);
+    return flightId ? { ...stair, flightId } : stair;
+  });
 
   // The open air over a hall is a hole too, next to the floor and not in it: nothing to draw.
   const openings = holes.filter((hole) =>
@@ -481,12 +509,13 @@ export function overlayC3nav(
     floors,
     spaces: [...baseSpaces, ...spaces],
     areas: [...base.areas, ...areas],
-    obstacles: [...base.obstacles, ...obstacles],
+    obstacles: [...base.obstacles, ...left(obstacles)],
     lineObstacles: [...base.lineObstacles, ...lineObstacles],
     columns: [...base.columns, ...columns],
     holes: [...base.holes, ...openings],
-    ramps: [...base.ramps, ...ramps],
-    stairs: [...base.stairs, ...stairs],
+    ramps: [...base.ramps, ...left(ramps)],
+    stairs: [...base.stairs, ...stairsDrawn],
+    flights: [...(base.flights ?? []), ...slopes.flights],
     pois: [...base.pois, ...toilets, ...pois],
     elevators: [...base.elevators, ...elevators],
     labels,

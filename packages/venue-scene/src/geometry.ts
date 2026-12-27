@@ -1,13 +1,15 @@
-import type { LineString, Point2D, Polygon } from '@event-map/venue-model';
+import type { LineString, Point2D, Polygon, VenueFlight } from '@event-map/venue-model';
 import {
   BoxGeometry,
   BufferGeometry,
   ExtrudeGeometry,
   Float32BufferAttribute,
+  Matrix4,
   Path,
   Shape,
   ShapeGeometry,
   Vector2,
+  Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -89,4 +91,113 @@ export function mergeAndDispose(geometries: BufferGeometry[]): BufferGeometry | 
   for (const geometry of geometries) geometry.dispose();
   if (!merged) throw new Error('could not merge geometries with differing attributes');
   return merged;
+}
+
+/** Escalators rise at 30° and have a level part at both ends. */
+const ESCALATOR = { slope: Math.tan(Math.PI / 6), rise: 0.23, depth: 1, laneWidth: 1.4 } as const;
+const STAIRS = { depth: 0.35, topTread: 0.3 } as const;
+const HANDRAIL = { height: 0.95, width: 0.12 } as const;
+/** End plates lie this much over the floors they meet, so that they do not flicker. */
+const PLATE = 0.06;
+
+/** A point of a flight's side view: metres from its low end, and height. */
+type SidePoint = [along: number, z: number];
+
+/**
+ * An escalator or a straight staircase between two floors: the steps with the body under them,
+ * and the handrails (between the lanes too, where escalators lie side by side).
+ */
+export function flightGeometry(flight: VenueFlight): {
+  body: BufferGeometry;
+  handrails: BufferGeometry[];
+} {
+  const { from, to, width, bottom, top } = flight;
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const along = new Vector3((to[0] - from[0]) / length, (to[1] - from[1]) / length, 0);
+  const right = new Vector3(along.y, -along.x, 0);
+  /** The side view, `thickness` wide, `offset` to the right of the middle. */
+  const slab = (side: SidePoint[], offset: number, thickness: number) => {
+    const geometry = new ExtrudeGeometry(new Shape(side.map(toVector)), {
+      depth: thickness,
+      bevelEnabled: false,
+    });
+    const start = new Vector3(from[0], from[1], 0).addScaledVector(right, offset - thickness / 2);
+    return geometry.applyMatrix4(
+      new Matrix4().makeBasis(along, new Vector3(0, 0, 1), right).setPosition(start),
+    );
+  };
+  const { surface, underside, line } =
+    flight.kind === 'stairs' && flight.steps?.length
+      ? stairProfile(flight.steps, bottom, top)
+      : escalatorProfile(length, bottom, top);
+
+  const lanes =
+    flight.kind === 'escalator' ? Math.max(1, Math.round(width / ESCALATOR.laneWidth)) : 1;
+  const rail = [...line, ...line.map(([s, z]): SidePoint => [s, z + HANDRAIL.height]).reverse()];
+  return {
+    body: slab([...surface, ...underside], 0, width),
+    handrails: Array.from({ length: lanes + 1 }, (_, i) =>
+      slab(rail, (i / lanes - 0.5) * width, HANDRAIL.width),
+    ),
+  };
+}
+
+/** Side view from the low end up along the steps, back under them, and the line they follow. */
+interface FlightProfile {
+  surface: SidePoint[];
+  underside: SidePoint[];
+  line: SidePoint[];
+}
+
+function escalatorProfile(length: number, bottom: number, top: number): FlightProfile {
+  const rise = top - bottom;
+  const run = Math.min(length, rise / ESCALATOR.slope);
+  const flat = (length - run) / 2;
+  const steps = Math.max(1, Math.round(rise / ESCALATOR.rise));
+  const surface: SidePoint[] = [
+    [0, bottom],
+    [0, bottom + PLATE],
+  ];
+  for (let i = 0; i < steps; i++) {
+    const at = flat + (i / steps) * run;
+    surface.push([at, bottom + PLATE + (i / steps) * rise]);
+    surface.push([at, bottom + PLATE + ((i + 1) / steps) * rise]);
+  }
+  surface.push([length, top + PLATE]);
+  const depth = Math.min(ESCALATOR.depth, rise / 2);
+  return {
+    surface,
+    underside: [
+      [length, top - depth],
+      [flat + run, top - depth],
+      [flat + (depth / rise) * run, bottom],
+    ],
+    line: [
+      [0, bottom],
+      [flat, bottom],
+      [flat + run, top],
+      [length, top],
+    ],
+  };
+}
+
+function stairProfile(steps: readonly number[], bottom: number, top: number): FlightProfile {
+  const rise = (top - bottom) / steps.length;
+  const end = steps.at(-1)! + STAIRS.topTread;
+  const height = (i: number) => bottom + i * rise;
+  const line: SidePoint[] = [...steps.map((s, i): SidePoint => [s, height(i)]), [end, top]];
+  return {
+    surface: steps
+      .flatMap((s, i): SidePoint[] => [
+        [s, height(i)],
+        [s, height(i + 1) + (i === steps.length - 1 ? PLATE : 0)],
+      ])
+      .concat([[end, top + PLATE]]),
+    underside: line
+      .map(([s, z]): SidePoint => [s, z - STAIRS.depth])
+      .filter(([, z]) => z > bottom)
+      .reverse()
+      .concat([[steps[Math.min(steps.length - 1, Math.ceil(STAIRS.depth / rise))]!, bottom]]),
+    line,
+  };
 }

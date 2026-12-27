@@ -95,8 +95,33 @@ export type VenueLineObstacle = z.infer<typeof lineObstacleSchema>;
 export const simplePolygonFeatureSchema = z.object({ ...onLevel, polygon: polygonSchema });
 export type VenuePolygonFeature = z.infer<typeof simplePolygonFeatureSchema>;
 
-export const stairSchema = z.object({ ...onLevel, line: lineStringSchema });
+export const stairSchema = z.object({
+  ...onLevel,
+  line: lineStringSchema,
+  /** The flight this step belongs to, which draws it (`VenueModel.flights`). */
+  flightId: idSchema.optional(),
+});
 export type VenueStair = z.infer<typeof stairSchema>;
+
+/**
+ * A straight escalator or staircase between two floors, on the intermediate level between
+ * them. For drawing only: routes go by `stairs`.
+ */
+export const flightSchema = z.object({
+  ...onLevel,
+  kind: z.enum(['escalator', 'stairs']),
+  /** The low end, in the middle of the flight. */
+  from: point2DSchema,
+  /** The high end. */
+  to: point2DSchema,
+  width: z.number().positive(),
+  /** Heights of the two ends above the floor of `levelId`, like the altitude of an obstacle. */
+  bottom: z.number(),
+  top: z.number(),
+  /** Stairs: where each step rises, in metres from `from`, going up. */
+  steps: z.array(z.number()).optional(),
+});
+export type VenueFlight = z.infer<typeof flightSchema>;
 
 export const poiSchema = z.object({
   ...onLevel,
@@ -219,6 +244,8 @@ export const venueModelSchema = z.object({
   holes: z.array(simplePolygonFeatureSchema),
   ramps: z.array(simplePolygonFeatureSchema),
   stairs: z.array(stairSchema),
+  /** Absent where the source does not tell the slopes. */
+  flights: z.array(flightSchema).optional(),
   pois: z.array(poiSchema),
   /** Absent in models built before elevators were added. */
   elevators: z.array(elevatorSchema).default([]),
