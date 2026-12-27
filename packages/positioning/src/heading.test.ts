@@ -128,4 +128,15 @@ describe('HeadingEstimator', () => {
       160,
     );
   });
+
+  it('aligns again when the gyroscope has a new zero after the background', () => {
+    const estimator = new HeadingEstimator();
+    feed(estimator, 0, 10_000, () => flat(0, 100));
+    // Back after 20 s: `alpha` counts from elsewhere, the phone still points to 100°.
+    close(estimator.update(flat(80, 100), 0, 30_000), 100);
+    // With the same zero, a compass that is a little off changes nothing much.
+    const other = new HeadingEstimator();
+    feed(other, 0, 10_000, () => flat(0, 100));
+    expect(other.update(flat(0, 115), 0, 30_000)).toBeLessThan(101);
+  });
 });

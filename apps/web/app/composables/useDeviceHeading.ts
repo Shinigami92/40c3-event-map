@@ -2,7 +2,8 @@ import { HeadingEstimator, type OrientationSample } from '@event-map/positioning
 
 /*
  * The compass heading of this device (degrees clockwise from magnetic north), from the
- * orientation sensors. Only kept in memory while the follow view is on; never stored or sent.
+ * orientation sensors. Only kept in memory while the follow view is on and up to
+ * `SENSOR_LINGER_MS` longer; never stored or sent.
  *
  * iOS asks for permission, and only from a tap: call `start()` directly in a click handler.
  * Browsers expose the sensors only on HTTPS (or localhost).
@@ -18,6 +19,15 @@ interface OrientationEventConstructor {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
 
+/**
+ * How long the sensors go on after the follow view is closed. Setting the position closes it
+ * for a moment, and starting over then costs the direction: the gyroscope has kept it for
+ * minutes, while next to steel a fresh start takes over whatever the compass says. Replaying a
+ * walk through the halls, 59 of 317 fresh starts were more than 20° off for the next half
+ * minute; one of them moved the own marker 21 m away from the user.
+ */
+export const SENSOR_LINGER_MS = 120_000;
+
 /** Without any sensor event within this time, the device has no usable compass. */
 const NO_SENSOR_TIMEOUT_MS = 2000;
 
@@ -32,6 +42,7 @@ export function useDeviceHeading() {
   const estimator = new HeadingEstimator();
   let eventName: 'deviceorientationabsolute' | 'deviceorientation' | null = null;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let lingering: ReturnType<typeof setTimeout> | undefined;
 
   function onOrientation(event: Event) {
     const e = event as IosOrientationEvent;
@@ -45,7 +56,7 @@ export function useDeviceHeading() {
       webkitCompassAccuracy: e.webkitCompassAccuracy ?? null,
     };
     const value = estimator.update(sample, screenAngle(), event.timeStamp);
-    if (value === null) return;
+    if (value === null || status.value === 'off') return;
     heading.value = value;
     if (status.value !== 'active') {
       status.value = 'active';
@@ -70,6 +81,11 @@ export function useDeviceHeading() {
       return;
     }
     status.value = 'starting';
+    if (lingering !== undefined) {
+      clearTimeout(lingering);
+      lingering = undefined;
+      return; // still listening: the next event makes it active
+    }
     estimator.reset();
     const request = (window.DeviceOrientationEvent as unknown as OrientationEventConstructor)
       .requestPermission;
@@ -88,15 +104,25 @@ export function useDeviceHeading() {
       });
   }
 
-  function stop() {
+  function unlisten() {
     if (eventName) window.removeEventListener(eventName, onOrientation);
     eventName = null;
+    clearTimeout(lingering);
+    lingering = undefined;
+  }
+
+  function stop() {
+    if (status.value === 'active') lingering = setTimeout(unlisten, SENSOR_LINGER_MS);
+    else if (lingering === undefined) unlisten();
     clearTimeout(timeout);
     heading.value = null;
     status.value = 'off';
   }
 
-  onBeforeUnmount(stop);
+  onBeforeUnmount(() => {
+    stop();
+    unlisten();
+  });
   return {
     heading: computed(() => heading.value),
     status: computed(() => status.value),

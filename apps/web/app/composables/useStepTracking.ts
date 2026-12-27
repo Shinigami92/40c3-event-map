@@ -2,8 +2,8 @@ import { StepDetector, type Step } from '@event-map/positioning';
 
 /*
  * Counts the user's steps from the accelerometer (`devicemotion`), for moving the own marker
- * while walking. Only runs while the follow view is on; the samples are only used for step
- * detection and are never stored or sent.
+ * while walking. Runs while the follow view is on and up to `SENSOR_LINGER_MS` longer (see
+ * there); the samples are only used for step detection and are never stored or sent.
  *
  * iOS asks for permission, and only from a tap: call `start()` directly in a click handler.
  */
@@ -20,6 +20,7 @@ export function useStepTracking(onStep: (step: Step) => void) {
   const status = ref<StepTrackingStatus>('off');
   const detector = new StepDetector();
   let listening = false;
+  let lingering: ReturnType<typeof setTimeout> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   function onMotion(event: DeviceMotionEvent) {
@@ -29,7 +30,10 @@ export function useStepTracking(onStep: (step: Step) => void) {
       status.value = 'active';
       clearTimeout(timeout);
     }
-    for (const step of detector.update(event.timeStamp, Math.hypot(a.x, a.y, a.z))) onStep(step);
+    const on = status.value === 'active';
+    for (const step of detector.update(event.timeStamp, Math.hypot(a.x, a.y, a.z))) {
+      if (on) onStep(step);
+    }
   }
 
   function listen() {
@@ -48,6 +52,11 @@ export function useStepTracking(onStep: (step: Step) => void) {
       return;
     }
     status.value = 'starting';
+    if (lingering !== undefined) {
+      clearTimeout(lingering);
+      lingering = undefined;
+      return; // still listening: the next sample makes it active
+    }
     detector.reset();
     const request = (window.DeviceMotionEvent as unknown as MotionEventConstructor)
       .requestPermission;
@@ -66,13 +75,23 @@ export function useStepTracking(onStep: (step: Step) => void) {
       });
   }
 
-  function stop() {
+  function unlisten() {
     if (listening) window.removeEventListener('devicemotion', onMotion);
     listening = false;
+    clearTimeout(lingering);
+    lingering = undefined;
+  }
+
+  function stop() {
+    if (status.value === 'active') lingering = setTimeout(unlisten, SENSOR_LINGER_MS);
+    else if (lingering === undefined) unlisten();
     clearTimeout(timeout);
     status.value = 'off';
   }
 
-  onBeforeUnmount(stop);
+  onBeforeUnmount(() => {
+    stop();
+    unlisten();
+  });
   return { status: computed(() => status.value), start, stop };
 }

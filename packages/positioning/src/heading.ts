@@ -86,6 +86,11 @@ export const HEADING_FUSION = {
   realignAfterMs: 30_000,
   /** Longest gap between readings that counts as elapsed time (ms). */
   maxStepMs: 1_000,
+  /**
+   * After a longer gap the page was in the background, where iOS may move the zero of `alpha`
+   * (by 80° in a field test): align with the compass again if it disagrees (ms).
+   */
+  pausedMs: 2_000,
 } as const;
 
 /**
@@ -102,6 +107,8 @@ export class HeadingEstimator {
   #offset: number | null = null;
   #since = 0;
   #last = 0;
+  #lastEvent: number | null = null;
+  #paused = false;
   #disagreeSince: number | null = null;
 
   /** `timestamp`: the event's time in milliseconds (`event.timeStamp`). */
@@ -110,6 +117,12 @@ export class HeadingEstimator {
     if (sample.absolute) return relative;
     const compass = sample.webkitCompassHeading;
     if (compass == null || !Number.isFinite(compass)) return null;
+    if (timestamp !== undefined) {
+      if (this.#lastEvent !== null && timestamp - this.#lastEvent > HEADING_FUSION.pausedMs) {
+        this.#paused = true;
+      }
+      this.#lastEvent = timestamp;
+    }
     const calibrated = (sample.webkitCompassAccuracy ?? 0) >= 0;
     const flat = Math.abs(sample.beta) < 30 && Math.abs(sample.gamma) < 30;
     if (calibrated && flat) {
@@ -130,6 +143,15 @@ export class HeadingEstimator {
       this.#since = this.#last = now;
       return;
     }
+    if (this.#paused) {
+      this.#paused = false;
+      if (Math.abs(angleDifference(this.#offset, measured)) > f.gateDegrees) {
+        this.#offset = measured;
+        this.#since = this.#last = now;
+        this.#disagreeSince = null;
+        return;
+      }
+    }
     const dt = Math.min(Math.max(now - this.#last, 0), f.maxStepMs);
     this.#last = now;
     const error = angleDifference(this.#offset, measured);
@@ -146,6 +168,8 @@ export class HeadingEstimator {
 
   reset() {
     this.#offset = null;
+    this.#lastEvent = null;
+    this.#paused = false;
     this.#disagreeSince = null;
   }
 }
