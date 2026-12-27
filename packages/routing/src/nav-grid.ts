@@ -55,6 +55,8 @@ interface PortalBase {
 export interface StairsPortal extends PortalBase {
   kind: 'stairs';
   viaLevelId: string;
+  /** The two ends of the staircase or escalator; the data does not say which one is up. */
+  ends: [Point2D, Point2D];
 }
 
 export interface ElevatorPortal extends PortalBase {
@@ -267,6 +269,20 @@ export function clearPockets(mask: Uint8Array, width: number, minCells: number) 
   }
 }
 
+/** The two points of a staircase that are farthest apart. */
+function farthestPair(points: readonly Point2D[]): [Point2D, Point2D] {
+  let best: [Point2D, Point2D] = [points[0]!, points[0]!];
+  let bestDistance = 0;
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const [a, b] = [points[i]!, points[j]!];
+      const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (distance > bestDistance) [best, bestDistance] = [[a, b], distance];
+    }
+  }
+  return best;
+}
+
 /** Groups stair lines into staircases (8-connected cells of `distance` size). */
 function clusterStairs(lines: readonly LineString[], distance: number): Point2D[][] {
   const cells = new Map<string, Point2D[]>();
@@ -422,6 +438,7 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
         climbMeters: climb,
         point,
         viaLevelId: intermediate.id,
+        ends: farthestPair(staircase),
       });
     }
   }

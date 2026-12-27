@@ -293,12 +293,21 @@ watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
 /*
  * Walking moves the own marker (dead reckoning): each detected step goes one step length the
  * way the view looks, sliding along walls, on the same floor. The accuracy grows by 10 % of
- * the distance walked, because both step length and heading drift.
+ * the distance walked, because both step length and heading drift. After an escalator ride the
+ * follow bar asks whether the floor changed (`useFloorChange`).
  */
 const walkWithSteps = ref(true);
 const STEP_DRIFT = 0.1;
 const stepWalker = new StepWalker();
-const stepTracking = useStepTracking(onStep);
+const floorChange = useFloorChange({
+  position: () => {
+    const position = own.position.value;
+    return position && { levelId: floorIdOf(position.levelId), point: position.point };
+  },
+  heading: () => (following.value ? viewHeading.value : null),
+  grid: () => (model.value ? navigationGrid(model.value) : null),
+});
+const stepTracking = useStepTracking(onStep, floorChange.onRide);
 
 function onStep(step: Step) {
   const position = own.position.value;
@@ -307,6 +316,7 @@ function onStep(step: Step) {
   if (!following.value || !walkWithSteps.value || !position || heading === null || !venue) return;
   const rad = (heading * Math.PI) / 180;
   const delta: Point2D = [Math.sin(rad) * step.lengthMeters, Math.cos(rad) * step.lengthMeters];
+  floorChange.onStep(step.timestamp, delta);
   const point = stepWalker.step(
     navigationGrid(venue),
     floorIdOf(position.levelId),
@@ -314,6 +324,18 @@ function onStep(step: Step) {
     delta,
   );
   own.walk(point, position.accuracyMeters + STEP_DRIFT * step.lengthMeters);
+}
+
+/** The user confirmed the floor after an escalator ride. */
+function acceptFloorChange() {
+  const change = floorChange.pending.value;
+  if (!change) return;
+  own.set(change.toLevelId, change.point, FLOOR_CHANGE_ACCURACY);
+  floorChange.placed();
+}
+function confirmOwn() {
+  own.confirm();
+  floorChange.placed();
 }
 
 function startFollowing() {
@@ -345,6 +367,7 @@ function onTurn(degrees: number) {
 watch(
   () => own.position.value,
   (position) => {
+    if (!position) floorChange.dismiss();
     if (!following.value) return;
     if (!position) stopFollowing();
     else levelId.value = floorIdOf(position.levelId);
@@ -642,6 +665,7 @@ function placeOwn(
     own.set(level, point, located.accuracyMeters, 'location');
   } else {
     own.set(level, point, accuracyMeters);
+    floorChange.placed();
     // Placing by hand means the user knows better than the location service.
     if (deviceLocation.tracking.value) {
       deviceLocation.stopTracking();
@@ -1745,7 +1769,7 @@ onMounted(async () => {
         :near-name="ownNear"
         :off-floor="placedOffFloor"
         @move="startPlacing"
-        @confirm="own.confirm"
+        @confirm="confirmOwn"
         @clear="removeOwnPosition"
         @accuracy="own.setAccuracy"
         @follow="followFromCard"
@@ -1757,6 +1781,14 @@ onMounted(async () => {
     </section>
 
     <div v-else-if="following" class="panel banner follow" role="status">
+      <p v-if="floorChange.pending.value" class="floor-change">
+        <span
+          >Did you just ride {{ floorChange.pending.value.direction }} to
+          <strong>{{ levelName(floorChange.pending.value.toLevelId) }}</strong>?</span
+        >
+        <button class="yes" @click="acceptFloorChange">Yes</button>
+        <button @click="floorChange.dismiss">No</button>
+      </p>
       <p v-if="followTipOpen && deviceHeading.status.value !== 'starting'" class="follow-tip">
         <span>
           {{ followHint }}
@@ -2380,6 +2412,25 @@ body,
   font-size: var(--text-md);
   flex-wrap: wrap;
   row-gap: 0.4rem;
+}
+.floor-change {
+  flex: 1 0 100%;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--tint-2);
+  font-size: var(--text-lg);
+}
+.floor-change span {
+  flex: 1;
+}
+.banner .floor-change .yes {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-ink);
+  font-weight: 600;
 }
 .follow-tip {
   flex: 1 0 100%;

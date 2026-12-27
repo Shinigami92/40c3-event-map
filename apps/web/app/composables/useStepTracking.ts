@@ -1,9 +1,16 @@
-import { StepDetector, type Step } from '@event-map/positioning';
+import {
+  RideDetector,
+  StepDetector,
+  upwardAcceleration,
+  type Ride,
+  type Step,
+} from '@event-map/positioning';
 
 /*
  * Counts the user's steps from the accelerometer (`devicemotion`), for moving the own marker
- * while walking. Runs while the follow view is on and up to `SENSOR_LINGER_MS` longer (see
- * there); the samples are only used for step detection and are never stored or sent.
+ * while walking, and notices escalator rides. Runs while the follow view is on and up to
+ * `SENSOR_LINGER_MS` longer (see there); the samples are only used for this and are never
+ * stored or sent.
  *
  * iOS asks for permission, and only from a tap: call `start()` directly in a click handler.
  */
@@ -16,9 +23,10 @@ interface MotionEventConstructor {
 
 const NO_SENSOR_TIMEOUT_MS = 2000;
 
-export function useStepTracking(onStep: (step: Step) => void) {
+export function useStepTracking(onStep: (step: Step) => void, onRide: (ride: Ride) => void) {
   const status = ref<StepTrackingStatus>('off');
   const detector = new StepDetector();
+  const rides = new RideDetector();
   let listening = false;
   let lingering: ReturnType<typeof setTimeout> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -32,8 +40,14 @@ export function useStepTracking(onStep: (step: Step) => void) {
     }
     const on = status.value === 'active';
     for (const step of detector.update(event.timeStamp, Math.hypot(a.x, a.y, a.z))) {
+      rides.step(step.timestamp);
       if (on) onStep(step);
     }
+    const l = event.acceleration;
+    if (!l || l.x === null || l.y === null || l.z === null) return;
+    const up = upwardAcceleration([l.x, l.y, l.z], [a.x, a.y, a.z]);
+    const ride = up === null ? null : rides.update(event.timeStamp, up);
+    if (ride && on) onRide(ride);
   }
 
   function listen() {
@@ -58,6 +72,7 @@ export function useStepTracking(onStep: (step: Step) => void) {
       return; // still listening: the next sample makes it active
     }
     detector.reset();
+    rides.reset();
     const request = (window.DeviceMotionEvent as unknown as MotionEventConstructor)
       .requestPermission;
     if (typeof request !== 'function') {

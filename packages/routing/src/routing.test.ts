@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildNavGrid, clearPockets } from './nav-grid.ts';
 import { buildLandmarks } from './landmarks.ts';
 import { findRoute, routeSteps } from './route.ts';
+import { matchRide } from './ride.ts';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
   [
@@ -390,5 +391,38 @@ describe('a mezzanine between two floors', () => {
       { levelId: 'L1', point: [5, 5] },
     );
     expect(result.ok && result.route.transitions.map((t) => t.toLevelId)).toEqual(['L1']);
+  });
+});
+
+describe('matchRide', () => {
+  /** An escalator from (10, 2) to (10, 16), drawn as one line with points along it. */
+  const nav = buildNavGrid({
+    ...model(),
+    stairs: [
+      {
+        id: 'e',
+        levelId: 'L01',
+        line: [2, 5, 8, 11, 14, 16].map((y): [number, number] => [10, y]),
+      },
+    ],
+  });
+
+  it('finds the floor and the end the user faced', () => {
+    expect(matchRide(nav, 'L0', [12, 3], 'up', 10)).toMatchObject({
+      toLevelId: 'L1',
+      exit: [10, 16],
+    });
+    // Down again, facing the other way.
+    expect(matchRide(nav, 'L1', [9, 15], 'down', 170)).toMatchObject({
+      toLevelId: 'L0',
+      exit: [10, 2],
+    });
+  });
+
+  it('finds nothing without a staircase that way, at that place or in that direction', () => {
+    expect(matchRide(nav, 'L0', [12, 3], 'down', 10)).toBeNull();
+    expect(matchRide(nav, 'L0', [39, 3], 'up', 10)).toBeNull();
+    expect(matchRide(nav, 'L0', [12, 3], 'up', 90)).toBeNull();
+    expect(matchRide(nav, 'nope', [12, 3], 'up', 10)).toBeNull();
   });
 });
