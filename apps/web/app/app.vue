@@ -507,6 +507,7 @@ const friendMarkers = computed<FriendMarker[]>(() =>
     accuracyMeters: f.position!.accuracyMeters,
     color: f.profile.color,
     lastKnown: f.status === 'last-known',
+    ...(f.status === 'last-known' ? { caption: lastSeenText(f) } : {}),
   })),
 );
 const liveFriends = computed(() => friends.friends.value.filter((f) => f.status === 'live').length);

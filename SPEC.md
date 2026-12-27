@@ -1518,7 +1518,7 @@ Show:
 - Connection status.
 - Whether location sharing is active.
 
-Do not imply that a stale position is current. A last known position shows its time and age ("last seen 14:32, 25 min ago") and uses a distinct, muted marker.
+Do not imply that a stale position is current. A last known position shows its time and age ("last seen 14:32, 25 min ago") and uses a distinct, muted marker. On the map the age stands below that marker ("last seen 25 min ago"; "last update …" while the friend is still connected); it gives way to the names of friends where there is no room.
 
 ### Friend details
 

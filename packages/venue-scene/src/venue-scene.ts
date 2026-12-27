@@ -83,7 +83,7 @@ const SELF = { radius: 1.1, height: 1.3, circleLayer: 0.07, beam: 4 } as const;
 /** Opening angle of the heading beam. */
 const BEAM_WIDTH = (70 * Math.PI) / 180;
 /** Friends: a dot on a stick, so that they never look like the own position. */
-const FRIEND = { radius: 0.9, height: 2.2, stick: 0.12, circleLayer: 0.075 } as const;
+export const FRIEND = { radius: 0.9, height: 2.2, stick: 0.12, circleLayer: 0.075 } as const;
 
 export type LocationStatus = 'now' | 'soon';
 
@@ -152,6 +152,8 @@ export interface FriendMarker {
   color: number;
   /** Not current: drawn faded, without the accuracy area. */
   lastKnown: boolean;
+  /** Shown under the marker, if given: since when it is not current. */
+  caption?: string;
 }
 
 export interface FloorPick {

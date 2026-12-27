@@ -10,6 +10,14 @@ export function ageText(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
 }
 
+/** Under the marker of a friend whose position is not current: since when. */
+export function lastSeenText(friend: FriendView): string {
+  const ms = friend.ageMs ?? 0;
+  const age = ageText(ms);
+  // Still connected: the friend is there, only their position is old.
+  return `${friend.connected ? 'last update' : 'last seen'} ${age === 'now' ? 'just now' : age}`;
+}
+
 export const hexColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
 /** One line about where a friend is, never implying an old position is current. */

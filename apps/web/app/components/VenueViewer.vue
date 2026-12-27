@@ -4,6 +4,7 @@ import { mapToTrueHeading, type Point2D, type VenueModel } from '@event-map/venu
 import {
   buildVenueScene,
   boxesOverlap,
+  FRIEND,
   frameView,
   nearestVisible,
   labelAt,
@@ -114,6 +115,8 @@ let followPitch = FOLLOW.pitch;
 let targetHeading: number | null = null;
 let shownHeading: number | null = null;
 let lastFrame = 0;
+/** How much larger than life person markers are drawn. */
+let markerScale = 1;
 
 /** Renders on demand only (camera moved, data changed), to save battery. */
 function requestRender() {
@@ -125,11 +128,10 @@ function requestRender() {
     // Person markers grow when zoomed out (1× up close, at most 6×). In the follow view the
     // own marker is right in front of the camera: smaller, so that it does not block the view.
     const distance = controls ? camera!.position.distanceTo(controls.target) : 0;
-    venue?.setMarkerScale(
-      props.follow
-        ? MathUtils.clamp(followDistance / 40, 0.4, 2)
-        : Math.min(6, Math.max(1, distance / 50)),
-    );
+    markerScale = props.follow
+      ? MathUtils.clamp(followDistance / 40, 0.4, 2)
+      : Math.min(6, Math.max(1, distance / 50));
+    venue?.setMarkerScale(markerScale);
     if (venue) {
       camera!.near = nearestVisible(camera!, venue.topY());
       camera!.updateProjectionMatrix();
@@ -246,11 +248,53 @@ interface FriendLabel {
 }
 const friendLabels = shallowRef<FriendLabel[]>([]);
 
+/** Under the markers of friends who are gone: when they were seen last. */
+const FRIEND_CAPTION = { fontSize: 11, padding: 2, gap: 2 };
+interface FriendCaption {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+}
+const friendCaptions = shallowRef<FriendCaption[]>([]);
+
+/** A venue point `height` metres above its floor on the screen; null outside the view's depth. */
+function onScreen(levelId: string, point: Point2D, height: number) {
+  const box = container.value;
+  if (!venue || !camera || !box) return null;
+  const at = venue.worldPosition(levelId, point);
+  at.y += height;
+  const distance = at.distanceTo(camera.position);
+  at.project(camera);
+  if (Math.abs(at.z) > 1) return null; // behind the camera or beyond its range
+  const pixels = box.clientHeight / (2 * Math.tan(MathUtils.degToRad(camera.fov) / 2));
+  return {
+    x: ((at.x + 1) / 2) * box.clientWidth,
+    y: ((1 - at.y) / 2) * box.clientHeight,
+    pixelsPerMeter: pixels / distance,
+  };
+}
+
+/** Right under a friend's marker, and under the name where that reaches further down. */
+function captionPlace(friend: FriendMarker, nameBottom: number) {
+  const foot = onScreen(friend.levelId, friend.point, 0);
+  const dot = onScreen(friend.levelId, friend.point, FRIEND.height * markerScale);
+  if (!foot || !dot) return null;
+  const bottom = Math.max(
+    foot.y + FRIEND.radius * 1.5 * foot.pixelsPerMeter,
+    dot.y + FRIEND.radius * markerScale * dot.pixelsPerMeter,
+    nameBottom,
+  );
+  return { x: foot.x, y: bottom + FRIEND_CAPTION.gap + FRIEND_CAPTION.fontSize * 0.6 };
+}
+
 function updateLabels() {
   const box = container.value;
   if (!props.labels || !venue || !camera || !box) {
     placedLabels.value = [];
     friendLabels.value = [];
+    friendCaptions.value = [];
     return;
   }
   const width = box.clientWidth;
@@ -258,20 +302,19 @@ function updateLabels() {
   // Friends first: a name over a marker says who it is, and place names keep out of its way.
   const names: FriendLabel[] = [];
   const taken: LabelBox[] = [];
+  const gone: { friend: FriendMarker; nameBottom: number }[] = [];
   for (const friend of props.friends) {
     if (!friend.name || venue.displayLevelOf(friend.levelId)?.id !== props.levelId) continue;
-    const at = venue.worldPosition(friend.levelId, friend.point);
-    at.y += FRIEND_LABEL.lift;
-    at.project(camera);
-    if (Math.abs(at.z) > 1) continue; // behind the camera or beyond its range
-    const x = ((at.x + 1) / 2) * width;
-    const y = ((1 - at.y) / 2) * height;
+    const at = onScreen(friend.levelId, friend.point, FRIEND_LABEL.lift);
+    if (!at) continue;
+    const { x, y } = at;
     const warn = friend.sharedName ?? false;
     const shown = warn ? `${SHARED_NAME_MARK} ${friend.name}` : friend.name;
     const area = labelBox(shown, FRIEND_LABEL.fontSize, x, y, FRIEND_LABEL.padding);
     if (area.right < 0 || area.left > width || area.bottom < 0 || area.top > height) continue;
     if (taken.some((other) => boxesOverlap(area, other))) continue;
     taken.push(area);
+    if (friend.caption) gone.push({ friend, nameBottom: area.bottom });
     names.push({
       id: friend.id,
       text: friend.name,
@@ -284,6 +327,18 @@ function updateLabels() {
     });
   }
   friendLabels.value = names;
+  // After all names: who somebody is matters more than when they left.
+  const captions: FriendCaption[] = [];
+  const { fontSize, padding } = FRIEND_CAPTION;
+  for (const { friend, nameBottom } of gone) {
+    const at = captionPlace(friend, nameBottom);
+    if (!at) continue;
+    const area = labelBox(friend.caption!, fontSize, at.x, at.y, padding);
+    if (taken.some((other) => boxesOverlap(area, other))) continue;
+    taken.push(area);
+    captions.push({ id: friend.id, text: friend.caption!, ...at, fontSize });
+  }
+  friendCaptions.value = captions;
   placedLabels.value = layoutLabels(venue.projectLabels(camera, width, height), {
     width,
     height,
@@ -676,7 +731,9 @@ function onPointerUp(event: PointerEvent) {
   const pixelsPerMeter = rect.height / (2 * Math.tan(MathUtils.degToRad(view.fov) / 2));
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
-  const named = labelAt(friendLabels.value, x, y, FRIEND_LABEL.padding);
+  const named =
+    labelAt(friendLabels.value, x, y, FRIEND_LABEL.padding) ??
+    labelAt(friendCaptions.value, x, y, FRIEND_CAPTION.padding);
   if (named) {
     emit('pick', { kind: 'friend', friendId: named.id });
     return;
@@ -867,6 +924,16 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
         }}</span
         ><bdi>{{ friend.text }}</bdi></span
       >
+      <span
+        v-for="caption in friendCaptions"
+        :key="caption.id"
+        class="label caption"
+        :style="{
+          transform: `translate(${caption.x}px, ${caption.y}px) translate(-50%, -50%)`,
+          fontSize: `${caption.fontSize}px`,
+        }"
+        >{{ caption.text }}</span
+      >
     </div>
   </div>
 </template>
@@ -909,6 +976,11 @@ defineExpose({ resetView, focusOn, fitPoints, setHeading, cameraHeading, faceNor
 }
 .label.friend.last-known {
   opacity: 0.6;
+}
+/* Bare text, a little muted like the marker it belongs to, but still readable. */
+.label.caption {
+  font-weight: 500;
+  opacity: 0.85;
 }
 .label.friend .warn {
   color: var(--color-warn);
