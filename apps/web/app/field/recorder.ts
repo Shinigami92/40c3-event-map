@@ -397,6 +397,11 @@ function createRecorder() {
     });
   }
 
+  /** What the app does with the steps, which the positions alone do not tell. */
+  function recordWalkMode(state: { on: boolean; following: boolean; correction: number }) {
+    record({ t: now(), type: 'walk-mode', ...state });
+  }
+
   function note(text: string) {
     if (!session.value || !text.trim()) return;
     live.value.notes += 1;
@@ -471,6 +476,7 @@ function createRecorder() {
     start,
     stop,
     recordOwn,
+    recordWalkMode,
     note,
     send,
     share,

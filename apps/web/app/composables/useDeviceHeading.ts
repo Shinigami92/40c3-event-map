@@ -36,7 +36,8 @@ function screenAngle(): number {
   return typeof angle === 'number' ? angle : 0;
 }
 
-export function useDeviceHeading() {
+/** `onFresh`: the heading starts over from the compass, not from where it was before. */
+export function useDeviceHeading(onFresh: () => void) {
   const heading = shallowRef<number | null>(null);
   const status = ref<HeadingStatus>('off');
   const estimator = new HeadingEstimator();
@@ -87,6 +88,7 @@ export function useDeviceHeading() {
       return; // still listening: the next event makes it active
     }
     estimator.reset();
+    onFresh();
     const request = (window.DeviceOrientationEvent as unknown as OrientationEventConstructor)
       .requestPermission;
     if (typeof request !== 'function') {

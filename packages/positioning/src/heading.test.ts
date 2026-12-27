@@ -5,6 +5,8 @@ import {
   HeadingEstimator,
   lerpAngle,
   normalizeDegrees,
+  HEADING_CORRECTION,
+  HeadingCorrection,
 } from './heading.ts';
 
 const close = (value: number | null, expected: number) => {
@@ -138,5 +140,29 @@ describe('HeadingEstimator', () => {
     const other = new HeadingEstimator();
     feed(other, 0, 10_000, () => flat(0, 100));
     expect(other.update(flat(0, 115), 0, 30_000)).toBeLessThan(101);
+  });
+});
+
+describe('HeadingCorrection', () => {
+  const { holdMs, fadeMs } = HEADING_CORRECTION;
+
+  it('holds for a while and then fades out', () => {
+    const correction = new HeadingCorrection();
+    expect(correction.at(0)).toBe(0);
+    correction.turn(20, 1_000);
+    correction.turn(15, 2_000);
+    expect(correction.at(2_000 + holdMs)).toBe(35);
+    expect(correction.at(2_000 + holdMs + fadeMs)).toBeCloseTo(35 / Math.E);
+    expect(correction.at(2_000 + holdMs + 10 * fadeMs)).toBe(0);
+  });
+
+  it('goes on from what is left, the shorter way round', () => {
+    const correction = new HeadingCorrection();
+    correction.turn(40, 0);
+    correction.turn(10, holdMs + fadeMs);
+    expect(correction.at(holdMs + fadeMs)).toBeCloseTo(40 / Math.E + 10);
+    correction.reset();
+    correction.turn(200, 0);
+    expect(correction.at(0)).toBe(-160);
   });
 });

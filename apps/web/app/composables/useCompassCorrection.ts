@@ -1,35 +1,41 @@
+import { HeadingCorrection } from '@event-map/positioning';
+import { useIntervalFn } from '@vueuse/core';
+
 /*
- * A per-venue correction between the compass and the map: magnetic declination, a venue map
- * that is not drawn north-up, and the user's own fine-tuning (dragging sideways in the follow
- * view). Degrees, added to the compass heading. Kept on this device (`localStorage`); it says
- * nothing about where the user is.
+ * The user's own correction of the compass: degrees they turned the follow view by dragging
+ * sideways. In memory only, and it fades out after a while (`HeadingCorrection`).
  */
 export function useCompassCorrection(venueId: () => string | undefined) {
-  const key = () => `event-map:compass-correction:${venueId() ?? 'none'}`;
-  const correction = ref(0);
-
-  const load = () => {
-    try {
-      const value = Number(window.localStorage.getItem(key()));
-      correction.value = Number.isFinite(value) ? value : 0;
-    } catch {
-      correction.value = 0;
-    }
+  const correction = new HeadingCorrection();
+  const degrees = ref(0);
+  const refresh = () => {
+    degrees.value = correction.at(performance.now());
+    if (degrees.value === 0) pause();
   };
-  watch(venueId, load, { immediate: true });
+  const { pause, resume } = useIntervalFn(refresh, 1_000, { immediate: false });
 
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  watch(correction, (value) => {
-    // Dragging changes it many times a second: write once the user stops.
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
+  function turn(by: number) {
+    correction.turn(by, performance.now());
+    refresh();
+    if (degrees.value !== 0) resume();
+  }
+  function reset() {
+    correction.reset();
+    refresh();
+  }
+
+  // Until 2026-12-27 it was kept on the device, where one slip of a finger stayed for good.
+  watch(
+    venueId,
+    (id) => {
       try {
-        window.localStorage.setItem(key(), String(Math.round(value * 10) / 10));
+        if (id) window.localStorage.removeItem(`event-map:compass-correction:${id}`);
       } catch {
-        // Storage unavailable: the correction lasts this visit.
+        // Storage unavailable: nothing was kept either.
       }
-    }, 500);
-  });
+    },
+    { immediate: true },
+  );
 
-  return correction;
+  return { degrees: readonly(degrees), turn, reset };
 }

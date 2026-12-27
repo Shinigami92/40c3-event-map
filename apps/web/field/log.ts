@@ -65,6 +65,11 @@ export type FieldEvent = { t: number } & (
       /** Elevators: the measured height (metres). */
       height?: number;
     }
+  /**
+   * The app's walk mode, whenever it changes (absent in older recordings): only while it is
+   * `on` do steps move the own position, `correction` degrees right of the compass.
+   */
+  | { type: 'walk-mode'; on: boolean; following: boolean; correction: number }
   | { type: 'note'; text: string }
   | { type: 'visibility'; visible: boolean }
   | { type: 'online'; online: boolean }

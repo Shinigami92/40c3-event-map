@@ -366,10 +366,14 @@ function resetView() {
   placeToFit(levelOutline(), direction, 20, FIT_PADDING.level);
 }
 
-/** Shows these points of a level as large as they fit, keeping the viewing angle. */
-function fitPoints(levelId: string, points: Point2D[]) {
+/**
+ * Shows these points of a level as large as they fit, keeping the viewing angle; or, `fromAbove`,
+ * only the compass direction: the view of walk mode is too low to find a spot in.
+ */
+function fitPoints(levelId: string, points: Point2D[], { fromAbove = false } = {}) {
   if (!venue || !camera || !controls || !points.length) return;
   const direction = controls.target.clone().sub(camera.position);
+  if (fromAbove) direction.setY(0).setLength(0.6).setY(-0.8);
   placeToFit(
     points.map((point) => venue!.worldPosition(levelId, point)),
     direction,

@@ -173,3 +173,42 @@ export class HeadingEstimator {
     this.#disagreeSince = null;
   }
 }
+
+/** How long a direction set by hand holds against the compass. */
+export const HEADING_CORRECTION = {
+  /** It is trusted for this long after the last change (ms)… */
+  holdMs: 120_000,
+  /** …then it fades out with this time constant (ms), as the compass is right again elsewhere. */
+  fadeMs: 30_000,
+  /** What is left below this is nothing (°). */
+  minDegrees: 0.5,
+} as const;
+
+/**
+ * Degrees the user turned the view by hand, against a compass that is off. What disturbs a
+ * compass is a matter of the place, so the correction is one too. Kept for good, an old one is the
+ * likely reason why the own marker went 35° the wrong way in a field test, 44 m off after 82 m
+ * (2026-12-27).
+ */
+export class HeadingCorrection {
+  #degrees = 0;
+  #changedAt = 0;
+
+  /** Turns by `degrees` more. */
+  turn(degrees: number, now: number) {
+    this.#degrees = angleDifference(0, this.at(now) + degrees);
+    this.#changedAt = now;
+  }
+
+  /** The degrees to add to the compass at a time. */
+  at(now: number): number {
+    const fading = now - this.#changedAt - HEADING_CORRECTION.holdMs;
+    if (fading <= 0) return this.#degrees;
+    const left = this.#degrees * Math.exp(-fading / HEADING_CORRECTION.fadeMs);
+    return Math.abs(left) < HEADING_CORRECTION.minDegrees ? 0 : left;
+  }
+
+  reset() {
+    this.#degrees = 0;
+  }
+}

@@ -103,7 +103,7 @@ const placePanelOpen = ref(false);
 const viewer = useTemplateRef<{
   resetView(): void;
   focusOn(levelId: string, point: [number, number]): void;
-  fitPoints(levelId: string, points: [number, number][]): void;
+  fitPoints(levelId: string, points: [number, number][], options?: { fromAbove?: boolean }): void;
   setHeading(degrees: number | null): void;
   cameraHeading(): number;
   faceNorth(): void;
@@ -279,13 +279,21 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', openFromLocation)
 // ---------------------------------------------------------------------------- follow view
 
 /*
- * Over-the-shoulder view from the own position, turning with the phone's compass. Without a
- * compass (desktop, denied, no HTTPS) dragging sideways turns the view instead; with one,
- * dragging corrects the compass (indoors it is often off), and the correction is kept.
+ * Walk mode: the sensors run, and steps move the own marker. Its view is over the shoulder from
+ * the own position and turns with the phone's compass. Without a compass (desktop, denied, no
+ * HTTPS) dragging sideways turns the view instead; with one, dragging corrects the compass
+ * (indoors it is often off) for a while.
+ */
+const walkMode = ref(false);
+/**
+ * The camera follows the user. Off in walk mode while they look at another floor or place
+ * themselves anew: steps go on counting, and walk mode need not be started again.
  */
 const following = ref(false);
-const deviceHeading = useDeviceHeading();
+const deviceHeading = useDeviceHeading(() => compassCorrection.reset());
 const compassCorrection = useCompassCorrection(() => model.value?.id);
+/** Whole degrees, for showing. */
+const correctedBy = computed(() => Math.round(compassCorrection.degrees.value));
 /** Heading set by dragging, when there is no compass. */
 const manualHeading = ref(0);
 const viewHeading = computed<number | null>(() => {
@@ -293,10 +301,10 @@ const viewHeading = computed<number | null>(() => {
   // The compass points to magnetic north; the map's +y may point elsewhere (`compass`).
   if (compass !== null) {
     return normalizeDegrees(
-      compassToMapHeading(model.value?.compass, compass) + compassCorrection.value,
+      compassToMapHeading(model.value?.compass, compass) + compassCorrection.degrees.value,
     );
   }
-  return following.value ? manualHeading.value : null;
+  return walkMode.value ? manualHeading.value : null;
 });
 watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
 
@@ -314,7 +322,7 @@ const floorChange = useFloorChange({
     const position = own.position.value;
     return position && { levelId: floorIdOf(position.levelId), point: position.point };
   },
-  heading: () => (following.value ? viewHeading.value : null),
+  heading: () => (walkMode.value ? viewHeading.value : null),
   grid: () => (model.value ? navigationGrid(model.value) : null),
 });
 const stepTracking = useStepTracking(onStep, floorChange.onRide);
@@ -323,7 +331,7 @@ function onStep(step: Step) {
   const position = own.position.value;
   const heading = viewHeading.value;
   const venue = model.value;
-  if (!following.value || !walkWithSteps.value || !position || heading === null || !venue) return;
+  if (!walkMode.value || !walkWithSteps.value || !position || heading === null || !venue) return;
   const rad = (heading * Math.PI) / 180;
   const delta: Point2D = [Math.sin(rad) * step.lengthMeters, Math.cos(rad) * step.lengthMeters];
   floorChange.onStep(step.timestamp, delta);
@@ -342,34 +350,38 @@ function acceptFloorChange() {
   if (!change) return;
   own.set(change.toLevelId, change.point, FLOOR_CHANGE_ACCURACY);
   floorChange.placed();
+  if (walkMode.value) startFollowing();
 }
 function confirmOwn() {
   own.confirm();
   floorChange.placed();
 }
 
+/** Starts walk mode, or goes back to its view. */
 function startFollowing() {
   const position = own.position.value;
   if (!position) return;
   // First: iOS only asks for permission within the tap.
   deviceHeading.start();
   stepTracking.start();
-  manualHeading.value = viewer.value?.cameraHeading() ?? 0;
+  if (!walkMode.value) manualHeading.value = viewer.value?.cameraHeading() ?? 0;
   levelId.value = floorIdOf(position.levelId);
+  walkMode.value = true;
   following.value = true;
 }
 function followFromCard() {
   selfSelected.value = false; // the card would cover the follow view's banner
   startFollowing();
 }
-function stopFollowing() {
+function stopWalking() {
+  walkMode.value = false;
   following.value = false;
   deviceHeading.stop();
   stepTracking.stop();
 }
 function onTurn(degrees: number) {
   if (deviceHeading.heading.value !== null) {
-    compassCorrection.value = angleDifference(0, compassCorrection.value + degrees);
+    compassCorrection.turn(degrees);
   } else {
     manualHeading.value = normalizeDegrees(manualHeading.value + degrees);
   }
@@ -378,9 +390,9 @@ watch(
   () => own.position.value,
   (position) => {
     if (!position) floorChange.dismiss();
-    if (!following.value) return;
-    if (!position) stopFollowing();
-    else levelId.value = floorIdOf(position.levelId);
+    if (!walkMode.value) return;
+    if (!position) stopWalking();
+    else if (following.value) levelId.value = floorIdOf(position.levelId);
   },
 );
 const followHint = computed(() => {
@@ -400,7 +412,9 @@ const followStatus = computed(
   () =>
     ({
       starting: 'Starting the compass…',
-      active: 'Following your direction',
+      active: correctedBy.value
+        ? `Turned ${Math.abs(correctedBy.value)}° ${correctedBy.value > 0 ? 'right' : 'left'} by hand`
+        : 'Following your direction',
       denied: 'No compass access: drag to turn',
     })[deviceHeading.status.value as string] ?? 'No compass: drag to turn',
 );
@@ -523,6 +537,13 @@ if (import.meta.dev) {
     watch(own.position, (position) => {
       if (position && recorder.recording.value) recorder.recordOwn(position);
     });
+    // Whether steps move the position, and which way the user turned the view by hand.
+    watch(
+      [recorder.recording, walkMode, following, correctedBy],
+      ([recording, on, view, correction]) => {
+        if (recording) recorder.recordWalkMode({ on, following: view, correction });
+      },
+    );
   });
 }
 function fieldPlace() {
@@ -642,11 +663,32 @@ const friendNear = computed(() => {
   return p ? nearName(p.levelId, p.point) : null;
 });
 
+/** Metres around the own position to show for placing it anew. */
+const PLACE_OVERVIEW = 30;
+/** Cancelling goes back to the view of walk mode. */
+let placingFromWalk = false;
+
 function startPlacing() {
   placing.value = true;
   placePanelOpen.value = false;
   locationMessage.value = null;
   closeCard();
+  const position = own.position.value;
+  placingFromWalk = following.value && position !== null;
+  if (!placingFromWalk) return;
+  // In the view of walk mode a drag turns the view: the map could not be moved to the spot.
+  following.value = false;
+  const { levelId: level, point } = position!;
+  void nextTick(() =>
+    viewer.value?.fitPoints(
+      level,
+      [
+        [point[0] - PLACE_OVERVIEW, point[1] - PLACE_OVERVIEW],
+        [point[0] + PLACE_OVERVIEW, point[1] + PLACE_OVERVIEW],
+      ],
+      { fromAbove: true },
+    ),
+  );
 }
 
 function cancelPlacing() {
@@ -654,6 +696,8 @@ function cancelPlacing() {
   locationMessage.value = null;
   pendingRouteTarget.value = null;
   movingSimId.value = null;
+  if (placingFromWalk && walkMode.value) startFollowing();
+  placingFromWalk = false;
 }
 
 function onPlace(hit: FloorPick) {
@@ -700,6 +744,10 @@ function placeOwn(
     if (pending.kind === 'location') selectedLocationId.value = pending.id;
     else selectedFriendId.value = pending.id;
     void showRouteStart();
+  } else if (walkMode.value) {
+    // On from here; the card would cover the bar.
+    selfSelected.value = false;
+    startFollowing();
   } else {
     selfSelected.value = true;
   }
@@ -740,11 +788,7 @@ async function placeAt(locationId: string) {
   chosenPlace.value = anchor;
   placeOwn(anchor.levelId, anchor.point, true, undefined, placeAccuracy(anchor));
   if (routing) return; // The route shows its start itself.
-  if (following.value) {
-    // Walk mode goes on from the corrected position; the card would cover its bar.
-    selfSelected.value = false;
-    return;
-  }
+  if (following.value) return; // Walk mode goes on from there.
   levelId.value = floorIdOf(anchor.levelId);
   await nextTick();
   viewer.value?.focusOn(anchor.levelId, anchor.point);
@@ -1203,7 +1247,7 @@ function toggleLabels(event: MouseEvent) {
 }
 
 function selectLevel(id: string) {
-  if (following.value && id !== levelId.value) stopFollowing();
+  if (id !== levelId.value) following.value = false;
   levelId.value = id;
   selectedLocationId.value = null;
   selectedEvent.value = null;
@@ -1696,17 +1740,17 @@ onMounted(async () => {
         :disabled="!own.position.value"
         :title="
           own.position.value
-            ? 'Follow: look around from your position'
-            : 'Follow: set your position first'
+            ? 'Walk mode: look around from your position'
+            : 'Walk mode: set your position first'
         "
-        @click="following ? stopFollowing() : startFollowing()"
+        @click="following ? stopWalking() : startFollowing()"
       >
         <IconFollow aria-hidden="true" />
       </button>
       <button
         title="Reset view"
         @click="
-          stopFollowing();
+          following = false;
           viewer?.resetView();
         "
       >
@@ -1849,7 +1893,7 @@ onMounted(async () => {
       />
     </section>
 
-    <div v-else-if="following" class="panel banner follow" role="status">
+    <div v-else-if="walkMode" class="panel banner follow" role="status">
       <p v-if="floorChange.pending.value" class="floor-change">
         <span
           >Did you just
@@ -1860,39 +1904,50 @@ onMounted(async () => {
         <button class="yes" @click="acceptFloorChange">Yes</button>
         <button @click="floorChange.dismiss">No</button>
       </p>
-      <p v-if="followTipOpen && deviceHeading.status.value !== 'starting'" class="follow-tip">
-        <span>
-          {{ followHint }}
-          <template v-if="stepsAvailable && walkWithSteps">
-            Walking moves your marker; if it drifts, exit and use "{{ Tap }} new spot".
-          </template>
-        </span>
-        <button class="dismiss" aria-label="Hide this tip" @click="closeFollowTip">×</button>
-      </p>
-      <!-- With the tip open the status would repeat it. -->
-      <span class="follow-status">{{
-        followTipOpen && deviceHeading.status.value !== 'starting' ? 'Walk mode' : followStatus
-      }}</span>
-      <button
-        v-if="!followTipOpen"
-        class="help"
-        aria-label="How the follow view works"
-        title="How the follow view works"
-        @click="followTipOpen = true"
-      >
-        ?
-      </button>
-      <label v-if="stepsAvailable" class="steps-toggle" title="Move the marker when you walk"
-        ><input v-model="walkWithSteps" type="checkbox" /> Steps</label
-      >
-      <button
-        v-if="deviceHeading.status.value === 'active' && compassCorrection !== 0"
-        title="Forget the dragged correction"
-        @click="compassCorrection = 0"
-      >
-        Reset
-      </button>
-      <button @click="stopFollowing">Exit</button>
+      <template v-if="following">
+        <p v-if="followTipOpen && deviceHeading.status.value !== 'starting'" class="follow-tip">
+          <span>
+            {{ followHint }}
+            <template v-if="stepsAvailable && walkWithSteps">
+              Walking moves your marker; if it drifts, use "Move me".
+            </template>
+          </span>
+          <button class="dismiss" aria-label="Hide this tip" @click="closeFollowTip">×</button>
+        </p>
+        <!-- With the tip open the status would repeat it. -->
+        <span class="follow-status">{{
+          followTipOpen && !correctedBy && deviceHeading.status.value !== 'starting'
+            ? 'Walk mode'
+            : followStatus
+        }}</span>
+        <button
+          v-if="deviceHeading.status.value === 'active' && correctedBy"
+          title="Back to the direction of the compass"
+          @click="compassCorrection.reset"
+        >
+          Undo
+        </button>
+        <button
+          v-if="!followTipOpen"
+          class="help"
+          aria-label="How walk mode works"
+          title="How walk mode works"
+          @click="followTipOpen = true"
+        >
+          ?
+        </button>
+        <label v-if="stepsAvailable" class="steps-toggle" title="Move the marker when you walk"
+          ><input v-model="walkWithSteps" type="checkbox" /> Steps</label
+        >
+        <button title="Set your position anew; walk mode goes on from there" @click="startPlacing">
+          Move me
+        </button>
+      </template>
+      <template v-else>
+        <span class="follow-status">Walk mode is still on</span>
+        <button @click="startFollowing">Back to me</button>
+      </template>
+      <button @click="stopWalking">Exit</button>
     </div>
     <div v-if="model?.source.kind === 'osm'" class="attribution">
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">{{
@@ -2527,6 +2582,12 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Beside the buttons there is no room for it on a phone. */
+@media (max-width: 700px) {
+  .follow-status {
+    flex-basis: 100%;
+  }
 }
 .steps-toggle {
   display: flex;
