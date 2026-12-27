@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IconExpand from '~icons/lucide/chevron-down';
 import { useIntervalFn } from '@vueuse/core';
 import type { SafetyCodeCheck } from '@event-map/crypto';
 import { avatarSymbol, type FriendEntry, type FriendStatus } from '@event-map/identity';
@@ -23,6 +24,28 @@ const views = computed(() => new Map(props.friends.map((f) => [f.profile.id, f])
 const viewOf = (entry: FriendEntry) =>
   entry.status === 'verified' ? (views.value.get(entry.identityId) ?? null) : null;
 const open = ref<string | null>(null);
+
+/** Who needs this user first, then who is on the map now, then who was. */
+function rank(entry: FriendEntry): number {
+  if (entry.status === 'ended' || entry.status === 'revoked') return 4;
+  if (entry.status !== 'verified') return 0;
+  return { live: 1, 'last-known': 2, hidden: 3 }[viewOf(entry)?.status ?? 'hidden'];
+}
+const ranks = computed(
+  () => new Map(friendships.entries.value.map((entry) => [entry.identityId, rank(entry)])),
+);
+/** The ranks as they were when details were opened: rows do not move under a finger then. */
+const heldRanks = shallowRef<Map<string, number> | null>(null);
+watch(open, (id) => (heldRanks.value = id ? (heldRanks.value ?? ranks.value) : null));
+/** Friends of one rank stay in the order of the entries, by name. */
+const sorted = computed(() => {
+  const by = heldRanks.value ?? ranks.value;
+  const at = (entry: FriendEntry) => by.get(entry.identityId) ?? 0;
+  return [...friendships.entries.value].sort((a, b) => at(a) - at(b));
+});
+/** What stands in a friend's circle: their symbol, or the first letter of their name. */
+const face = (entry: FriendEntry) =>
+  avatarSymbol(entry.avatar) || ([...entry.name][0] ?? '').toUpperCase();
 const details = shallowRef<{
   fingerprint: string;
   safetyNumber: string[];
@@ -141,25 +164,29 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
 <template>
   <section v-if="friendships.entries.value.length" class="connected" aria-label="Connected friends">
     <ul ref="list">
-      <li v-for="entry in friendships.entries.value" :key="entry.identityId">
+      <li v-for="entry in sorted" :key="entry.identityId">
         <button class="row" :aria-expanded="open === entry.identityId" @click="toggle(entry)">
-          <span class="name">
-            <i
-              v-if="viewOf(entry)"
-              class="swatch"
-              :style="{ background: hexColor(viewOf(entry)!.profile.color) }"
-            /><span v-if="avatarSymbol(entry.avatar)" class="avatar" aria-hidden="true">{{
-              avatarSymbol(entry.avatar)
-            }}</span
-            ><bdi>{{ entry.name }}</bdi>
-            <span v-if="entry.sharedName" class="warn" title="Another friend has this name too"
-              >⚠</span
-            >
+          <!-- In the colour of their marker on the map. -->
+          <span
+            class="face"
+            :class="viewOf(entry)?.status"
+            :style="viewOf(entry) ? { '--face': hexColor(viewOf(entry)!.profile.color) } : {}"
+            aria-hidden="true"
+            >{{ face(entry) }}</span
+          >
+          <span class="text">
+            <span class="name">
+              <bdi>{{ entry.name }}</bdi>
+              <span v-if="entry.sharedName" class="warn" title="Another friend has this name too"
+                >⚠</span
+              >
+            </span>
+            <span v-if="viewOf(entry)" class="status" :class="viewOf(entry)!.status">
+              {{ friendStatusText(viewOf(entry)!, { levelName, time }) }}
+            </span>
+            <span v-else class="status" :class="entry.status">{{ labels[entry.status] }}</span>
           </span>
-          <span v-if="viewOf(entry)" class="status where" :class="viewOf(entry)!.status">
-            {{ friendStatusText(viewOf(entry)!, { levelName, time }) }}
-          </span>
-          <span v-else class="status" :class="entry.status">{{ labels[entry.status] }}</span>
+          <IconExpand class="chevron" aria-hidden="true" />
         </button>
         <div v-if="open === entry.identityId" class="details">
           <p v-if="entry.displayName && entry.displayName !== entry.name" class="muted">
@@ -184,16 +211,13 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             it, or the development server restarted. Invite them again.
           </p>
           <template v-else-if="details">
-            <template v-if="entry.status === 'verified'">
-              <p class="ok">✓ Verified: you both compared your keys.</p>
-              <button
-                v-if="viewOf(entry)?.position && viewOf(entry)?.status !== 'hidden'"
-                class="ui-button"
-                @click="$emit('select', entry.identityId)"
-              >
-                Show on map
-              </button>
-            </template>
+            <button
+              v-if="viewOf(entry)?.position && viewOf(entry)?.status !== 'hidden'"
+              class="ui-button primary"
+              @click="$emit('select', entry.identityId)"
+            >
+              Show on map
+            </button>
             <template
               v-if="entry.status === 'unverified' || entry.status === 'awaiting-their-check'"
             >
@@ -250,8 +274,6 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
                 </button>
               </details>
             </template>
-            <p class="muted small">Their key fingerprint</p>
-            <p class="fingerprint">{{ details.fingerprint }}</p>
           </template>
           <fieldset
             v-if="
@@ -306,6 +328,13 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
               Saved on this device. The server could not be reached; it is updated when it can be.
             </p>
           </fieldset>
+          <div v-if="details && !['revoked', 'key-changed', 'ended'].includes(entry.status)">
+            <p v-if="entry.status === 'verified'" class="ok">
+              ✓ Verified: you both compared your keys.
+            </p>
+            <p class="muted small">Their key fingerprint</p>
+            <p class="fingerprint">{{ details.fingerprint }}</p>
+          </div>
           <p
             v-if="!['verified', 'key-changed', 'revoked'].includes(entry.status)"
             class="muted small"
@@ -322,7 +351,12 @@ watch(awaiting, (waiting) => (waiting ? resume() : pause()), { immediate: true }
             <button
               class="ui-button danger"
               :disabled="busy"
-              @click="act(() => friendships.remove(entry))"
+              @click="
+                act(async () => {
+                  await friendships.remove(entry);
+                  open = null;
+                })
+              "
             >
               Remove
             </button>
@@ -344,17 +378,23 @@ ul {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.35rem;
+}
+/* A card per friend, so that it looks like something to tap; its details open inside it. */
+.connected > ul > li {
+  border: 1px solid var(--tint-2);
+  border-radius: calc(6px * var(--rounding));
+  background: var(--tint-1);
+  /* Scrolled to, it stays clear of the panel's header. */
+  scroll-margin-block: 4rem 0.5rem;
 }
 .row {
   width: 100%;
   display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
-  align-items: baseline;
-  padding: 0.35rem 0.25rem;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.35rem 0.5rem;
   border: 0;
-  border-radius: calc(6px * var(--rounding));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -366,34 +406,56 @@ ul {
     background: var(--tint-1);
   }
 }
-.row[aria-expanded='true'] {
-  background: var(--tint-1);
+.row:active {
+  background: var(--tint-2);
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
 }
 .name {
   font-weight: 600;
   font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.face {
+  --face: var(--tint-5);
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 2.1rem;
+  height: 2.1rem;
+  border: 2px solid var(--face);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--face) 22%, transparent);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1;
+}
+.face.last-known {
+  border-style: dashed;
+}
+.face.hidden {
+  opacity: 0.55;
+}
+.chevron {
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  opacity: 0.7;
+}
+.row[aria-expanded='true'] > .chevron {
+  transform: rotate(180deg);
 }
 .status {
   font-size: var(--text-sm);
   opacity: 0.85;
 }
-.status.verified,
-.status.where.live,
+.status.live,
 .ok {
   color: var(--color-ok);
-}
-.status.where {
-  text-align: right;
-}
-.avatar {
-  margin-right: 0.3rem;
-}
-.swatch {
-  display: inline-block;
-  width: 0.7rem;
-  height: 0.7rem;
-  margin-right: 0.4rem;
-  border-radius: 50%;
 }
 .status.unverified,
 .status.awaiting-their-check,
@@ -410,7 +472,7 @@ ul {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  padding: 0.45rem 0.25rem 0.6rem;
+  padding: 0.35rem 0.5rem 0.6rem;
   align-items: flex-start;
 }
 p {

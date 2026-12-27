@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import IconNext from '~icons/lucide/chevron-right';
+import { refDebounced } from '@vueuse/core';
 import type { FeedConnectionState, FriendView } from '@event-map/positioning';
 
 const props = defineProps<{
@@ -16,6 +18,23 @@ const privacy = usePrivacyScreen();
 const identity = useIdentity();
 const hasIdentity = computed(
   () => !['loading', 'creating', 'unsupported', 'none'].includes(identity.state.value),
+);
+/** Also while the app signs in again (back in the foreground), so that nothing jumps. */
+const canAdd = computed(
+  () =>
+    identity.identityId.value !== null &&
+    !['creating', 'unsupported', 'none'].includes(identity.state.value),
+);
+const disconnected = computed(() => props.connection !== null && props.connection !== 'connected');
+/**
+ * Only when it lasts: back in the foreground the app always connects anew, and a line that
+ * comes and goes above the list would move the friends just as one is tapped.
+ */
+const lastingly = refDebounced(disconnected, 2000);
+/** No position goes out: also without a connection at all, as when signing in failed. */
+const paused = refDebounced(
+  computed(() => props.connection !== 'connected'),
+  2000,
 );
 const simulated = __SIMULATOR__;
 const revoking = ref(false);
@@ -36,13 +55,22 @@ const sorted = computed(() =>
     <header>
       <strong>Friends</strong>
       <span class="muted">{{ friends.filter((f) => f.status === 'live').length }} live</span>
+      <button
+        v-if="canAdd"
+        class="ui-button primary add"
+        :disabled="identity.state.value !== 'signed-in'"
+        @click="$emit('addFriend')"
+      >
+        Add a friend
+      </button>
       <button class="close" aria-label="Close friends" @click="$emit('close')">×</button>
     </header>
-    <IdentitySection :confirm-at-once="createIdentity" @add-friend="$emit('addFriend')" />
-    <p v-if="connection && connection !== 'connected'" class="warn" role="status">
+    <IdentitySection :confirm-at-once="createIdentity" />
+    <p v-if="disconnected && lastingly" class="warn" role="status">
       {{ connection === 'offline' ? 'This device is offline.' : 'Reconnecting to the server…' }}
       Positions are not updated meanwhile; they turn into last known positions.
     </p>
+    <SharingSection :paused="paused && connection !== 'connected'" />
     <!-- One list: the friends connected by invitation, then those with a position on the map. -->
     <div v-if="friends.length || connected.length" class="people">
       <ConnectedFriends
@@ -78,11 +106,14 @@ const sorted = computed(() =>
         In development, the simulator adds simulated friends.</template
       >
     </p>
-    <SharingSection />
     <ProfileSection />
     <IdentityDetails />
-    <button class="privacy" @click="privacy.show">What the server and friends can see</button>
-    <button class="privacy" @click="revoking = true">Lost a phone? Revoke its identity</button>
+    <button class="more" @click="privacy.show">
+      What the server and friends can see <IconNext aria-hidden="true" />
+    </button>
+    <button class="more" @click="revoking = true">
+      Lost a phone? Revoke its identity <IconNext aria-hidden="true" />
+    </button>
     <Teleport to="body">
       <RevokeDialog v-if="revoking" @close="revoking = false" />
     </Teleport>
@@ -99,32 +130,33 @@ const sorted = computed(() =>
   overflow-y: auto;
 }
 /*
- * Only the friend list shrinks and scrolls; on a short screen (a phone held sideways) the
- * whole panel scrolls once the list is down to a few rows. With a friend's details open (the
- * safety number, the sharing settings) the list keeps its height and the panel scrolls: a
- * safety number is not compared through a slit.
+ * The panel scrolls as a whole under its header: a list that scrolls by itself between the
+ * other sections is down to two or three rows on a phone.
  */
 .friends > * {
   flex-shrink: 0;
 }
-.friends > .people {
-  flex-shrink: 1;
-  min-height: 2.2rem;
-  overflow-y: auto;
-}
-.friends > .people:has(li:nth-child(3)) {
-  min-height: 7rem;
-}
-.friends > .people:has(.details) {
-  flex-shrink: 0;
-}
 header {
+  /* At the very top, over the panel's padding: nothing shows above it while scrolling. */
+  position: sticky;
+  top: -0.5rem;
+  z-index: 1;
   display: flex;
   gap: 0.5rem;
-  align-items: baseline;
+  align-items: center;
+  margin: -0.5rem -0.75rem 0;
+  padding: 0.5rem 0.75rem 0.4rem;
+  background: var(--color-surface);
+}
+header .muted {
+  flex: 1;
+  white-space: nowrap;
+}
+.add {
+  font-size: var(--text-md);
+  white-space: nowrap;
 }
 .close {
-  margin-left: auto;
   border: 0;
   background: transparent;
   color: inherit;
@@ -138,17 +170,24 @@ header {
 .empty {
   margin: 0;
 }
-.privacy {
-  align-self: flex-start;
+.more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   border: 0;
-  padding: 0;
+  border-top: 1px solid var(--tint-2);
+  padding: 0.4rem 0 0;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  opacity: 0.75;
+  font-size: var(--text-md);
+  text-align: left;
   cursor: pointer;
+}
+.more svg {
+  flex: none;
+  opacity: 0.6;
 }
 .warn {
   margin: 0;

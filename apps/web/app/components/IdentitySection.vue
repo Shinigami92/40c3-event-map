@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /*
  * Creating the anonymous identity (SPEC.md §9): no email, phone, password or name, and no
- * recovery, which the user must confirm before anything is created. With an identity, this is
- * "Add a friend" and, when the server cannot be used, why. The identity itself (fingerprint,
+ * recovery, which the user must confirm before anything is created. With an identity, this
+ * only says why the server cannot be used, when it cannot. The identity itself (fingerprint,
  * deleting) is in `IdentityDetails.vue`, below the friends.
  */
 const identity = useIdentity();
@@ -13,11 +13,17 @@ const props = defineProps<{
   /** The user already asked to create an identity (on the welcome): skip the introduction. */
   confirmAtOnce?: boolean;
 }>();
-const emit = defineEmits<{ addFriend: [] }>();
 const privacy = usePrivacyScreen();
 /** The no-recovery warning, the last step before the identity is created. */
 const confirming = ref(props.confirmAtOnce && !install.iosBrowser.value);
 const acknowledged = ref(false);
+/** Signed in, or signing in again with an identity that is there: nothing to say. */
+const quiet = computed(
+  () =>
+    !identity.offerRevocationCode.value &&
+    (identity.state.value === 'signed-in' ||
+      (identity.state.value === 'loading' && identity.identityId.value !== null)),
+);
 
 function cancel() {
   confirming.value = false;
@@ -33,7 +39,7 @@ async function create() {
 </script>
 
 <template>
-  <section class="identity" aria-label="Your identity">
+  <section v-if="!quiet" class="identity" aria-label="Your identity">
     <template v-if="identity.state.value === 'loading' || identity.state.value === 'creating'">
       <p class="muted">
         {{
@@ -139,13 +145,6 @@ async function create() {
         <span v-else class="warn">● The server did not accept this identity.</span>
         <button @click="identity.retry()">Retry</button>
       </p>
-      <button
-        class="primary"
-        :disabled="identity.state.value !== 'signed-in'"
-        @click="emit('addFriend')"
-      >
-        Add a friend
-      </button>
     </template>
   </section>
 </template>
@@ -158,8 +157,6 @@ async function create() {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--tint-2);
   font-size: var(--text-md);
 }
 p {
