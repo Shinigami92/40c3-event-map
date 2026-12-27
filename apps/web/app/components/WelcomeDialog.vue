@@ -210,7 +210,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             <template v-else>
               <IconShield class="hero" aria-hidden="true" />
               <strong id="welcome-title" class="title">Friends, privately</strong>
-              <p>Add friends in person with a code. Seeing each other on the map comes later.</p>
+              <p>
+                Add friends in person with a code. You see each other on the map while you both
+                share.
+              </p>
               <template v-if="identity.state.value === 'none'">
                 <template v-if="install.iosBrowser.value">
                   <p class="muted">
@@ -224,7 +227,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
                   </button>
                 </div>
               </template>
-              <p class="muted">Your position stays on this device. No analytics, no trackers.</p>
+              <p class="muted">
+                Your position goes only to friends you verified, encrypted for each of them. No
+                analytics, no trackers.
+              </p>
               <button class="link" @click="privacy.show">What the server and friends see</button>
             </template>
           </div>
