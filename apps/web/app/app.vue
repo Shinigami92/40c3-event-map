@@ -71,6 +71,12 @@ import type { TourStep } from './components/GuidedTour.vue';
 // with NUXT_PUBLIC_EVENT_ID (default: the 39C3 development fixture).
 const EVENT_ID = String(useRuntimeConfig().public.eventId);
 if (!/^[a-z0-9-]+$/.test(EVENT_ID)) throw new Error(`invalid event id: ${EVENT_ID}`);
+/** The end of the event's last day, from `events/<id>/event.json`. */
+const EVENT_END = zonedTime(
+  useRuntimeConfig().public.eventEndsAt,
+  '23:59',
+  useRuntimeConfig().public.eventTimeZone,
+);
 const VENUE_URL = `/generated/venue-${EVENT_ID}.json`;
 const SCHEDULE_URL = `/generated/schedule-${EVENT_ID}.json`;
 
@@ -458,9 +464,11 @@ useLocationFeed({
   friends,
   model,
   position: own.position,
+  // Known without the schedule: while that is still loading (or missing), a position sent
+  // without an end would delete the last known position the server holds.
   eventEnd: () => {
     const end = Date.parse(schedule.value?.days.at(-1)?.end ?? '');
-    return Number.isNaN(end) ? null : end;
+    return Number.isNaN(end) ? EVENT_END : end;
   },
 });
 const friendsPanelOpen = ref(false);

@@ -1,4 +1,11 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { readFileSync } from 'node:fs';
+
+/** The event this build is for, and when it ends (`events/<id>/event.json`). */
+const eventId = process.env['NUXT_PUBLIC_EVENT_ID'] ?? '39c3';
+const event = JSON.parse(
+  readFileSync(new URL(`../../events/${eventId}/event.json`, import.meta.url), 'utf8'),
+) as { endsAt: string; timeZone: string };
 
 /**
  * The development simulator (SPEC.md §8.6) is part of `nuxt dev` and, for testing a static
@@ -41,7 +48,12 @@ export default defineNuxtConfig({
   // where the source code of this build is (AGPL section 13; `NUXT_PUBLIC_SOURCE_URL` for a
   // changed version). Both are fixed at build time: the app is static.
   runtimeConfig: {
-    public: { eventId: '39c3', sourceUrl: 'https://github.com/Shinigami92/40c3-event-map' },
+    public: {
+      eventId,
+      eventEndsAt: event.endsAt,
+      eventTimeZone: event.timeZone,
+      sourceUrl: 'https://github.com/Shinigami92/40c3-event-map',
+    },
   },
   app: {
     head: {
