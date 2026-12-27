@@ -366,3 +366,29 @@ describe('clearPockets', () => {
     expect(findRoute(grid, from, to, { stepFree: true }).ok).toBe(false);
   });
 });
+
+describe('a mezzanine between two floors', () => {
+  // As at 40C3: "Level 0 → 1" passes the level "Z", which is a floor of its own elsewhere.
+  const withMezzanine = (): VenueModel => {
+    const base = model();
+    return {
+      ...base,
+      levels: [...base.levels, level('Z', 0.9)],
+      floors: [
+        ...base.floors,
+        { id: 'fz', levelId: 'Z', polygon: rect(0, 0, 40, 20), synthetic: true },
+      ],
+    };
+  };
+
+  it('does not take the stairs that pass it', () => {
+    const nav = buildNavGrid(withMezzanine());
+    expect(nav.portals).toHaveLength(1);
+    const result = findRoute(
+      nav,
+      { levelId: 'L0', point: [5, 5] },
+      { levelId: 'L1', point: [5, 5] },
+    );
+    expect(result.ok && result.route.transitions.map((t) => t.toLevelId)).toEqual(['L1']);
+  });
+});

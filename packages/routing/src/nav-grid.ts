@@ -364,7 +364,11 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
     const lowerIndex = floorIndex.get(intermediate.onTopOf);
     if (lowerIndex === undefined) continue;
     const lowerLevel = floors[lowerIndex]!;
-    const upperLevel = floors[lowerIndex + 1];
+    // The first floor above the stairs, not above the floor they start on: "Level 0 → 1" of
+    // 40C3 passes the mezzanine "Z" (3.5 m) that lies between the two.
+    const upperLevel = floors
+      .slice(lowerIndex + 1)
+      .find((floor) => floor.baseAltitude > intermediate.baseAltitude);
     const lower = gridOf.get(lowerLevel.id);
     const upper = upperLevel && gridOf.get(upperLevel.id);
     if (!lower || !upper || !upperLevel) continue;
