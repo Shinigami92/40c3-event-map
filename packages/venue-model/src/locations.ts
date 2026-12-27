@@ -101,6 +101,15 @@ function ringArea(ring: readonly Point2D[]): number {
   return Math.abs(sum) / 2;
 }
 
+/**
+ * How far a place reaches from its anchor, in metres: the distance to its farthest corner.
+ * Undefined for places without an outline.
+ */
+export function anchorRadius({ point, polygon }: LocationAnchor): number | undefined {
+  if (!polygon) return undefined;
+  return Math.max(...polygon[0]!.map(([x, y]) => Math.hypot(x - point[0], y - point[1])));
+}
+
 function boundsCenter(points: readonly Point2D[]): Point2D {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -202,15 +211,9 @@ export function searchLocations(model: VenueModel, query: string, limit = 30): L
   const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return [];
   const phrase = terms.join(' ');
-  const candidates: (LocationMatch & { groups: readonly string[]; slug: string | undefined })[] = [
-    ...model.spaces.map((l) => ({ kind: 'space' as const, ...named(l) })),
-    ...model.areas.map((l) => ({ kind: 'area' as const, ...named(l) })),
-    ...model.pois.map((l) => ({ kind: 'poi' as const, ...named(l) })),
-  ];
   const seen = new Set<string>();
   const ranked: { match: LocationMatch; rank: number }[] = [];
-  for (const { groups, slug, ...match } of candidates) {
-    if (!match.name) continue;
+  for (const { groups, slug, ...match } of namedLocations(model)) {
     const name = match.name.toLocaleLowerCase();
     const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     let rank: number;
@@ -239,6 +242,48 @@ export function searchLocations(model: VenueModel, query: string, limit = 30): L
     )
     .slice(0, limit)
     .map(({ match }) => match);
+}
+
+/**
+ * Named places by distance from a point on one floor, nearest first; of places at the same
+ * distance (the point is inside them) the smaller comes first. `onFloor` says which levels
+ * belong to the floor.
+ */
+export function nearbyLocations(
+  model: VenueModel,
+  index: LocationIndex,
+  onFloor: (levelId: string) => boolean,
+  point: Point2D,
+  limit = 10,
+): LocationMatch[] {
+  const seen = new Set<string>();
+  const found: { match: LocationMatch; distance: number; radius: number }[] = [];
+  for (const { groups: _, slug: __, ...match } of namedLocations(model)) {
+    if (!onFloor(match.levelId)) continue;
+    const anchor = index.anchor(match.locationId);
+    if (!anchor) continue;
+    const distance = anchor.polygon
+      ? distanceToPolygon(point, anchor.polygon)
+      : Math.hypot(anchor.point[0] - point[0], anchor.point[1] - point[1]);
+    found.push({ match, distance, radius: anchorRadius(anchor) ?? 0 });
+  }
+  return found
+    .sort((a, b) => a.distance - b.distance || a.radius - b.radius)
+    .filter(({ match }) => {
+      const name = match.name.toLocaleLowerCase();
+      return !seen.has(name) && seen.add(name);
+    })
+    .slice(0, limit)
+    .map(({ match }) => match);
+}
+
+/** Every location that can be shown by a name: its own or its first group. */
+function namedLocations(model: VenueModel) {
+  return [
+    ...model.spaces.map((l) => ({ kind: 'space' as const, ...named(l) })),
+    ...model.areas.map((l) => ({ kind: 'area' as const, ...named(l) })),
+    ...model.pois.map((l) => ({ kind: 'poi' as const, ...named(l) })),
+  ].filter((l) => l.name);
 }
 
 function named(location: VenueSpace | VenueArea | VenuePoi) {

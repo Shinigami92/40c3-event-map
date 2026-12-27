@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LocationAgenda, ScheduleEvent } from '@event-map/schedule';
+import IconPin from '~icons/lucide/map-pin';
 
 defineProps<{
   name: string;
@@ -11,17 +12,22 @@ defineProps<{
   now: number;
   format: { range(event: ScheduleEvent): string; day(at: string): string };
   roomName(event: ScheduleEvent): string;
-  /** The location has a place on the map, so a route can lead there. */
-  canRoute: boolean;
+  /** The location has a place on the map: a route can lead there and the user can be there. */
+  onMap: boolean;
 }>();
-defineEmits<{ selectEvent: [event: ScheduleEvent]; route: [] }>();
+defineEmits<{ selectEvent: [event: ScheduleEvent]; route: []; here: [] }>();
 </script>
 
 <template>
   <section class="location">
     <h2>{{ name }}</h2>
     <p class="subtitle">{{ subtitle }}</p>
-    <button v-if="canRoute" class="route-button" @click="$emit('route')">➜ Route here</button>
+    <div v-if="onMap" class="actions">
+      <button class="route" @click="$emit('route')">➜ Route here</button>
+      <button title="Set my position to this place" @click="$emit('here')">
+        <IconPin aria-hidden="true" />I'm here
+      </button>
+    </div>
     <p v-if="groups.length" class="meta">{{ groups.join(', ') }}</p>
     <p v-if="rooms.length" class="meta">Schedule: {{ rooms.join(', ') }}</p>
 
@@ -75,17 +81,30 @@ defineEmits<{ selectEvent: [event: ScheduleEvent]; route: [] }>();
 </template>
 
 <style scoped>
-.route-button {
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin: 0.4rem 0 0.2rem;
-  border: 0;
+}
+.actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--tint-4);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-base);
   border-radius: calc(6px * var(--rounding));
   padding: 0.35rem 0.8rem;
+  cursor: pointer;
+}
+.actions .route {
   background: var(--color-primary);
   color: var(--color-ink);
-  font: inherit;
+  border-color: transparent;
   font-weight: 600;
-  font-size: var(--text-base);
-  cursor: pointer;
 }
 h2 {
   margin: 0 1.5rem 0.1rem 0;

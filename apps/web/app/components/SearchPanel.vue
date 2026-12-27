@@ -17,10 +17,6 @@ const props = defineProps<{
   format: { range(event: ScheduleEvent): string; day(at: string): string };
   levelName: (levelId: string) => string;
   time: (at: number) => string;
-  /** `position`: places only, to say where the user is ("I'm near…"). Default `find`. */
-  purpose?: 'find' | 'position';
-  /** For `position`: whether a place has a spot on the map to stand at. */
-  usable?: (locationId: string) => boolean;
 }>();
 const emit = defineEmits<{
   location: [id: string];
@@ -45,23 +41,18 @@ const expanded = ref<Group | null>(null);
 watch(terms, () => (expanded.value = null));
 const shown = (group: Group) => (expanded.value === group ? MANY : FEW);
 
-const forPosition = computed(() => props.purpose === 'position');
 const friendMatches = computed(() => {
   const words = terms.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length || forPosition.value) return [];
+  if (!words.length) return [];
   return props.friends.filter((friend) => {
     const name = friend.profile.name.toLocaleLowerCase();
     return words.every((word) => name.includes(word));
   });
 });
-const places = computed(() => {
-  const found = searchLocations(props.model, terms.value, MANY);
-  const usable = props.usable;
-  return forPosition.value && usable ? found.filter((p) => usable(p.locationId)) : found;
-});
+const places = computed(() => searchLocations(props.model, terms.value, MANY));
 /** Talks that have not ended first, each part in the order of the schedule. */
 const talks = computed(() => {
-  if (!props.schedule || !terms.value || forPosition.value) return [];
+  if (!props.schedule || !terms.value) return [];
   const found = searchEvents(props.schedule, terms.value, props.roomNames);
   const over = (event: ScheduleEvent) => Date.parse(event.end) <= props.now;
   return [...found.filter((e) => !over(e)), ...found.filter(over)];
@@ -92,25 +83,16 @@ onMounted(() => input.value?.focus());
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        :placeholder="
-          forPosition ? 'Where are you? A room, a hall…' : 'Search places, talks, friends…'
-        "
-        :aria-label="
-          forPosition ? 'Search the place you are at' : 'Search places, talks and friends'
-        "
+        placeholder="Search places, talks, friends…"
+        aria-label="Search places, talks and friends"
         @keydown.enter.prevent="chooseFirst"
         @keydown.esc="emit('close')"
       />
       <button class="close" aria-label="Close search" @click="emit('close')">×</button>
     </div>
     <p v-if="!terms" class="hint">
-      <template v-if="forPosition">
-        Name a room or place you are at or next to. Your position is set there, to about 20 m, only
-        on this device.
-      </template>
-      <template v-else>
-        Find a room, a place, a talk, a speaker or a friend and see it on the map.
-      </template>
+      Find a room, a place, a talk, a speaker or a friend and see it on the map. From there you can
+      start a route or set your position.
     </p>
     <p v-else-if="!total" class="hint" role="status">Nothing found for “{{ terms }}”.</p>
     <div v-else class="results">
@@ -129,7 +111,7 @@ onMounted(() => input.value?.focus());
         </ul>
       </section>
       <section v-if="places.length" aria-label="Places found">
-        <h3>{{ forPosition ? 'I am near' : 'Places' }}</h3>
+        <h3>Places</h3>
         <ul>
           <li v-for="place in places.slice(0, shown('places'))" :key="place.locationId">
             <button class="row" @click="emit('location', place.locationId)">

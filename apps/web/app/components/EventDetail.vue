@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isRunning, webUrl, type ScheduleEvent } from '@event-map/schedule';
+import IconPin from '~icons/lucide/map-pin';
 
 const props = defineProps<{
   event: ScheduleEvent;
@@ -13,7 +14,12 @@ const props = defineProps<{
     durationMinutes(event: ScheduleEvent): number;
   };
 }>();
-defineEmits<{ back: []; showOnMap: [event: ScheduleEvent]; route: [event: ScheduleEvent] }>();
+defineEmits<{
+  back: [];
+  showOnMap: [event: ScheduleEvent];
+  route: [event: ScheduleEvent];
+  here: [event: ScheduleEvent];
+}>();
 
 const running = computed(() => isRunning(props.event, props.now));
 // Checked again here: the schedule comes from outside, and a `javascript:` link would run.
@@ -51,6 +57,9 @@ const link = computed(() => props.event.url && webUrl(props.event.url));
     </dl>
     <div v-if="locationName" class="actions">
       <button class="route" @click="$emit('route', event)">➜ Route here</button>
+      <button title="Set my position to this room" @click="$emit('here', event)">
+        <IconPin aria-hidden="true" />I'm here
+      </button>
       <button @click="$emit('showOnMap', event)">Show on map</button>
     </div>
     <p v-if="event.abstract" class="abstract">{{ event.abstract }}</p>
@@ -117,6 +126,9 @@ a {
   margin: 0 0 0.6rem;
 }
 .actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   border: 1px solid var(--tint-4);
   background: transparent;
   color: inherit;

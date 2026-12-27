@@ -11,12 +11,15 @@ import IconLocate from '~icons/lucide/locate';
 import IconLocateOn from '~icons/lucide/locate-fixed';
 import IconTap from '~icons/lucide/map-pin';
 import IconForget from '~icons/lucide/map-pin-x';
+import IconPlace from '~icons/lucide/map-pinned';
 
 const props = defineProps<{
   position: Position;
   /** Real time, not the simulated event clock. */
   now: number;
   levelName: string;
+  /** The place the user chose as their position, while they are still there. */
+  atName: string | null;
   nearName: string | null;
   /** The last placement missed the known floor outline. */
   offFloor: boolean;
@@ -29,6 +32,7 @@ const props = defineProps<{
 }>();
 defineEmits<{
   move: [];
+  choose: [];
   confirm: [];
   clear: [];
   accuracy: [meters: number];
@@ -37,6 +41,13 @@ defineEmits<{
 }>();
 
 const { Tap } = useTapWord();
+const sharing = useSharing();
+/** Who gets this position. */
+const visibility = computed(() => {
+  const count = sharing.active.value ? sharing.audience.value.length : 0;
+  if (!count) return 'only on this device';
+  return `shared with ${count} ${count === 1 ? 'friend' : 'friends'}`;
+});
 const STEPS = [2, 5, 10, 20, 50];
 const age = computed(() => {
   const minutes = Math.floor(
@@ -65,11 +76,12 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
             : 'set manually'
       }}</span>
       <span v-if="locationUpdates" class="tag live">live</span>
-      {{ position.source === 'steps' ? `set ${age}` : age }} · only on this device
+      {{ position.source === 'steps' ? `set ${age}` : age }} · {{ visibility }}
     </p>
     <div class="facts">
       <p class="where">
-        <strong>{{ levelName }}</strong><template v-if="nearName"> · near {{ nearName }}</template>
+        <strong>{{ levelName }}</strong><template v-if="atName"> · at {{ atName }}</template
+        ><template v-else-if="nearName"> · near {{ nearName }}</template>
       </p>
       <span class="accuracy" role="group" aria-label="Accuracy">
         <button
@@ -100,6 +112,9 @@ const larger = computed(() => STEPS.find((s) => s > props.position.accuracyMeter
     <div class="actions">
       <button class="primary" @click="$emit('move')">
         <IconTap aria-hidden="true" /><span>{{ Tap }} new spot</span>
+      </button>
+      <button @click="$emit('choose')">
+        <IconPlace aria-hidden="true" /><span>Choose a place</span>
       </button>
       <button
         title="The view follows you: it turns with the compass and your steps move your position. The phone asks for access to motion sensors."

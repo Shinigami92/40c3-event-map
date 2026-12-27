@@ -26,10 +26,12 @@ import {
   type ScheduleEvent,
 } from '@event-map/schedule';
 import {
+  anchorRadius,
   buildLocationIndex,
   compassToMapHeading,
   pointInPolygon,
   validateVenueModel,
+  type LocationAnchor,
   type Point2D,
   type VenueModel,
 } from '@event-map/venue-model';
@@ -95,6 +97,8 @@ const selectedLocationId = ref<string | null>(null);
 const selectedEvent = shallowRef<ScheduleEvent | null>(null);
 const schedulePanelOpen = ref(false);
 const searchPanelOpen = ref(false);
+/** The list to choose the own position from ("Choose a place"). */
+const placePanelOpen = ref(false);
 
 const viewer = useTemplateRef<{
   resetView(): void;
@@ -201,7 +205,7 @@ const tourSteps = (narrow: boolean): TourStep[] => [
   {
     target: 'me',
     title: narrow ? 'Me' : 'Set my position',
-    text: `Put yourself on the map: ${tap.value} your spot. Afterwards this shows your floor and takes you back to yourself.`,
+    text: `Put yourself on the map: ${tap.value} your spot or choose the place you are at. Afterwards this shows your floor and takes you back to yourself.`,
   },
   {
     target: 'friends',
@@ -590,7 +594,7 @@ const selectedLocation = computed(() => {
     name: index.displayName(id),
     subtitle: [kind, level?.name].filter(Boolean).join(' · '),
     groups: entry.kind === 'space' ? [] : entry.location.groups,
-    canRoute: !!index.anchor(id),
+    onMap: !!index.anchor(id),
     rooms,
     agenda:
       events.length && schedule.value
@@ -624,6 +628,15 @@ const ownNear = computed(() => {
   const p = own.position.value;
   return p ? nearName(p.levelId, p.point) : null;
 });
+/** The place the user said they are at; it holds until the position moves from there. */
+const chosenPlace = shallowRef<LocationAnchor | null>(null);
+const ownPlaceId = computed(() => {
+  const p = own.position.value;
+  const place = chosenPlace.value;
+  if (!p || !place || p.levelId !== place.levelId) return null;
+  if (p.point[0] !== place.point[0] || p.point[1] !== place.point[1]) return null;
+  return place.locationId;
+});
 const friendNear = computed(() => {
   const p = selectedFriend.value?.position;
   return p ? nearName(p.levelId, p.point) : null;
@@ -631,11 +644,9 @@ const friendNear = computed(() => {
 
 function startPlacing() {
   placing.value = true;
+  placePanelOpen.value = false;
   locationMessage.value = null;
-  selectedEvent.value = null;
-  selectedLocationId.value = null;
-  selectedFriendId.value = null;
-  selfSelected.value = false;
+  closeCard();
 }
 
 function cancelPlacing() {
@@ -666,7 +677,7 @@ function placeOwn(
   point: Point2D,
   onFloor: boolean,
   located?: { accuracyMeters: number },
-  /** For a position that is not a tapped spot ("I'm near…"). */
+  /** For a chosen place instead of a tapped spot. */
   accuracyMeters?: number,
 ) {
   if (located) {
@@ -695,36 +706,52 @@ function placeOwn(
 }
 
 /**
- * "I'm near…": instead of finding the own spot on the map, the user names a place and stands
- * there, approximately. The search lists places only meanwhile; closing it without choosing
- * goes back to tapping.
+ * "Choose a place": instead of finding the own spot on the map, the user picks the place they
+ * are at from a list (`PlacePicker`). A route that waits for the position keeps waiting, also
+ * when they go back to tapping; closing the list drops it.
  */
-const NEAR_ACCURACY_METERS = 20;
-const searchForPosition = ref(false);
-function startNearSearch() {
-  searchForPosition.value = true;
-  // Not `cancelPlacing`: a route that waits for the position keeps waiting.
+function choosePlace() {
   placing.value = false;
   locationMessage.value = null;
+  closeCard();
   closeSidePanels();
-  searchPanelOpen.value = true;
+  placePanelOpen.value = true;
 }
-watch(searchPanelOpen, (open) => {
-  if (open || !searchForPosition.value) return;
-  searchForPosition.value = false;
-  startPlacing();
+watch(placePanelOpen, (open) => {
+  if (!open && !placing.value) pendingRouteTarget.value = null;
 });
-async function placeNear(locationId: string) {
+
+/** Metres. A place is a rough position: at least this, also beside a small table. */
+const PLACE_ACCURACY = { min: 10, unknownRoom: 20 };
+function placeAccuracy(anchor: LocationAnchor): number {
+  const radius = anchorRadius(anchor);
+  if (radius !== undefined) return Math.max(PLACE_ACCURACY.min, radius);
+  const kind = locations.value?.get(anchor.locationId)?.kind;
+  return kind === 'space' ? PLACE_ACCURACY.unknownRoom : PLACE_ACCURACY.min;
+}
+
+/** "I'm here" on a place or a talk, or a place chosen in the list: the user is there. */
+async function placeAt(locationId: string) {
   const anchor = locations.value?.anchor(locationId);
   if (!anchor) return;
-  searchForPosition.value = false;
-  searchPanelOpen.value = false;
+  closeCard();
+  placePanelOpen.value = false;
   const routing = pendingRouteTarget.value !== null;
-  levelId.value = floorOf.value.get(anchor.levelId) ?? anchor.levelId;
-  placeOwn(anchor.levelId, anchor.point, true, undefined, NEAR_ACCURACY_METERS);
+  chosenPlace.value = anchor;
+  placeOwn(anchor.levelId, anchor.point, true, undefined, placeAccuracy(anchor));
   if (routing) return; // The route shows its start itself.
+  if (following.value) {
+    // Walk mode goes on from the corrected position; the card would cover its bar.
+    selfSelected.value = false;
+    return;
+  }
+  levelId.value = floorIdOf(anchor.levelId);
   await nextTick();
   viewer.value?.focusOn(anchor.levelId, anchor.point);
+}
+function placeAtEvent(event: ScheduleEvent) {
+  const location = schedule.value?.roomLocations[event.roomGuid];
+  if (location) void placeAt(location.locationId);
 }
 
 /** Sets the own position from the device's location, on the floor shown; true when it did. */
@@ -952,6 +979,7 @@ async function goToStep(step: RouteStep) {
 async function showSelf() {
   const p = own.position.value;
   if (!p) return startPlacing();
+  placePanelOpen.value = false;
   selectedEvent.value = null;
   selectedLocationId.value = null;
   selectedFriendId.value = null;
@@ -1015,6 +1043,7 @@ async function showFriend(id: string) {
 /** The side panels share the column, so only one is open at a time. */
 const sidePanels = {
   search: searchPanelOpen,
+  place: placePanelOpen,
   schedule: schedulePanelOpen,
   friends: friendsPanelOpen,
   simulator: simPanelOpen,
@@ -1045,7 +1074,11 @@ const cardOpen = computed(
       (selfSelected.value && own.position.value)
     ),
 );
-watch(cardOpen, () => (levelsOpenOverCard.value = false));
+watch(cardOpen, (open) => {
+  levelsOpenOverCard.value = false;
+  // Something chosen in a list beside the placing bar: its card takes the bar's place.
+  if (open && placing.value) cancelPlacing();
+});
 watch(friendsPanelOpen, (open) => {
   if (!open) createIdentityAsked.value = false;
 });
@@ -1077,7 +1110,13 @@ const highlightedLocationId = computed(() => {
 });
 watch(cardOpen, (open) => {
   if (!open || !panelAndCardOverlap()) return;
-  for (const panel of [schedulePanelOpen, friendsPanelOpen, simPanelOpen, fieldPanelOpen]) {
+  for (const panel of [
+    placePanelOpen,
+    schedulePanelOpen,
+    friendsPanelOpen,
+    simPanelOpen,
+    fieldPanelOpen,
+  ]) {
     panel.value = false;
   }
 });
@@ -1399,7 +1438,11 @@ onMounted(async () => {
               v-if="model"
               class="chip tool own"
               data-tour="me"
-              :class="{ set: own.position.value, outdated: ownOutdated, active: placing }"
+              :class="{
+                set: own.position.value,
+                outdated: ownOutdated,
+                active: placing || placePanelOpen,
+              }"
               :title="own.position.value ? 'Show my position' : 'Set my position on the map'"
               @click="own.position.value ? showSelf() : startPlacing()"
             >
@@ -1528,12 +1571,25 @@ onMounted(async () => {
         :format="format"
         :level-name="levelName"
         :time="friendTime"
-        :purpose="searchForPosition ? 'position' : 'find'"
-        :usable="(id: string) => !!locations?.anchor(id)"
-        @location="searchForPosition ? placeNear($event) : openLocation($event)"
+        @location="openLocation"
         @event="openEvent($event, true)"
         @friend="showFriend"
         @close="searchPanelOpen = false"
+      />
+      <PlacePicker
+        v-if="model && locations && placePanelOpen"
+        class="panel side"
+        :model="model"
+        :locations="locations"
+        :floor-id="levelId"
+        :floor-id-of="floorIdOf"
+        :origin="own.position.value"
+        :current-place="ownPlaceId"
+        :level-name="levelName"
+        :routing="pendingRouteTarget !== null"
+        @choose="placeAt"
+        @tap="startPlacing"
+        @close="placePanelOpen = false"
       />
       <FriendsPanel
         v-if="friendsPanelOpen"
@@ -1709,6 +1765,14 @@ onMounted(async () => {
       </span>
       <span class="banner-actions">
         <button
+          v-if="!movingSimName"
+          class="primary"
+          title="Choose the room or place you are at from a list, instead of finding your spot on the map."
+          @click="choosePlace"
+        >
+          Choose a place
+        </button>
+        <button
           v-if="deviceLocation.available.value && !movingSimName"
           :disabled="deviceLocation.locating.value"
           title="Asks your phone where it is, once. Indoors this is often too imprecise."
@@ -1721,13 +1785,6 @@ onMounted(async () => {
                 ? 'Locating…'
                 : `Locating… ±${deviceLocation.bestAccuracy.value} m`
           }}
-        </button>
-        <button
-          v-if="!movingSimName"
-          title="Choose a room or place you are at, instead of finding your spot on the map."
-          @click="startNearSearch"
-        >
-          I'm near…
         </button>
         <button @click="cancelPlacing">Cancel</button>
       </span>
@@ -1750,6 +1807,7 @@ onMounted(async () => {
         @back="selectedEvent = null"
         @show-on-map="showOnMap"
         @route="routeToEvent"
+        @here="placeAtEvent"
       />
       <LocationCard
         v-else-if="selectedLocation"
@@ -1759,6 +1817,7 @@ onMounted(async () => {
         :room-name="(event: ScheduleEvent) => roomNames.get(event.roomGuid) ?? ''"
         @select-event="openEvent($event)"
         @route="selectedLocationId && startRoute({ kind: 'location', id: selectedLocationId })"
+        @here="selectedLocationId && placeAt(selectedLocationId)"
       />
       <FriendCard
         v-else-if="selectedFriend"
@@ -1774,9 +1833,11 @@ onMounted(async () => {
         :position="own.position.value"
         :now="realNow"
         :level-name="levelName(own.position.value.levelId)"
+        :at-name="ownPlaceId && (locations?.displayName(ownPlaceId) ?? null)"
         :near-name="ownNear"
         :off-floor="placedOffFloor"
         @move="startPlacing"
+        @choose="choosePlace"
         @confirm="confirmOwn"
         @clear="removeOwnPosition"
         @accuracy="own.setAccuracy"
@@ -2434,6 +2495,7 @@ body,
 .floor-change span {
   flex: 1;
 }
+.banner .banner-actions .primary,
 .banner .floor-change .yes {
   background: var(--color-primary);
   border-color: var(--color-primary);

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  anchorRadius,
   buildLocationIndex,
   distanceToPolygon,
+  nearbyLocations,
   pointInPolygon,
   ringCentroid,
   searchLocations,
@@ -56,6 +58,62 @@ const model: VenueModel = {
   labels: [],
   aliases: { 'hub-uuid': 'p1' },
 };
+
+describe('nearbyLocations', () => {
+  const square = (x: number, y: number, size: number): [number, number][][] => [
+    [
+      [x, y],
+      [x + size, y],
+      [x + size, y + size],
+      [x, y + size],
+    ],
+  ];
+  const venue: VenueModel = {
+    ...model,
+    spaces: [
+      { id: 'hall', levelId: 'L0', outside: false, name: 'Hall', polygon: square(0, 0, 100) },
+      { id: 'up', levelId: 'L1', outside: false, name: 'Upstairs', polygon: square(0, 0, 100) },
+      { id: 'nowhere', levelId: 'L0', outside: false, name: 'Nowhere' },
+    ],
+    areas: [
+      { id: 'near', levelId: 'L0', groups: [], name: 'Near', polygon: square(10, 10, 5) },
+      { id: 'far', levelId: 'L0', groups: [], name: 'Far', polygon: square(60, 60, 5) },
+      { id: 'nameless', levelId: 'L0', groups: [], polygon: square(12, 12, 1) },
+    ],
+    pois: [
+      { id: 'desk', levelId: 'L0', groups: ['Desk'], position: [20, 12] },
+      { id: 'desk-2', levelId: 'L0', groups: ['Desk'], position: [40, 12] },
+    ],
+  };
+  const near = (limit?: number) =>
+    nearbyLocations(
+      venue,
+      buildLocationIndex(venue),
+      (levelId) => levelId === 'L0',
+      [12, 12],
+      limit,
+    ).map((l) => l.locationId);
+
+  it('lists named places on the floor, nearest first and the smaller of two around the point', () => {
+    expect(near()).toEqual(['near', 'hall', 'desk', 'far']);
+  });
+
+  it('keeps to the limit', () => {
+    expect(near(2)).toEqual(['near', 'hall']);
+  });
+});
+
+describe('anchorRadius', () => {
+  const index = buildLocationIndex(model);
+
+  it('is the distance to the farthest corner', () => {
+    expect(anchorRadius(index.anchor('a1')!)).toBeCloseTo(Math.hypot(5, 5));
+  });
+
+  it('is unknown without an outline', () => {
+    expect(anchorRadius(index.anchor('p1')!)).toBeUndefined();
+  });
+});
 
 describe('buildLocationIndex', () => {
   const index = buildLocationIndex(model);

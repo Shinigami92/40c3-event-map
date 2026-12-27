@@ -189,7 +189,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <strong id="welcome-title" class="title">Where you are</strong>
               <p v-if="canLocate">
                 Your phone can put you on the map and keep you there while the app is open. Indoors
-                it is often too imprecise: then {{ tap }} your spot instead.
+                it is often too imprecise: then {{ tap }} your spot or choose the place you are at.
               </p>
               <p v-else>{{ Tap }} your spot on the map; later, <strong>Me</strong> moves it.</p>
               <div class="choices">
