@@ -27,6 +27,13 @@ export interface LevelGrid {
   walkable: Uint8Array;
   /** Like `walkable`, but steps on this floor (stair lines) block the way. */
   stepFree: Uint8Array;
+  /**
+   * Where a counted step may lead (`constrainStep`): the floor without what is taller than
+   * `lowObstacleHeight`, tall lines and holes. Tables and columns do not block here: they
+   * are smaller than the error of the position, so a user who seems to walk into one is in
+   * the aisle next to it.
+   */
+  passable: Uint8Array;
   /** Index of this level's first cell in the combined node space. */
   offset: number;
 }
@@ -90,6 +97,8 @@ export interface NavGridOptions {
   walkingSpeed?: number;
   /** Closed-off floor smaller than this is left out (square metres), see `clearPockets`. */
   minPocketArea?: number;
+  /** Obstacles up to this height do not stop counted steps (metres), see `passable`. */
+  lowObstacleHeight?: number;
 }
 
 const DEFAULTS: Required<NavGridOptions> = {
@@ -102,6 +111,7 @@ const DEFAULTS: Required<NavGridOptions> = {
   elevatorSecondsPerMeter: 1.5,
   walkingSpeed: 1.2,
   minPocketArea: 25,
+  lowObstacleHeight: 1.3,
 };
 
 /**
@@ -324,19 +334,25 @@ export function buildNavGrid(model: VenueModel, options: NavGridOptions = {}): N
       height,
       walkable: new Uint8Array(width * height),
       stepFree: new Uint8Array(0),
+      passable: new Uint8Array(0),
       offset,
     };
     for (const polygon of floorPolygons) rasterizePolygon(grid, cs, polygon, 1);
-    for (const item of [
-      ...on(model.obstacles, level.id),
-      ...on(model.columns, level.id),
-      ...on(model.holes, level.id),
-    ]) {
+    const isLow = (item: { height: number }) => item.height <= o.lowObstacleHeight;
+    const obstacles = on(model.obstacles, level.id);
+    const lines = on(model.lineObstacles, level.id);
+    // First what also stops counted steps (`passable`), then the rest.
+    for (const item of [...obstacles.filter((i) => !isLow(i)), ...on(model.holes, level.id)]) {
       rasterizePolygon(grid, cs, item.polygon, 0);
     }
-    for (const item of on(model.lineObstacles, level.id)) {
+    for (const item of lines.filter((i) => !isLow(i))) {
       rasterizeLine(grid, cs, item.line, item.width);
     }
+    grid.passable = new Uint8Array(grid.walkable);
+    for (const item of [...obstacles.filter(isLow), ...on(model.columns, level.id)]) {
+      rasterizePolygon(grid, cs, item.polygon, 0);
+    }
+    for (const item of lines.filter(isLow)) rasterizeLine(grid, cs, item.line, item.width);
     const walkable = grid.walkable;
     grid.walkable = new Uint8Array(walkable);
     for (const stair of on(model.stairs, level.id)) {

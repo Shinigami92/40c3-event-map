@@ -44,7 +44,7 @@ import {
 import {
   buildLandmarks,
   buildNavGrid,
-  constrainStep,
+  StepWalker,
   findRoute,
   type NavGrid,
   type RouteResult,
@@ -297,6 +297,7 @@ watch(viewHeading, (heading) => viewer.value?.setHeading(heading));
  */
 const walkWithSteps = ref(true);
 const STEP_DRIFT = 0.1;
+const stepWalker = new StepWalker();
 const stepTracking = useStepTracking(onStep);
 
 function onStep(step: Step) {
@@ -305,15 +306,12 @@ function onStep(step: Step) {
   const venue = model.value;
   if (!following.value || !walkWithSteps.value || !position || heading === null || !venue) return;
   const rad = (heading * Math.PI) / 180;
-  const to: Point2D = [
-    position.point[0] + Math.sin(rad) * step.lengthMeters,
-    position.point[1] + Math.cos(rad) * step.lengthMeters,
-  ];
-  const point = constrainStep(
+  const delta: Point2D = [Math.sin(rad) * step.lengthMeters, Math.cos(rad) * step.lengthMeters];
+  const point = stepWalker.step(
     navigationGrid(venue),
     floorIdOf(position.levelId),
     position.point,
-    to,
+    delta,
   );
   own.walk(point, position.accuracyMeters + STEP_DRIFT * step.lengthMeters);
 }
