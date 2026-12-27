@@ -104,8 +104,8 @@ const PLATE = 0.06;
 type SidePoint = [along: number, z: number];
 
 /**
- * An escalator or a straight staircase between two floors: the steps with the body under them,
- * and the handrails (between the lanes too, where escalators lie side by side).
+ * An escalator or a straight flight of stairs: the steps with the body under them, the landing
+ * if it has one, and the handrails (between the lanes too, where escalators lie side by side).
  */
 export function flightGeometry(flight: VenueFlight): {
   body: BufferGeometry;
@@ -133,9 +133,12 @@ export function flightGeometry(flight: VenueFlight): {
 
   const lanes =
     flight.kind === 'escalator' ? Math.max(1, Math.round(width / ESCALATOR.laneWidth)) : 1;
+  const { landing } = flight;
+  const steps = slab([...surface, ...underside], 0, width);
+  const platform = landing && extrudedPolygon(landing, top + PLATE - STAIRS.depth, STAIRS.depth);
   const rail = [...line, ...line.map(([s, z]): SidePoint => [s, z + HANDRAIL.height]).reverse()];
   return {
-    body: slab([...surface, ...underside], 0, width),
+    body: platform ? mergeAndDispose([steps, platform])! : steps,
     handrails: Array.from({ length: lanes + 1 }, (_, i) =>
       slab(rail, (i / lanes - 0.5) * width, HANDRAIL.width),
     ),

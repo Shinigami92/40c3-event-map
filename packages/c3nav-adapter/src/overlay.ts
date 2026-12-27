@@ -29,6 +29,7 @@ import {
  */
 
 const slug = z.string().min(1);
+const side = z.enum(['north', 'east', 'south', 'west']);
 
 /** `events/<id>/c3nav-overlay.json`: which parts of the two maps are the same place. */
 export const c3navOverlaySchema = z.object({
@@ -52,7 +53,13 @@ export const c3navOverlaySchema = z.object({
    * c3nav ramp (its ID) → where that escalator goes up to, for those the openings in the floor
    * above do not tell (`flights.ts`; the build warns about them).
    */
-  escalatorsUp: z.record(z.string(), z.enum(['north', 'east', 'south', 'west'])).optional(),
+  escalatorsUp: z.record(z.string(), side).optional(),
+  /**
+   * c3nav space (its ID) → how to climb the staircase in it: where the first flight goes up to
+   * and, where a second one comes back beside it, on which side the first one is. For
+   * staircases without an escalator beside them; the build warns about others.
+   */
+  staircases: z.record(z.string(), z.object({ up: side, first: side.optional() })).optional(),
 });
 export type C3navOverlay = z.infer<typeof c3navOverlaySchema>;
 
@@ -398,15 +405,28 @@ export function overlayC3nav(
       });
     });
   }
-  // Escalators and the stairs beside them become slopes. What is left on the levels between
+  // Escalators and staircases become slopes. What is left on the levels between
   // floors keeps an outline to stand on.
+  const spaceOfStair = new Map(
+    raw.stairs.map((stair) => [`c3nav:stair:${stair.id}`, `c3nav:${stair.space}`]),
+  );
   const slopes = buildFlights({
     levels,
     floors,
     holes,
     ramps,
-    stairs,
+    stairs: stairs.map((stair) => {
+      const staircase = spaceOfStair.get(stair.id);
+      return staircase ? { ...stair, staircase } : stair;
+    }),
     obstacles,
+    lineObstacles,
+    staircases: Object.fromEntries(
+      Object.entries(overlay.staircases ?? {}).map(([id, { up, first }]) => [
+        `c3nav:${id}`,
+        first ? { up, first } : { up },
+      ]),
+    ),
     up: Object.fromEntries(
       Object.entries(overlay.escalatorsUp ?? {}).map(([id, up]) => [`c3nav:ramp:${id}`, up]),
     ),
@@ -426,7 +446,7 @@ export function overlayC3nav(
       items.filter((item) => item.levelId === levelId);
     const paths = [
       ...on([...areas, ...left(obstacles), ...columns, ...left(ramps)]).map((f) => f.polygon[0]!),
-      ...on([...stairs, ...lineObstacles])
+      ...on([...stairs, ...left(lineObstacles)])
         .filter((f) => !slopes.flightOfStair.has(f.id))
         .map((f) => f.line),
     ];
@@ -510,7 +530,7 @@ export function overlayC3nav(
     spaces: [...baseSpaces, ...spaces],
     areas: [...base.areas, ...areas],
     obstacles: [...base.obstacles, ...left(obstacles)],
-    lineObstacles: [...base.lineObstacles, ...lineObstacles],
+    lineObstacles: [...base.lineObstacles, ...left(lineObstacles)],
     columns: [...base.columns, ...columns],
     holes: [...base.holes, ...openings],
     ramps: [...base.ramps, ...left(ramps)],

@@ -104,8 +104,8 @@ export const stairSchema = z.object({
 export type VenueStair = z.infer<typeof stairSchema>;
 
 /**
- * A straight escalator or staircase between two floors, on the intermediate level between
- * them. For drawing only: routes go by `stairs`.
+ * A straight escalator or flight of stairs between two floors, on the intermediate level
+ * between them. A staircase that turns has two. For drawing only: routes go by `stairs`.
  */
 export const flightSchema = z.object({
   ...onLevel,
@@ -120,6 +120,8 @@ export const flightSchema = z.object({
   top: z.number(),
   /** Stairs: where each step rises, in metres from `from`, going up. */
   steps: z.array(z.number()).optional(),
+  /** Stairs that turn: the landing at the high end, where the next flight begins. */
+  landing: polygonSchema.optional(),
 });
 export type VenueFlight = z.infer<typeof flightSchema>;
 

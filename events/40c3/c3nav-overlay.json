@@ -33,5 +33,10 @@
     { "space": "s:677" },
     { "space": "hb2-hb7" }
   ],
-  "escalatorsUp": { "51": "west" }
+  "escalatorsUp": { "51": "west" },
+  "staircases": {
+    "421": { "up": "north", "first": "west" },
+    "824": { "up": "west", "first": "south" },
+    "1086": { "up": "north", "first": "west" }
+  }
 }

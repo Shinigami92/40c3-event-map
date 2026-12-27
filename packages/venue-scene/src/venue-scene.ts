@@ -415,10 +415,11 @@ export function buildVenueScene(model: VenueModel): VenueScene {
     if (level.kind === 'floor') {
       for (const from of model.levels) {
         const lift = from.baseAltitude - level.baseAltitude;
-        const up = byLevel(model.flights ?? [], from.id).filter(
-          (flight) => Math.abs(flight.top + lift) < 0.05,
-        );
-        if (up.length > 0) addFlights(up, lift, arrivals);
+        // All flights of a level in between lead to the same floor; a first one ends halfway.
+        const up = byLevel(model.flights ?? [], from.id);
+        if (up.some((flight) => Math.abs(flight.top + lift) < 0.05)) {
+          addFlights(up, lift, arrivals);
+        }
       }
     }
 

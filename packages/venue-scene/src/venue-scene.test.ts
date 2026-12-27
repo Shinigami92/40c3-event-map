@@ -145,6 +145,41 @@ describe('buildVenueScene', () => {
     expect(ground!.group.getObjectByName('stairs')).toBeUndefined();
   });
 
+  it('draws both flights of a staircase that turns and its landing, on both floors', () => {
+    const venue = model();
+    const steps = Array.from({ length: 11 }, (_, i) => i * 0.3);
+    const flight = { levelId: 'L01', kind: 'stairs', width: 2, steps } as const;
+    venue.flights = [
+      {
+        ...flight,
+        id: 'one',
+        from: [20, 30],
+        to: [23, 30],
+        bottom: -1,
+        top: 1.5,
+        landing: [
+          [
+            [23, 29],
+            [25, 29],
+            [25, 33.5],
+            [23, 33.5],
+          ],
+        ],
+      },
+      { ...flight, id: 'two', from: [23, 32.5], to: [20, 32.5], bottom: 1.5, top: 4 },
+    ];
+    const scene = buildVenueScene(venue);
+    scene.root.updateMatrixWorld(true);
+    for (const floor of scene.displayLevels) {
+      const mesh = floor.group.getObjectByName('staircases')!;
+      const heightAt = (x: number, y: number) => rayDownAt(x, y).intersectObject(mesh)[0]!.point.y;
+      expect(heightAt(20.1, 30)).toBeLessThan(0.5);
+      expect(heightAt(24, 30)).toBeCloseTo(2.5, 0);
+      expect(heightAt(24, 33)).toBeCloseTo(2.5, 0);
+      expect(heightAt(20.1, 32.5)).toBeGreaterThan(4.5);
+    }
+  });
+
   it('sorts the floors by order, whatever the order of the list', () => {
     const [ground, between, first] = model().levels;
     const grouped = groupDisplayLevels([first!, ground!, between!]);

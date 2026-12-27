@@ -111,6 +111,107 @@ describe('buildFlights', () => {
     expect(flightOfStair.has('elsewhere')).toBe(false);
   });
 
+  describe('staircases on their own', () => {
+    /** Two flights side by side, 10 steps each: y = 10 to 12 and y = 12.5 to 14.5. */
+    const turning = (changes: Partial<FlightInput> = {}) => {
+      const lane = (name: string, y: number) =>
+        steps(10, 20, y).map((step) => ({ ...step, id: `${name}${step.id}`, staircase: 's' }));
+      return input({
+        ramps: [],
+        stairs: [...lane('south', 10), ...lane('north', 12.5)],
+        ...changes,
+      });
+    };
+
+    it('goes up one flight, over a landing and back up the other', () => {
+      const { flights, warnings, flightOfStair, replaced } = buildFlights(
+        turning({
+          staircases: { s: { up: 'east', first: 'south' } },
+          lineObstacles: [
+            {
+              id: 'rail',
+              levelId: 'between',
+              line: [
+                [20, 12.2],
+                [23, 12.2],
+              ],
+            },
+            {
+              id: 'fence',
+              levelId: 'between',
+              line: [
+                [20, 12.2],
+                [40, 12.2],
+              ],
+            },
+            {
+              id: 'below',
+              levelId: 'ground',
+              line: [
+                [20, 12.2],
+                [23, 12.2],
+              ],
+            },
+          ],
+        }),
+      );
+      expect(warnings).toEqual([]);
+      expect(flights).toMatchObject([
+        { id: 's:flight:0', kind: 'stairs', width: 2, bottom: -3, top: 0.5 },
+        { id: 's:flight:1', kind: 'stairs', width: 2, bottom: 0.5, top: 4 },
+      ]);
+      const [one, two] = flights;
+      expect([one!.from, one!.to]).toEqual([
+        [20, 11],
+        [22.7, 11],
+      ]);
+      expect([two!.from, two!.to]).toEqual([
+        [22.7, 13.5],
+        [20, 13.5],
+      ]);
+      expect(two!.steps!.slice(0, 2)).toEqual([0, 0.3]);
+      // From where the flights end, as deep as they are wide, over both of them.
+      expect(two!.landing).toBeUndefined();
+      const corners = one!.landing![0]!;
+      expect(corners).toHaveLength(4);
+      expect(corners.map(([x]) => x).sort()).toEqual([22.7, 22.7, 24.7, 24.7]);
+      expect(corners.map(([, y]) => y).sort()).toEqual([10, 10, 14.5, 14.5]);
+      expect(flightOfStair.get('southstep2')).toBe('s:flight:0');
+      expect(flightOfStair.get('northstep2')).toBe('s:flight:1');
+      expect(replaced).toEqual(new Set(['rail']));
+    });
+
+    it('begins on the side and in the direction it is told', () => {
+      const { flights } = buildFlights(
+        turning({ staircases: { s: { up: 'west', first: 'north' } } }),
+      );
+      expect(flights[0]).toMatchObject({ from: [22.7, 13.5], to: [20, 13.5], bottom: -3 });
+      expect(flights[1]).toMatchObject({ from: [20, 11], to: [22.7, 11], top: 4 });
+    });
+
+    it('takes a straight one from floor to floor, without a landing', () => {
+      const stairs = steps(12, 20, 10).map((step) => ({ ...step, staircase: 's' }));
+      const { flights } = buildFlights(turning({ stairs, staircases: { s: { up: 'east' } } }));
+      expect(flights).toHaveLength(1);
+      expect(flights[0]).toMatchObject({ from: [20, 11], bottom: -3, top: 4 });
+      expect(flights[0]).not.toHaveProperty('landing');
+    });
+
+    it('stays lines, with a warning, when nobody says how to climb it', () => {
+      for (const staircases of [undefined, { s: { up: 'east' as const } }]) {
+        const result = buildFlights(turning(staircases ? { staircases } : {}));
+        expect(result.flights).toEqual([]);
+        expect(result.flightOfStair.size).toBe(0);
+        expect(result.warnings).toHaveLength(1);
+      }
+    });
+
+    it('warns about a hint for a staircase that is gone', () => {
+      const { warnings } = buildFlights(input({ staircases: { s: { up: 'east' } } }));
+      expect(warnings).toEqual([expect.stringContaining('no staircase of that name')]);
+    });
+  });
+
   it('leaves ramps on a floor alone', () => {
     const flat = input({ ramps: [on('ground', 'r', rect(20, 10, 16, 1.2))] });
     expect(buildFlights(flat)).toMatchObject({ flights: [], warnings: [] });

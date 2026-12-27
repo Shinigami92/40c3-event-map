@@ -370,6 +370,44 @@ describe('overlayC3nav', () => {
     expect(model.holes).toHaveLength(1);
   });
 
+  it('makes flights of a staircase as the overlay says, without its handrail', () => {
+    const raw = bundle();
+    raw.spaces.push(space(23, 5, 'Space 23', 's:23'));
+    for (let i = 0; i < 10; i++) {
+      for (const y of [30, 32.5]) {
+        raw.stairs.push({
+          id: 100 + i + (y === 30 ? 0 : 10),
+          space: 23,
+          geometry: line([40 + i * 0.3, y], [40 + i * 0.3, y + 2]),
+        });
+      }
+    }
+    raw.lineobstacles.push({
+      id: 60,
+      space: 23,
+      altitude: 0,
+      height: 1,
+      width: 0.1,
+      geometry: line([40, 32.2], [42.7, 32.2]),
+    });
+    const drawn = build(raw, { staircases: { '23': { up: 'east', first: 'south' } } });
+    const own = (flight: { id: string }) => flight.id.startsWith('c3nav:23:');
+    expect(drawn.model.flights!.filter(own)).toMatchObject([
+      { id: 'c3nav:23:flight:0', kind: 'stairs', bottom: -3, top: 0.5 },
+      { id: 'c3nav:23:flight:1', kind: 'stairs', bottom: 0.5, top: 4 },
+    ]);
+    expect(
+      drawn.model.stairs.filter((stair) => stair.flightId?.startsWith('c3nav:23:')),
+    ).toHaveLength(20);
+    expect(drawn.model.lineObstacles).toEqual([]);
+    expect(validateVenueModel(drawn.model).errors).toEqual([]);
+
+    const lines = build(raw);
+    expect(lines.model.flights!.filter(own)).toEqual([]);
+    expect(lines.model.lineObstacles).toHaveLength(1);
+    expect(lines.warnings).toContainEqual(expect.stringContaining('c3nav:23: a staircase'));
+  });
+
   it('turns escalators into one staircase and links elevators', () => {
     const [escalator] = model.stairs;
     expect(escalator!.levelId).toBe('c3nav:level:5');
