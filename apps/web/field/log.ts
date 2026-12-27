@@ -54,6 +54,8 @@ export type FieldEvent = { t: number } & (
       lat: number | null;
       lon: number | null;
     }
+  /** An escalator ride the app's detector found (absent in older recordings); same clock as `t`. */
+  | { type: 'ride'; direction: 'up' | 'down'; startedAt: number; endedAt: number }
   | { type: 'note'; text: string }
   | { type: 'visibility'; visible: boolean }
   | { type: 'online'; online: boolean }

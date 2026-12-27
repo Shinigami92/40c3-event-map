@@ -1,4 +1,10 @@
-import { HeadingEstimator, StepDetector, type Position } from '@event-map/positioning';
+import {
+  HeadingEstimator,
+  RideDetector,
+  StepDetector,
+  upwardAcceleration,
+  type Position,
+} from '@event-map/positioning';
 import { localProjection } from '@event-map/venue-model';
 import { computed, ref, shallowRef } from 'vue';
 import {
@@ -81,6 +87,8 @@ function createRecorder() {
     orientationSamples: 0,
     motionSamples: 0,
     steps: 0,
+    lastRide: null as 'up' | 'down' | null,
+    rides: 0,
     ownPositions: 0,
     notes: 0,
     savedEvents: 0,
@@ -98,6 +106,7 @@ function createRecorder() {
   let wakeLock: { release(): Promise<void> } | null = null;
   const estimator = new HeadingEstimator();
   const steps = new StepDetector();
+  const rides = new RideDetector();
 
   const now = () => round(performance.now() - t0, 1);
   function record(event: FieldEvent) {
@@ -184,9 +193,23 @@ function createRecorder() {
     );
     live.value.motionSamples += 1;
     for (const step of steps.update(event.timeStamp, magnitude)) {
+      rides.step(step.timestamp);
       live.value.steps += 1;
       record({ t: round(step.timestamp - t0, 1), type: 'step', lengthMeters: step.lengthMeters });
     }
+    if (!l || l.x === null || l.y === null || l.z === null) return;
+    const up = upwardAcceleration([l.x, l.y, l.z], [a.x, a.y, a.z]);
+    const ride = up === null ? null : rides.update(event.timeStamp, up);
+    if (!ride) return;
+    live.value.rides += 1;
+    live.value.lastRide = ride.direction;
+    record({
+      t: now(),
+      type: 'ride',
+      direction: ride.direction,
+      startedAt: round(ride.startedAt - t0, 1),
+      endedAt: round(ride.endedAt - t0, 1),
+    });
   }
 
   const onVisibility = () => {
@@ -250,6 +273,7 @@ function createRecorder() {
     imu = [];
     estimator.reset();
     steps.reset();
+    rides.reset();
     error.value = null;
     live.value = {
       fixes: 0,
@@ -260,6 +284,8 @@ function createRecorder() {
       orientationSamples: 0,
       motionSamples: 0,
       steps: 0,
+      lastRide: null,
+      rides: 0,
       ownPositions: 0,
       notes: 0,
       savedEvents: 0,

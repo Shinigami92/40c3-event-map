@@ -93,6 +93,12 @@ async function run(id: string, action: 'send' | 'share' | 'remove') {
         </dd>
         <dt>Motion</dt>
         <dd>{{ sensors.motion }} · {{ live.steps }} steps</dd>
+        <dt>Escalators</dt>
+        <dd>
+          {{ live.rides }} detected<template v-if="live.lastRide">
+            · last {{ live.lastRide }}</template
+          >
+        </dd>
         <dt>Screen</dt>
         <dd>{{ sensors.wakeLock === 'active' ? 'kept on' : sensors.wakeLock }}</dd>
         <dt>True positions</dt>
@@ -141,6 +147,10 @@ async function run(id: string, action: 'send' | 'share' | 'remove') {
   flex-direction: column;
   gap: 0.55rem;
   font-size: var(--text-md);
+  overflow-y: auto;
+}
+.field > * {
+  flex-shrink: 0;
 }
 header {
   display: flex;
