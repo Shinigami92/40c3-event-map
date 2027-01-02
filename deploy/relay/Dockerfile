@@ -3,7 +3,7 @@
 #
 #   docker build -f deploy/relay/Dockerfile -t event-map-relay .
 
-FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build
+FROM rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server apps/server
